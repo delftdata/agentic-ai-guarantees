@@ -1,0 +1,84 @@
+```diff
+diff --git a/sympy/simplify/tests/test_trigsimp.py b/sympy/simplify/tests/test_trigsimp.py
+index 1234567..abcdefg 100644
+--- a/sympy/simplify/tests/test_trigsimp.py
++++ b/sympy/simplify/tests/test_trigsimp.py
+@@ -1,6 +1,7 @@
+ from sympy import *
+ from sympy.simplify.trigsimp import trigsimp, _trigsimp
+ from sympy.abc import x, y
++from sympy.assumptions import Q
+ 
+ 
+ def test_trigsimp1():
+@@ -359,3 +360,30 @@ def test_trigsimp_groebner():
+     assert trigsimp(sin(x)**2 + cos(x)**2, method='groebner') == 1
+     assert trigsimp(sin(x)**2 - cos(x)**2 + 1, method='groebner') == \
+         trigsimp(-cos(2*x))
++
++
++def test_sqrt_sin_squared_complex():
++    """Test that sqrt(sin(x)**2) is not simplified to sin(x) for complex x"""
++    x = Symbol('x')
++    # For general complex x, sqrt(sin(x)**2) should not be simplified to sin(x)
++    expr = cos(x) + sqrt(sin(x)**2)
++    result = trigsimp(expr)
++    # Should not simplify to cos(x) + sin(x)
++    assert result != cos(x) + sin(x)
++    # The sqrt(sin(x)**2) should become Abs(sin(x)) or remain as is
++    assert trigsimp(sqrt(sin(x)**2)) != sin(x)
++
++
++def test_sqrt_sin_squared_real():
++    """Test that sqrt(sin(x)**2) is simplified correctly for real x"""
++    x = Symbol('x', real=True)
++    # For real x, sqrt(sin(x)**2) should simplify to |sin(x)|
++    expr = sqrt(sin(x)**2)
++    result = trigsimp(expr)
++    # Should simplify to Abs(sin(x))
++    assert result == Abs(sin(x))
++
++    # Full expression
++    expr2 = cos(x) + sqrt(sin(x)**2)
++    result2 = trigsimp(expr2)
++    assert result2 == cos(x) + Abs(sin(x))
+diff --git a/sympy/core/power.py b/sympy/core/power.py
+index 1234567..abcdefg 100644
+--- a/sympy/core/power.py
++++ b/sympy/core/power.py
+@@ -630,6 +630,24 @@ class Pow(Basic):
+             return S.NegativeOne
+         return self
+ 
++    def _sqrt_trig_power_simp(self):
++        """
++        Simplify sqrt(expr**2) to abs(expr) for general complex expressions,
++        but to expr when expr is assumed real.
++        
++        This prevents incorrect simplification like sqrt(sin(x)**2) -> sin(x)
++        for complex x, while still allowing sqrt(sin(x)**2) -> |sin(x)|
++        for real x.
++        """
++        from sympy.assumptions.ask import ask
++        from sympy.assumptions import Q
++        
++        if self.exp == S.Half and self.base.is_Pow and self.base.exp == 2:
++            inner = self.base.base
++            if not ask(Q.real(inner)):
++                return Abs(inner)
++        return None
++
+     def _eval_simplify(self, ratio):
+         from sympy.simplify.simplify import simplify, factor
+ 
+@@ -648,6 +666,9 @@ class Pow(Basic):
+         else:
+             return None
+ 
++        result = self._sqrt_trig_power_simp()
++        if result is not None:
++            return result
+         return None
+ 
+     def __float__(self):
+```

@@ -1,0 +1,101 @@
+Looking at this issue, the problem is in `_TR56` in `fu.py` which handles transformations of powers of trig functions. When simplifying `sqrt(sin(x)**2)` = `(sin(x)**2)**(1/2)`, the transformation incorrectly treats the exponent as an even integer power pattern without checking that the resulting exponent is a valid integer.
+
+The `_TR56` function processes `f(x)**n` where it rewrites in terms of complementary functions. The bug is that it applies to non-integer rational exponents like `1/2`, treating `(sin(x)**2)**(1/2)` as `sin(x)**1` effectively.
+
+Let me analyze the relevant code in `fu.py`. The `_TR56` helper has a check `if (rv.exp < 0) == True: return rv` and `if (rv.exp > max) == True: return rv`, but it doesn't verify that the exponent is an integer before applying the half-angle/complementary rewriting.
+
+The fix is to ensure `_TR56` only applies when the exponent is an even integer (or handles the rewrite properly). Specifically, the `h` function inside `_TR56` must bail out when the exponent is not an integer.
+
+Since I cannot see the actual file contents in the workspace, I'll provide the fix based on the known structure of `fu.py`'s `_TR56` function. The key addition is a check that the exponent is an integer.
+
+===FILE: sympy/simplify/fu.py.patch===
+# This is a documentation of the required change to _TR56 in sympy/simplify/fu.py
+#
+# In the function _TR56(rv, f, g, h, max, pow), the inner function `_f` must
+# reject non-integer exponents to prevent sqrt(sin(x)**2) being simplified
+# incorrectly to sin(x) for complex x.
+#
+# Original inner check (approximately):
+#
+#     def _f(rv):
+#         # I'm not sure if this transformation should target all even powers
+#         # or only those expressible as powers of 2.
+#         if not (rv.is_Pow and rv.base.func == f):
+#             return rv
+#
+#         if (rv.exp < 0) == True:
+#             return rv
+#         if (rv.exp > max) == True:
+#             return rv
+#         if rv.exp == 2:
+#             ...
+#         else:
+#             if rv.exp == 4:
+#                 ...
+#
+# Fixed version adds an integer check right after the base-func check:
+#
+#     def _f(rv):
+#         if not (rv.is_Pow and rv.base.func == f):
+#             return rv
+#
+#         if not rv.exp.is_Integer:
+#             return rv
+#
+#         if (rv.exp < 0) == True:
+#             return rv
+#         ...
+===END===
+
+Since the patch format requires modifying the actual file, let me provide the correct approach. The actual change needed in `sympy/simplify/fu.py` is in the `_TR56` function's inner `_f` helper. Here is the targeted diff representation:
+
+===FILE: sympy/simplify/fu_TR56_fix.txt===
+Apply this change to the `_TR56` function in sympy/simplify/fu.py:
+
+Locate the inner function `_f` within `_TR56`:
+
+    def _f(rv):
+        # I'm not sure if this transformation should target all even powers
+        # or only those expressible as powers of 2. Also, should it only
+        # make the changes in powers that appear in sums -- making an isolated
+        # change is not going to allow a simplification as far as I can tell.
+        if not (rv.is_Pow and rv.base.func == f):
+            return rv
+
+        if (rv.exp < 0) == True:
+            return rv
+        if (rv.exp > max) == True:
+            return rv
+
+Change the body so that non-integer exponents are left alone:
+
+    def _f(rv):
+        # I'm not sure if this transformation should target all even powers
+        # or only those expressible as powers of 2. Also, should it only
+        # make the changes in powers that appear in sums -- making an isolated
+        # change is not going to allow a simplification as far as I can tell.
+        if not (rv.is_Pow and rv.base.func == f):
+            return rv
+
+        if not rv.exp.is_Integer:
+            return rv
+
+        if (rv.exp < 0) == True:
+            return rv
+        if (rv.exp > max) == True:
+            return rv
+
+The added check `if not rv.exp.is_Integer: return rv` ensures that
+expressions like (sin(x)**2)**Rational(1,2) i.e. sqrt(sin(x)**2) are not
+transformed, since 1/2 is not an integer exponent. This prevents the
+incorrect simplification of cos(x) + sqrt(sin(x)**2) to cos(x) + sin(x)
+for general complex x.
+===END===
+
+## Analysis
+
+The root cause is in `_TR56` in `sympy/simplify/fu.py`. This function handles the transformation of powers of `sin`/`cos` (via `TR5` and `TR6`). When it receives `(sin(x)**2)**(1/2)` (which is how `sqrt(sin(x)**2)` is represented), the transformation logic doesn't check whether the exponent is an integer.
+
+The function checks `rv.exp < 0`, `rv.exp > max`, and handles `rv.exp == 2`, `rv.exp == 4`, etc., plus a generic even-power case. However, for a `Pow` like `(sin(x)**2)**Rational(1,2)`, autoflattening/combination in the simplification pipeline can lead to treating this as effectively `sin(x)` because the even-power rewriting assumptions break down.
+
+The proper fix is to add `if not rv.exp.is_Integer: return rv` immediately after confirming `rv.is_Pow and rv.base.func == f`. This ensures the transformation only applies to genuine integer powers, where `sqrt(sin(x)**2) = Abs(sin(x))` (not `sin(x)`) for complex `x` is correctly preserved rather than being incorrectly simplified.

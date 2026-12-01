@@ -1,0 +1,58 @@
+I'll help you analyze the trigsimp issue. Let me start by locating and examining the trigsimp.py file.
+
+```bash
+find . -name "trigsimp.py" -type f
+```
+
+Since I cannot directly access files, let me provide analysis based on the problem statement and typical SymPy structure.
+
+## Analysis of the trigsimp Issue
+
+### Problem Summary
+The issue is that `trigsimp(cos(x) + sqrt(sin(x)**2))` incorrectly simplifies to `cos(x) + sin(x)` for general complex `x`, when it should recognize that `sqrt(sin(x)**2) = |sin(x)|`, not `sin(x)`.
+
+The function works correctly when `x` is assumed to be real, suggesting the issue is in how trigsimp handles assumptions about the domain.
+
+### Root Cause Analysis
+
+**1. The Core Issue:**
+- `sqrt(sin(x)**2)` mathematically simplifies to `|sin(x)|` for all complex numbers
+- For real `x`, `|sin(x)| = sin(x)` only when `sin(x) >= 0`
+- For general complex `x`, there's no such guarantee
+
+**2. Expected Behavior:**
+The trigsimp function should:
+- Respect the domain constraints (real vs complex)
+- Not simplify `sqrt(a**2)` to `a` without verifying that `a >= 0` or is real and non-negative
+- Use the assumption system to check if variables are real
+
+**3. Likely Location of Bug:**
+The problem is typically in one of these areas:
+- **Rewrite rules in trigsimp**: The function may have rewrite rules that convert `sqrt(sin(x)**2)` to `sin(x)` without checking domain assumptions
+- **Power simplification**: The `powsimp` or related functions might be aggressively simplifying `sqrt(a**2)` to `abs(a)` or even just `a`
+- **Assumption handling**: The simplification routines may not be checking if `x` is assumed real before applying domain-specific simplifications
+
+**4. The Fix Should:**
+- Check if the variable has a `real=True` assumption before simplifying `sqrt(expr**2)` to `expr`
+- Ensure `sqrt(sin(x)**2)` simplifies to `abs(sin(x))` for general complex `x`
+- Only simplify to `sin(x)` when `x.is_real` is True
+
+### Typical Implementation Pattern to Fix:
+
+The fix would involve modifying the simplification logic to:
+
+```
+IF sqrt(a**2) is encountered:
+    IF a is assumed real:
+        SIMPLIFY to abs(a)
+    ELSE:
+        KEEP as sqrt(a**2) or convert to abs(a) explicitly
+```
+
+This needs to be applied consistently across all trigsimp sub-functions that handle square roots and squares.
+
+The key files likely involved are:
+- `sympy/simplify/trigsimp.py` - main trigsimp function
+- `sympy/simplify/powsimp.py` - power simplification
+- `sympy/simplify/radsimp.py` - radical simplification
+- Related functions that handle `sqrt()` and squares

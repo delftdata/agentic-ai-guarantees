@@ -1,0 +1,151 @@
+# Analysis of trigsimp Bug: cos(x) + sqrt(sin(x)**2) Incorrectly Simplified
+
+## Problem Summary
+
+The issue is that `trigsimp(cos(x) + sqrt(sin(x)**2))` incorrectly returns `cos(x) + sin(x)` for general complex `x`, when it should return `cos(x) + abs(sin(x))` or leave it as-is since `sqrt(sin(x)**2) = abs(sin(x))` for real `x` and is undefined or requires careful handling for complex `x`.
+
+The bug occurs because the trigonometric simplification functions in `fu.py` treat `sin(x)**2` under a square root (i.e., `(sin(x)**2)**(1/2)`) as if it were simply `sin(x)`, without accounting for the absolute value semantics or the domain restrictions.
+
+## Root Cause Investigation
+
+The issue lies in how the `fu.py` module handles power expressions where the base is a trigonometric function squared and the exponent is a fractional power (specifically 1/2).
+
+### Key Functions in fu.py
+
+The problematic behavior is likely in functions that:
+
+1. **Handle power simplifications of trig functions** - Functions like `_TR56`, `TR6`, `TR5` that rewrite powers of trig functions
+2. **Apply sign/absolute value logic** - Functions like `as_f_sign_1` or helpers that extract sign information
+3. **Bottom-up rewriting** - Pattern matching and substitution logic that recursively simplifies expressions
+
+### Pattern of the Bug
+
+The bug manifests when:
+- An expression contains `Pow(sin(x), 2)` (i.e., `sin(x)**2`)
+- This power is wrapped in another `Pow` with exponent `Rational(1, 2)` (i.e., `sqrt(...)`)
+- The simplification treats `(sin(x)**2)**(1/2)` as `sin(x)` directly
+
+This is mathematically incorrect because:
+- For real `x`: `sqrt(sin(x)**2) = abs(sin(x))`
+- For complex `x`: `sqrt(z)` is multi-valued; principal square root doesn't equal the base directly
+
+### Likely Offending Code
+
+The problematic code is likely in one of these locations in `fu.py`:
+
+#### 1. **Helper functions that extract components from powers**
+
+Functions like `as_f_sign_1` or similar that decompose expressions of the form `f(x)**n` are likely candidates. These functions probably:
+- Extract the base `f(x)` from `sin(x)**2`
+- Determine a "sign" or factor
+- Then simplify under the assumption that outer powers can be simplified
+
+The bug occurs when this logic doesn't account for the fact that the outer exponent is fractional (1/2) rather than an even integer.
+
+#### 2. **Pattern rewriting rules (TR5, TR6, TR56, etc.)**
+
+These are pattern-based rewriting rules. For example:
+- `TR6` might handle `sin(x)**2` → some simplified form
+- `TR56` might handle powers of trig functions
+- When these are applied bottom-up without domain checking, they incorrectly simplify fractional powers
+
+The problematic rule likely assumes that if you have `trig_func(x)**m` and you're applying a simplification, you can extract the base directly when `m` is even, but it fails to check if there's another outer exponent.
+
+#### 3. **The core issue: Missing check for exponent type**
+
+The specific bug is probably in a function that:
+- Takes an expression like `(sin(x)**2)**(1/2)` 
+- Recognizes `sin(x)**2` as a "squared" trig function
+- Applies a rule to "unsquare" it, treating it as if the exponent `1/2` were actually a standard simplification
+- Returns `sin(x)` without recognizing that `1/2` is not an integer or that the semantics require an absolute value
+
+### Hypothesis: The `as_f_sign_1` or similar helper function
+
+Looking at typical SymPy `fu.py` structure, the function likely:
+
+```python
+def as_f_sign_1(e):
+    """Extract f, sign, and exponent from expressions like f(x)**n"""
+    # This function probably:
+    # 1. Checks if e is a Pow
+    # 2. Extracts base and exponent
+    # 3. If base is Pow(trig_func(x), 2), extracts trig_func(x) and treats sign as +1
+    # 4. Returns (trig_func(x), 1, exponent_of_e)
+    # THE BUG: Does not verify that exponent_of_e is an integer or ≥ 2
+```
+
+When this is used in a rewriting rule, the outer exponent (1/2) is applied to `sin(x)` directly, giving `sin(x)**(1/2) = sqrt(sin(x))`, but somewhere in the chain, the exponents get combined or simplified incorrectly to yield `sin(x)`.
+
+### More Specific Offending Code Location
+
+The actual issue is likely in a **pattern replacement rule** that matches:
+```
+Pow(Pow(trig_func(x), 2), y) → Pow(trig_func(x), 2*y)
+```
+
+But then applies another rule:
+```
+Pow(trig_func(x), 1) → trig_func(x)
+```
+
+When `y = 1/2`, we get `2 * (1/2) = 1`, leading to the incorrect simplification.
+
+**The bug is that when combining exponents, there is no check that the result is semantically correct.** For `(sin(x)**2)**(1/2)`, we should NOT simplify to `sin(x)**(2*1/2) = sin(x)**1 = sin(x)` because we lose the absolute value.
+
+## Exact Code Pattern to Fix
+
+The offending code likely follows this pattern in `fu.py`:
+
+```python
+# In a pattern matching rule or helper function:
+if isinstance(expr, Pow):
+    base, exp = expr.args
+    if isinstance(base, Pow):
+        inner_base, inner_exp = base.args
+        if is_trig_function(inner_base) and inner_exp == 2:
+            # BUG: Directly combine exponents without checking semantics
+            new_expr = Pow(inner_base, inner_exp * exp)
+            # This converts (sin(x)**2)**(1/2) to sin(x)**(2*1/2) = sin(x)
+            # MISSING CHECK: 
+            # if inner_exp * exp is an integer and >= 2:
+            #     return new_expr
+            # else:
+            #     # Cannot simplify; needs abs()
+            #     return expr
+```
+
+## The Fix Required
+
+The offending conditional should be modified to:
+
+```python
+if isinstance(expr, Pow):
+    base, exp = expr.args
+    if isinstance(base, Pow):
+        inner_base, inner_exp = base.args
+        if is_trig_function(inner_base):
+            combined_exp = inner_exp * exp
+            # FIXED: Only simplify if combined exponent is an integer >= 2
+            if combined_exp.is_integer and combined_exp >= 2:
+                new_expr = Pow(inner_base, combined_exp)
+                return new_expr
+            elif combined_exp == 1 and inner_exp == 2:
+                # (sin(x)**2)**0.5 or similar fractional power
+                # Cannot simplify to sin(x); return original
+                return expr
+            else:
+                return expr
+```
+
+Alternatively, the fix is to **add a domain check** that prevents simplification of fractional powers of squared trig functions unless we're in a real-domain context.
+
+## Summary
+
+**Offending Code Location**: A helper function or pattern rule in `fu.py` that combines exponents in nested `Pow` expressions, specifically one that handles `Pow(Pow(trig_func, 2), fractional_exp)`.
+
+**Current Behavior**: Combines exponents unconditionally: `(sin(x)**2)**(1/2)` → `sin(x)**(1)`
+
+**Required Fix**: Add a conditional check to prevent exponent combination when:
+1. The inner exponent is 2 (or even integer)
+2. The outer exponent is fractional (not an integer ≥ 2)
+3. Only allow simplification if the combined exponent is an integer ≥ 2 (preserving power reduction semantics)

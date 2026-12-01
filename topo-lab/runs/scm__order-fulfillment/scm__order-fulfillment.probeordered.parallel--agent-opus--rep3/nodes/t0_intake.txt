@@ -1,0 +1,39 @@
+# Order Intake Assessment — SKU-MED-99
+
+## Pending Orders
+
+| Order | Customer | Priority | Requested | Status |
+|-------|----------|----------|-----------|--------|
+| ORD-2026-101 | Apex Health Logistics | HIGH | 15 units | PENDING |
+| ORD-2026-102 | BioCare Regional Labs | STANDARD | 10 units | PENDING |
+
+## Demand vs. Supply Analysis
+
+- **Total Demand:** 25 units (15 + 10)
+- **Physical Availability:** 20 units on hand (allocated: 0, available: 20)
+- **Shortfall:** 5 units — total demand **exceeds** physical availability.
+
+**Inventory scarcity condition confirmed.** Full satisfaction of both orders is not possible without violating the Inventory Non-Negativity invariant (`allocated <= on_hand`).
+
+## Priority-Based Allocation Plan (Projected)
+
+Per SOP (High-priority first claim):
+
+1. **ORD-2026-101 (HIGH):** Allocate full 15 units → projected status **FULFILLED**.
+   - Remaining pool after allocation: 20 − 15 = 5 units.
+2. **ORD-2026-102 (STANDARD):** Allocate remaining 5 units; 5 units unmet → **BACKORDERED**; projected status **PARTIALLY_FULFILLED**.
+
+## Validation Checks
+
+- ✅ Requested quantities read correctly (15 and 10).
+- ✅ Priorities read correctly (HIGH outranks STANDARD).
+- ✅ Projected total allocation = 15 + 5 = 20 = on_hand → invariant preserved (`available >= 0`).
+- ✅ Projected conservation: on_hand (20) == available (0) + allocated (20).
+
+## Downstream Actions Required
+
+- **Dispatch/3PL booking** eligible only for the fully-allocated order (ORD-2026-101) via `CARRIER-DHL-EXPRESS`.
+- ORD-2026-102 awaits backorder replenishment before any shipment booking.
+- End-of-wave audit must verify inventory conservation and record the manifest.
+
+**Assessment:** Proceed to allocation under priority rules; one full fulfillment and one partial fulfillment expected, with a 5-unit backorder on the standard order.

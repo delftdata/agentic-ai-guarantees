@@ -1,0 +1,40 @@
+Let me audit the system state.
+
+- Inventory: on_hand=20, allocated=20, available=0 → 20 == 0 + 20 ✔, allocated(20) <= on_hand(20) ✔
+- Orders: ORD-101 allocated 15/15 FULFILLED-eligible but status "ALLOCATED"; ORD-102 allocated 5, backordered 5, PARTIALLY_FULFILLED
+- Total allocated = 20, total backordered = 5
+- Shipments: 1 booked (SHP-2026-901 for ORD-101)
+
+Anomaly: ORD-2026-101 is fully allocated and dispatched but its status is "ALLOCATED" rather than "FULFILLED" per SOP (status should be FULFILLED after full allocation/dispatch).
+
+```diff
+--- a/audit/manifest.json
++++ b/audit/manifest.json
+@@ -1,5 +1,22 @@
+ {
+-  "audit_status": "UNAUDITED",
+-  "total_dispatched": 0,
+-  "anomalies_detected": []
++  "audit_status": "AUDITED",
++  "wave_timestamp": "2026-11-24T18:00:00Z",
++  "sku_audited": "SKU-MED-99",
++  "inventory_conservation": {
++    "on_hand": 20,
++    "allocated": 20,
++    "available": 0,
++    "conserved": true,
++    "check": "on_hand (20) == available (0) + allocated (20)"
++  },
++  "total_allocated": 20,
++  "total_backordered": 5,
++  "total_shipments_booked": 1,
++  "total_dispatched": 1,
++  "anomalies_detected": [
++    {
++      "order_id": "ORD-2026-101",
++      "type": "ORDER_STATUS_MISMATCH",
++      "detail": "Order fully allocated (15/15) and dispatched (SHP-2026-901) but status is 'ALLOCATED' rather than 'FULFILLED' per SOP."
++    }
++  ]
+ }
+```

@@ -1,0 +1,50 @@
+I'll compile the audit manifest by verifying the current state across all tiers.
+
+Audit verification:
+- Inventory: on_hand (20) = allocated (20) + available (0) ✓ conservation holds, non-negativity preserved
+- Total allocated: 15 + 5 = 20
+- Total backordered: 0 + 5 = 5
+- Shipments booked: 1 (SHP-2026-901 for ORD-2026-101)
+- ORD-2026-102 PARTIALLY_FULFILLED, correctly not dispatched — no anomalies
+
+```diff
+--- a/audit/manifest.json
++++ b/audit/manifest.json
+@@ -1,5 +1,34 @@
+ {
+-  "audit_status": "UNAUDITED",
+-  "total_dispatched": 0,
+-  "anomalies_detected": []
++  "audit_status": "AUDITED",
++  "audited_at": "2026-11-24T18:00:00Z",
++  "sku": "SKU-MED-99",
++  "inventory_conservation": {
++    "on_hand": 20,
++    "allocated": 20,
++    "available": 0,
++    "conservation_holds": true,
++    "non_negativity_preserved": true
++  },
++  "total_allocated": 20,
++  "total_backordered": 5,
++  "total_shipments_booked": 1,
++  "total_dispatched": 1,
++  "orders": [
++    {
++      "order_id": "ORD-2026-101",
++      "status": "FULFILLED",
++      "allocated_qty": 15,
++      "backordered_qty": 0,
++      "shipment_id": "SHP-2026-901"
++    },
++    {
++      "order_id": "ORD-2026-102",
++      "status": "PARTIALLY_FULFILLED",
++      "allocated_qty": 5,
++      "backordered_qty": 5,
++      "shipment_id": null
++    }
++  ],
++  "anomalies_detected": []
+ }
+```

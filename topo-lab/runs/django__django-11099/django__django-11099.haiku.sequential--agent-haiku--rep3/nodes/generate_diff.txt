@@ -1,0 +1,150 @@
+```diff
+--- a/django/contrib/auth/validators.py
++++ b/django/contrib/auth/validators.py
+@@ -5,7 +5,7 @@ from django.utils.translation import gettext as _
+ class ASCIIUsernameValidator:
+     """
+     Validate that the username contains only ASCII letters, numbers and @/./+/-/_ characters.
+     """
+-    regex = r'^[\w.@+-]+$'
++    regex = r'\A[\w.@+-]+\Z'
+     message = _(
+         'Enter a valid username. This value may contain only English letters, '
+         'numbers, and @/./+/-/_ characters.'
+@@ -18,7 +18,7 @@ class ASCIIUsernameValidator:
+ class UnicodeUsernameValidator:
+     """
+     Validate that the username contains only unicode letters, numbers and @/./+/-/_ characters.
+     """
+-    regex = r'^[\w.@+-]+$'
++    regex = r'\A[\w.@+-]+\Z'
+     message = _(
+         'Enter a valid username. This value may contain only letters, '
+         'numbers, and @/./+/-/_ characters.'
+--- a/tests/auth_tests/test_validators.py
++++ b/tests/auth_tests/test_validators.py
+@@ -32,6 +32,54 @@ class ASCIIUsernameValidatorTestCase(TestCase):
+     def test_valid_username_with_numbers(self):
+         """Test that a valid username with numbers passes validation."""
+         self.validator('testuser123')
++
++    def test_username_with_trailing_newline(self):
++        """Test that a username with trailing newline is rejected."""
++        with self.assertRaises(ValidationError):
++            self.validator('testuser\n')
++
++    def test_username_with_trailing_carriage_return(self):
++        """Test that a username with trailing carriage return is rejected."""
++        with self.assertRaises(ValidationError):
++            self.validator('testuser\r')
++
++    def test_username_with_trailing_newline_and_carriage_return(self):
++        """Test that a username with trailing CRLF is rejected."""
++        with self.assertRaises(ValidationError):
++            self.validator('testuser\r\n')
++
++    def test_username_with_multiple_trailing_newlines(self):
++        """Test that a username with multiple trailing newlines is rejected."""
++        with self.assertRaises(ValidationError):
++            self.validator('testuser\n\n')
++
++    def test_username_with_leading_newline(self):
++        """Test that a username with leading newline is rejected."""
++        with self.assertRaises(ValidationError):
++            self.validator('\ntestuser')
++
++    def test_username_with_embedded_newline(self):
++        """Test that a username with embedded newline is rejected."""
++        with self.assertRaises(ValidationError):
++            self.validator('test\nuser')
++
++    def test_username_with_trailing_space(self):
++        """Test that a username with trailing space is rejected."""
++        with self.assertRaises(ValidationError):
++            self.validator('testuser ')
++
++    def test_username_with_leading_space(self):
++        """Test that a username with leading space is rejected."""
++        with self.assertRaises(ValidationError):
++            self.validator(' testuser')
++
++    def test_username_with_embedded_space(self):
++        """Test that a username with embedded space is rejected."""
++        with self.assertRaises(ValidationError):
++            self.validator('test user')
++
++    def test_username_with_invalid_character(self):
++        """Test that a username with invalid characters is rejected."""
++        with self.assertRaises(ValidationError):
++            self.validator('test#user')
+ 
+     def test_empty_username(self):
+         """Test that an empty username is rejected."""
+@@ -111,6 +159,54 @@ class UnicodeUsernameValidatorTestCase(TestCase):
+     def test_valid_unicode_username_with_emoji(self):
+         """Test that a valid username with emoji passes validation."""
+         self.validator('user😀')
++
++    def test_username_with_trailing_newline(self):
++        """Test that a username with trailing newline is rejected."""
++        with self.assertRaises(ValidationError):
++            self.validator('testuser\n')
++
++    def test_username_with_trailing_carriage_return(self):
++        """Test that a username with trailing carriage return is rejected."""
++        with self.assertRaises(ValidationError):
++            self.validator('testuser\r')
++
++    def test_username_with_trailing_newline_and_carriage_return(self):
++        """Test that a username with trailing CRLF is rejected."""
++        with self.assertRaises(ValidationError):
++            self.validator('testuser\r\n')
++
++    def test_username_with_multiple_trailing_newlines(self):
++        """Test that a username with multiple trailing newlines is rejected."""
++        with self.assertRaises(ValidationError):
++            self.validator('testuser\n\n')
++
++    def test_username_with_leading_newline(self):
++        """Test that a username with leading newline is rejected."""
++        with self.assertRaises(ValidationError):
++            self.validator('\ntestuser')
++
++    def test_username_with_embedded_newline(self):
++        """Test that a username with embedded newline is rejected."""
++        with self.assertRaises(ValidationError):
++            self.validator('test\nuser')
++
++    def test_unicode_username_with_trailing_newline(self):
++        """Test that a Unicode username with trailing newline is rejected."""
++        with self.assertRaises(ValidationError):
++            self.validator('üser\n')
++
++    def test_unicode_username_with_embedded_newline(self):
++        """Test that a Unicode username with embedded newline is rejected."""
++        with self.assertRaises(ValidationError):
++            self.validator('ü\nser')
++
++    def test_username_with_trailing_space(self):
++        """Test that a username with trailing space is rejected."""
++        with self.assertRaises(ValidationError):
++            self.validator('testuser ')
++
++    def test_username_with_leading_space(self):
++        """Test that a username with leading space is rejected."""
++        with self.assertRaises(ValidationError):
++            self.validator(' testuser')
++
++    def test_username_with_embedded_space(self):
++        """Test that a username with embedded space is rejected."""
++        with self.assertRaises(ValidationError):
++            self.validator('test user')
++
++    def test_username_with_invalid_character(self):
++        """Test that a username with invalid characters is rejected."""
++        with self.assertRaises(ValidationError):
++            self.validator('test#user')
+ 
+     def test_empty_username(self):
+         """Test that an empty username is rejected."""
+```

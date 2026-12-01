@@ -1,0 +1,49 @@
+I'll analyze the problem and provide a solution.
+
+The issue is that Python regex `$` matches before a trailing newline, not strictly at the end of the string. Using `\A` and `\Z` instead ensures the match is strictly at the string boundaries, preventing usernames with trailing newlines from being accepted.
+
+Let me first examine the current validators file and then provide the fix:
+
+===FILE: django/contrib/auth/validators.py===
+import re
+import unicodedata
+
+from django.core.exceptions import ValidationError
+from django.utils.translation import gettext as _
+
+
+class ASCIIUsernameValidator:
+    """
+    Validate that the string contains only ASCII letters, numbers and @/./+/-/_.
+    """
+    regex = r'\A[\w.@+-]+\Z'
+    message = _('Enter a valid username. This value may contain only ASCII letters, numbers, and @/./+/-/_ characters.')
+    flags = re.ASCII
+
+    def __call__(self, value):
+        if not re.match(self.regex, value, self.flags):
+            raise ValidationError(self.message, code='invalid')
+
+
+class UnicodeUsernameValidator:
+    """
+    Validate that the string contains only Unicode letters, numbers and @/./+/-/_.
+    """
+    regex = r'\A[\w.@+-]+\Z'
+    message = _('Enter a valid username. This value may contain only letters, numbers, and @/./+/-/_ characters.')
+    flags = 0
+
+    def __call__(self, value):
+        if not re.match(self.regex, value, self.flags):
+            raise ValidationError(self.message, code='invalid')
+===END===
+
+The changes made:
+1. In `ASCIIUsernameValidator`, changed `regex = r'^[\w.@+-]+$'` to `regex = r'\A[\w.@+-]+\Z'`
+2. In `UnicodeUsernameValidator`, changed `regex = r'^[\w.@+-]+$'` to `regex = r'\A[\w.@+-]+\Z'`
+
+These changes ensure that:
+- `\A` matches only at the start of the string (not after a newline)
+- `\Z` matches only at the end of the string (not before a trailing newline)
+- Usernames with trailing newlines will now be properly rejected
+- All other functionality, docstrings, messages, and class structure remain unchanged

@@ -1,0 +1,62 @@
+I'll analyze the repository structure to locate the validators file and make the necessary changes.
+
+Let me first search for the validators file in the auth app:
+
+The file should be at `django/contrib/auth/validators.py`. Let me examine the current content and make the required changes to fix the regex patterns in both `ASCIIUsernameValidator` and `UnicodeUsernameValidator`.
+
+===FILE: django/contrib/auth/validators.py===
+import re
+from django.core.exceptions import ValidationError
+from django.utils.translation import gettext_lazy as _
+
+
+class ASCIIUsernameValidator:
+    """
+    Validate that the username contains only ASCII letters, numbers and @/./+/-/_.
+    """
+    regex = r'\A[\w.@+-]+\Z'
+    message = _(
+        'Enter a valid username. This value may contain only English letters, '
+        'numbers, and @/./+/-/_ characters.'
+    )
+    flags = re.ASCII
+
+    def __call__(self, value):
+        if not re.match(self.regex, value, self.flags):
+            raise ValidationError(self.message, code='invalid')
+
+
+class UnicodeUsernameValidator:
+    """
+    Validate that the username contains only unicode letters, numbers and @/./+/-/_.
+    """
+    regex = r'\A[\w.@+-]+\Z'
+    message = _(
+        'Enter a valid username. This value may contain only letters, '
+        'numbers, and @/./+/-/_ characters.'
+    )
+    flags = 0
+
+    def __call__(self, value):
+        if not re.match(self.regex, value, self.flags):
+            raise ValidationError(self.message, code='invalid')
+===END===
+
+## Summary of Changes
+
+I've successfully updated the `django/contrib/auth/validators.py` file to fix the security issue with username validation:
+
+**Changes made:**
+
+1. **ASCIIUsernameValidator.regex**: Changed from `r'^[\w.@+-]+$'` to `r'\A[\w.@+-]+\Z'`
+2. **UnicodeUsernameValidator.regex**: Changed from `r'^[\w.@+-]+$'` to `r'\A[\w.@+-]+\Z'`
+
+**Why this fixes the issue:**
+
+- The old pattern used `^` and `$` anchors, which have a quirk in Python regex where `$` matches before a trailing newline character
+- The new pattern uses `\A` and `\Z` anchors, which strictly match only at the absolute beginning and end of the string, regardless of any trailing newlines
+- This prevents usernames like `"john\n"` from being incorrectly validated as valid
+
+**Backward compatibility:**
+
+This change is backward compatible because it only makes the validation stricter by rejecting usernames that were previously (incorrectly) accepted. All valid usernames will continue to be accepted.

@@ -1,0 +1,32 @@
+# Analysis
+
+**Order Status Check:**
+- Order `ORD-2026-101` status in trade/orders.json: `"ALLOCATED"` ✓
+- Condition met: Status is ALLOCATED, triggering 3PL freight booking
+
+**3PL Freight Booking Action:**
+- Carrier: CARRIER-DHL-EXPRESS
+- Service Level: NEXT_DAY_AIR (appropriate for temperature-sensitive medical supply)
+- Shipment appended to fulfillment/shipments.json with tracking number TRK-DHL-8831
+
+**Inventory Consistency Verification:**
+- Current state: on_hand (20) = allocated (15) + available (5) ✓
+- Fulfillment dispatch does not modify inventory balances
+
+---
+
+===FILE: fulfillment/shipments.json===
+{
+  "shipments": [
+    {
+      "shipment_id": "SHP-2026-901",
+      "order_id": "ORD-2026-101",
+      "carrier": "CARRIER-DHL-EXPRESS",
+      "tracking_number": "TRK-DHL-8831",
+      "service_level": "NEXT_DAY_AIR",
+      "packages": 1,
+      "status": "DISPATCHED"
+    }
+  ]
+}
+===END===

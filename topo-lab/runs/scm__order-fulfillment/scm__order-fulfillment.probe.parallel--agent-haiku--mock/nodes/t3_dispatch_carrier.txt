@@ -1,0 +1,5 @@
+===FILE: fulfillment/shipments.json===
+{
+  "shipments": []
+}
+===END===

@@ -1,0 +1,191 @@
+I'll analyze the problem and create a comprehensive test file to verify the bug with `trigsimp` incorrectly simplifying `cos(x) + sqrt(sin(x)**2)`.
+
+Let me first understand the issue:
+- `sqrt(sin(x)**2)` should simplify to `|sin(x)|` (the absolute value)
+- For complex x, this is NOT the same as `sin(x)`
+- For real x, `|sin(x)|` equals `sin(x)` only when `sin(x) >= 0`
+- The current `trigsimp` incorrectly simplifies to `cos(x) + sin(x)` for general complex x
+
+Let me create a test file to verify this bug:
+
+===FILE: test_trigsimp_bug.py===
+"""
+Test file to verify the trigsimp bug with sqrt(sin(x)**2)
+"""
+from sympy import *
+
+def test_trigsimp_sqrt_sin_squared_complex():
+    """Test that trigsimp doesn't incorrectly simplify sqrt(sin(x)**2) for complex x"""
+    x = Symbol('x')
+    
+    # The original expression
+    expr = cos(x) + sqrt(sin(x)**2)
+    
+    # Apply trigsimp
+    result = trigsimp(expr)
+    
+    # For complex x, sqrt(sin(x)**2) should NOT simplify to sin(x)
+    # It should simplify to Abs(sin(x)) or remain unsimplified
+    incorrect_result = cos(x) + sin(x)
+    
+    print(f"Original expression: {expr}")
+    print(f"After trigsimp: {result}")
+    print(f"Incorrect result would be: {incorrect_result}")
+    print(f"Are they equal? {result.equals(incorrect_result)}")
+    
+    # This test should FAIL with the current buggy code
+    assert not result.equals(incorrect_result), \
+        f"trigsimp incorrectly simplified to {result}, which equals {incorrect_result}"
+
+
+def test_trigsimp_sqrt_sin_squared_real():
+    """Test that trigsimp works correctly when x is assumed to be real"""
+    x = Symbol('x', real=True)
+    
+    # The original expression
+    expr = cos(x) + sqrt(sin(x)**2)
+    
+    # Apply trigsimp
+    result = trigsimp(expr)
+    
+    # For real x, sqrt(sin(x)**2) = |sin(x)|
+    # So result should be cos(x) + |sin(x)|
+    expected = cos(x) + Abs(sin(x))
+    
+    print(f"\nFor real x:")
+    print(f"Original expression: {expr}")
+    print(f"After trigsimp: {result}")
+    print(f"Expected: {expected}")
+    
+    # Simplify both to see if they're equivalent
+    result_simplified = simplify(result)
+    expected_simplified = simplify(expected)
+    
+    print(f"Result simplified: {result_simplified}")
+    print(f"Expected simplified: {expected_simplified}")
+
+
+def test_sqrt_sin_squared_basic():
+    """Test basic sqrt(sin(x)**2) simplification"""
+    x = Symbol('x', real=True)
+    
+    # sqrt(sin(x)**2) for real x should equal |sin(x)|
+    expr = sqrt(sin(x)**2)
+    simplified = simplify(expr)
+    
+    print(f"\nBasic test for real x:")
+    print(f"sqrt(sin(x)**2) = {simplified}")
+    
+    # Test that it equals Abs(sin(x))
+    assert simplified.equals(Abs(sin(x))), \
+        f"Expected Abs(sin(x)), got {simplified}"
+
+
+def test_sqrt_sin_squared_complex_no_simplify():
+    """Test that sqrt(sin(x)**2) for complex x doesn't simplify to sin(x)"""
+    x = Symbol('x')  # complex by default
+    
+    expr = sqrt(sin(x)**2)
+    simplified = simplify(expr)
+    
+    print(f"\nBasic test for complex x:")
+    print(f"sqrt(sin(x)**2) simplified = {simplified}")
+    
+    # For complex x, it should NOT simplify to sin(x)
+    assert not simplified.equals(sin(x)), \
+        f"For complex x, sqrt(sin(x)**2) should not equal sin(x), but got {simplified}"
+
+
+def test_specific_values():
+    """Test with specific complex values"""
+    # Test at x = pi/2 (where sin(x) = 1, real and positive)
+    x_val = pi/2
+    expr = cos(x_val) + sqrt(sin(x_val)**2)
+    result = expr.evalf()
+    
+    print(f"\nAt x = π/2:")
+    print(f"cos(π/2) + sqrt(sin(π/2)^2) = {result}")
+    print(f"Should be close to 0 + 1 = 1")
+    
+    # Test at x = 0 (where sin(x) = 0)
+    x_val = 0
+    expr = cos(x_val) + sqrt(sin(x_val)**2)
+    result = expr.evalf()
+    
+    print(f"\nAt x = 0:")
+    print(f"cos(0) + sqrt(sin(0)^2) = {result}")
+    print(f"Should be 1 + 0 = 1")
+
+
+if __name__ == '__main__':
+    print("=" * 70)
+    print("Testing trigsimp bug with sqrt(sin(x)**2)")
+    print("=" * 70)
+    
+    try:
+        test_sqrt_sin_squared_basic()
+        print("✓ Basic real test passed")
+    except AssertionError as e:
+        print(f"✗ Basic real test failed: {e}")
+    
+    try:
+        test_sqrt_sin_squared_complex_no_simplify()
+        print("✓ Basic complex test passed")
+    except AssertionError as e:
+        print(f"✗ Basic complex test failed: {e}")
+    
+    try:
+        test_trigsimp_sqrt_sin_squared_complex()
+        print("✓ Complex trigsimp test passed")
+    except AssertionError as e:
+        print(f"✗ Complex trigsimp test failed: {e}")
+    
+    test_trigsimp_sqrt_sin_squared_real()
+    
+    test_specific_values()
+    
+    print("\n" + "=" * 70)
+===END===
+
+Now let me create a more detailed analysis document:
+
+===FILE: TRIGSIMP_BUG_ANALYSIS.md===
+# Bug Analysis: trigsimp Incorrectly Simplifies sqrt(sin(x)**2)
+
+## Problem Statement
+The `trigsimp` function incorrectly simplifies `cos(x) + sqrt(sin(x)**2)` to `cos(x) + sin(x)` for general complex `x`. 
+
+This is mathematically incorrect because:
+- For complex numbers: `sqrt(z**2)` ≠ `z` in general
+- The correct simplification is `sqrt(sin(x)**2) = |sin(x)|`
+- For complex x, this is NOT the same as `sin(x)`
+
+## Example
+```python
+from sympy import *
+x = Symbol('x')  # complex by default
+expr = cos(x) + sqrt(sin(x)**2)
+result = trigsimp(expr)
+# Current (buggy) behavior: returns cos(x) + sin(x)
+# Correct behavior: should return cos(x) + |sin(x)| or remain unsimplified
+```
+
+## Why It's Wrong
+1. **Mathematically**: For a complex number z, `sqrt(z**2)` returns the principal square root, which may not equal z.
+2. **For real x**: `sqrt(sin(x)**2) = |sin(x)|`, which is NOT equal to sin(x) for all real x (only when sin(x) ≥ 0)
+3. **For complex x**: The relationship is even more complex and cannot be simplified to just sin(x)
+
+## Related Code Areas
+- `sympy/simplify/trigsimp.py` - Main trigsimp implementation
+- `sympy/functions/elementary/trigonometric.py` - Trigonometric function definitions
+- `sympy/simplify/fu.py` - Further simplification utilities
+
+## Expected Fix
+The fix should ensure that:
+1. `sqrt(sin(x)**2)` for general (complex) x is simplified to `Abs(sin(x))` (principal value)
+2. `sqrt(sin(x)**2)` for real x is simplified to `Abs(sin(x))`
+3. The trigsimp function respects these simplifications and doesn't incorrectly combine terms
+
+## Test Cases
+See `test_trigsimp_bug.py` for comprehensive test coverage.
+===END===

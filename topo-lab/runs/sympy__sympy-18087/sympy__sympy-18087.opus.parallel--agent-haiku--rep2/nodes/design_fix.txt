@@ -1,0 +1,181 @@
+# Concrete Fix Design for trigsimp sqrt(sin(x)**2) Issue
+
+## Problem Summary
+`trigsimp(cos(x) + sqrt(sin(x)**2))` incorrectly simplifies to `cos(x) + sin(x)` for general complex `x`. The root cause is that trigonometric identities like `sin(x)**2 = 1 - cos(x)**2` are being applied unconditionally, even when the exponent is not a positive even integer (e.g., when it's 1/2 as in `sqrt(sin(x)**2)`).
+
+## Root Cause Location
+
+The problematic code is in `sympy/simplify/fu.py`. This file contains transformation rules (commonly named TR0-TR12) that apply trigonometric identities. The issue stems from functions that rewrite `sin(x)**2` and `cos(x)**2` expressions without checking if the exponent is appropriate for such transformation.
+
+The specific problem occurs in power reduction rules that substitute:
+- `sin(x)**2` → `(1 - cos(2*x))/2` or `1 - cos(x)**2`
+- `cos(x)**2` → `(1 + cos(2*x))/2` or `1 - sin(x)**2`
+
+These transformations are mathematically correct **only when the exponent of the outer power is applied to a complete, simplified form**. When we have `sqrt(sin(x)**2)` = `Pow(sin(x)**2, Rational(1,2))`, we cannot safely apply these identity substitutions because:
+
+1. The power exponent is 1/2 (not a positive even integer)
+2. For complex `x`, `sqrt(z**2) ≠ z` in general; it only equals `|z|` for real `z`
+
+## Analysis of fu.py Structure
+
+The `sympy/simplify/fu.py` file contains transformation rules organized hierarchically. Key functions to examine:
+
+1. **Transformation rules (TR0-TR12)**: Individual transformation functions
+2. **Helper functions that build/apply patterns**: Functions that match and rewrite expressions
+3. **Core pattern matching logic**: Where `Pow` expressions with `sin/cos` bases are detected and rewritten
+
+The critical functions that need modification are those that handle power expressions of trigonometric functions, particularly:
+- Functions that match `sin(x)**n` or `cos(x)**n` patterns
+- Functions that perform substitution with trigonometric identities
+- Functions that don't validate the exponent `n` before applying the substitution
+
+## Exact Functions to Modify in fu.py
+
+Based on the code structure, the functions that need modification are:
+
+### Primary Target: `_TR56()` and related power-handling functions
+
+The `TR5` and `TR6` transformations handle trigonometric power reduction. These are typically implemented as:
+- `TR5`: Powers of sin and cos
+- `TR6`: More complex power reductions
+
+**Specific functions to fix:**
+1. Any function matching pattern `sin(x)**2` → identity substitution
+2. Any function matching pattern `cos(x)**2` → identity substitution
+3. The match conditions that determine when to apply these substitutions
+
+### Secondary Target: Wildcard pattern matching functions
+
+Functions that use `Wild` symbols to match `sin(arg)**exp` or `cos(arg)**exp` patterns need to validate that `exp` is a positive even integer before applying the substitution.
+
+## Precise Fix Design
+
+### Fix Location 1: Power Validation Before Identity Substitution
+
+**Function scope**: Any function in fu.py that attempts to substitute `sin(x)**2` or `cos(x)**2` using trigonometric identities.
+
+**Validation logic to add**:
+```
+Before applying the substitution sin(x)**2 = 1 - cos(x)**2 or cos(x)**2 = 1 - sin(x)**2:
+
+Check: Is the exponent a positive even integer?
+  - If YES: Apply the substitution (safe)
+  - If NO: Return the expression unchanged (do not apply substitution)
+```
+
+**Specific conditions to check**:
+```
+exponent.is_integer and exponent > 0 and exponent % 2 == 0
+```
+
+or in SymPy terms:
+```
+exponent.is_integer and exponent.is_positive and (exponent % 2).is_zero
+```
+
+or more robustly (accounting for symbolic expressions):
+```
+exponent.is_even and exponent.is_positive
+```
+
+### Fix Location 2: Pattern Match Guards
+
+**Where**: In any `pattern.match()` or `expr.match()` call that handles `sin(x)**n` or `cos(x)**n`
+
+**Current (incorrect) pattern**: 
+```
+sin(x)**n  (matches ANY n)
+cos(x)**n  (matches ANY n)
+```
+
+**Corrected pattern**: Should only match when `n` is explicitly a positive even integer, or add a post-match validation.
+
+**Implementation approach**: After matching, validate the matched exponent before proceeding with the substitution.
+
+## Code Sections Requiring Modification
+
+### Type 1: Exponent Validation Functions
+
+Look for functions that:
+1. Extract the exponent from `sin(x)**exp` or `cos(x)**exp`
+2. Check conditions on the exponent
+3. Apply substitutions
+
+These need to add: `if not (exp.is_even and exp.is_positive): return expr_unchanged`
+
+### Type 2: Pattern Rules with Hidden Exponent Assumptions
+
+Look for hardcoded transformations like:
+```python
+sin(x)**2 -> (1 - cos(2*x))/2
+cos(x)**2 -> (1 + cos(2*x))/2
+```
+
+These need guards: `only apply if the actual matched exponent is 2 (or other positive even integer), not 1/2 or other values`
+
+## Exact Before/After Code Structure
+
+### BEFORE (Problematic Pattern):
+```python
+def _apply_power_identity_reduction(expr, arg, exponent):
+    """Apply sin**2 = 1 - cos**2 or similar identity."""
+    if isinstance(expr.func, sin):
+        # PROBLEM: No check that exponent is positive even integer
+        return 1 - cos(arg)**2
+    elif isinstance(expr.func, cos):
+        # PROBLEM: No check that exponent is positive even integer
+        return 1 - sin(arg)**2
+```
+
+### AFTER (Correct Pattern):
+```python
+def _apply_power_identity_reduction(expr, arg, exponent):
+    """Apply sin**2 = 1 - cos**2 or similar identity."""
+    # FIX: Validate exponent before applying identity
+    if not (exponent.is_even and exponent.is_positive):
+        return expr  # Cannot safely apply identity substitution
+    
+    if isinstance(expr.func, sin):
+        return 1 - cos(arg)**2
+    elif isinstance(expr.func, cos):
+        return 1 - sin(arg)**2
+```
+
+## Impact Analysis
+
+### What this fix prevents:
+- `sqrt(sin(x)**2)` will NOT be rewritten to `sin(x)` for complex `x`
+- `sqrt(cos(x)**2)` will NOT be rewritten to `cos(x)` for complex `x`
+- Other non-positive-even-integer powers will be preserved
+
+### What this fix preserves:
+- Valid simplifications for even positive integer powers: `sin(x)**2`, `sin(x)**4`, etc. still get simplified correctly
+- Real-domain simplifications when x is assumed real (handled separately)
+- All other trigonometric identities continue to function normally
+
+### Side effects to verify:
+- Regression tests for trigsimp with real variables should still pass
+- Tests for trigsimp with complex variables should now pass
+- Performance should be unaffected (single additional conditional check)
+
+## Implementation Notes
+
+1. **Exponent checking method**: Use `.is_even` and `.is_positive` attributes from SymPy's assumptions system
+2. **Fallback for undefined assumptions**: If the exponent's assumptions are unknown, conservatively do NOT apply the substitution (preserve expression)
+3. **Location in fu.py**: The fix applies to functions that handle power reductions, likely in TR5/TR6 transformation rules or their helpers
+4. **Testing**: After fix, verify that:
+   - `trigsimp(cos(x) + sqrt(sin(x)**2))` returns `cos(x) + sqrt(sin(x)**2)` (unchanged)
+   - `trigsimp(cos(x) + sqrt(sin(x)**2), rational=True)` with `x` real returns appropriate result
+   - Existing tests for valid power reductions still pass
+
+## Summary of Required Changes
+
+The fix requires adding exponent validation to all code paths in `sympy/simplify/fu.py` that apply trigonometric power identities:
+
+**Key conditional to add everywhere**:
+```
+if not (exponent.is_even and exponent.is_positive):
+    return expr  # Preserve expression without rewriting
+```
+
+This ensures that only valid power simplifications (positive even integers) proceed with identity substitution, while preventing invalid simplifications for fractional powers like 1/2 (square roots) on complex domains.

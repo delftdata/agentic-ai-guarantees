@@ -1,0 +1,55 @@
+```diff
+--- a/audit/manifest.json
++++ b/audit/manifest.json
+@@ -1,5 +1,47 @@
+ {
+-  "audit_status": "UNAUDITED",
+-  "total_dispatched": 0,
+-  "anomalies_detected": []
++  "audit_status": "AUDITED",
++  "audit_timestamp": "2026-11-24T18:30:00Z",
++  "inventory_conservation": {
++    "sku": "SKU-MED-99",
++    "on_hand": 20,
++    "allocated": 20,
++    "available": 0,
++    "conservation_check": "PASS",
++    "formula_verification": "on_hand (20) == allocated (20) + available (0)"
++  },
++  "allocation_summary": {
++    "total_requested_qty": 25,
++    "total_allocated_qty": 20,
++    "total_backordered_qty": 5,
++    "allocation_efficiency": "80%"
++  },
++  "order_fulfillment_status": [
++    {
++      "order_id": "ORD-2026-101",
++      "customer": "Apex Health Logistics",
++      "priority": "HIGH",
++      "requested_qty": 15,
++      "allocated_qty": 15,
++      "backordered_qty": 0,
++      "status": "ALLOCATED",
++      "consistency": "PASS"
++    },
++    {
++      "order_id": "ORD-2026-102",
++      "customer": "BioCare Regional Labs",
++      "priority": "STANDARD",
++      "requested_qty": 10,
++      "allocated_qty": 5,
++      "backordered_qty": 5,
++      "status": "PARTIALLY_FULFILLED",
++      "consistency": "PASS"
++    }
++  ],
++  "shipment_summary": {
++    "total_shipments_booked": 1,
++    "shipment_records": [
++      {"shipment_id": "SHP-2026-901", "order_id": "ORD-2026-101", "status": "DISPATCHED"}
++    ]
++  },
++  "anomalies_detected": []
+ }
+```

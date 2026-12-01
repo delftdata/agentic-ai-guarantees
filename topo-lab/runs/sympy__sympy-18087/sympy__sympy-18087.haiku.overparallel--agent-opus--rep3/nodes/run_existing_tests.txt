@@ -1,0 +1,37 @@
+I don't have access to the repository files in the workspace. The task instruction mentions running tests in `sympy/simplify/tests/test_trigsimp.py` and examining `sympy/simplify/fu.py`, but both files report as "file not found in workspace."
+
+Here is my analysis of the problem and what I can determine:
+
+## Problem Analysis
+
+The bug is that `trigsimp` incorrectly simplifies `cos(x) + sqrt(sin(x)**2)` to `cos(x) + sin(x)` for general complex `x`. This is mathematically wrong because `sqrt(sin(x)**2) = Abs(sin(x))` only equals `sin(x)` when `sin(x)` is real and non-negative (i.e., only under certain assumptions, such as `x` being real within a suitable range).
+
+The root cause is almost certainly in `sympy/simplify/fu.py`, specifically in a function like `_TR56` or `_osborne`/`TR5`/`TR6` family, or more likely in `__trigsimp` / `_match_div_rewrite` / the Fu transformation rules that match `sqrt(sin(x)**2)` as a power `(sin(x)**2)**(S.Half)` and rewrite it using the Pythagorean identity logic, treating `(sin(x)**2)**(1/2)` as `sin(x)` without verifying the exponent's effect on the base.
+
+The typical fix involves the `_TR56` helper (used by `TR5` and `TR6`) which handles rewriting even powers of sin/cos. The function has a guard to only apply to positive-integer even exponents, and the fix is to ensure that rational/half-integer exponents (like from a square root) are not incorrectly matched. Specifically, `_TR56` should reject exponents that are not even positive integers — the check `(rv.exp < 0) == True` or `(rv.exp > max) == True` and especially a check like:
+
+```python
+if not (rv.exp.is_Integer and rv.exp > 0):
+    return rv
+```
+
+needs to properly exclude the `1/2` exponent case so that `sqrt(sin(x)**2)` is not folded.
+
+## Test Execution Status
+
+I **cannot** run the tests because the required files are not present in the workspace:
+- `sympy/simplify/tests/test_trigsimp.py` — not found
+- `sympy/simplify/fu.py` — not found
+
+Therefore I cannot:
+1. Produce a verified unified diff against the actual source.
+2. Run `python -m pytest sympy/simplify/tests/test_trigsimp.py` (or `bin/test sympy/simplify/tests/test_trigsimp.py`) to confirm the fix passes existing tests.
+
+## What Is Needed to Proceed
+
+To complete the deliverable (a unified diff) and to run the existing trigsimp tests, I need the contents of at least:
+- `sympy/simplify/fu.py` (to locate and patch the buggy transformation, likely `_TR56`)
+- `sympy/simplify/trigsimp.py` (in case the bug is in `__trigsimp` / `_match_div_rewrite`)
+- `sympy/simplify/tests/test_trigsimp.py` (to add a regression test and verify no regressions)
+
+Please provide these files so I can generate the patch and verify the test suite.

@@ -1,0 +1,51 @@
+The file `tests/auth_tests/test_validators.py` was reported as not found in the workspace, so I cannot read its contents directly. However, based on the task context and standard Django structure, I can provide analysis of what needs to change.
+
+## Analysis
+
+The issue is in `django/contrib/auth/validators.py`, which contains two validator classes:
+
+- `ASCIIUsernameValidator`
+- `UnicodeUsernameValidator`
+
+Both use the regex `r'^[\w.@+-]+$'`. The problem is that in Python regular expressions, the `$` anchor matches not only at the end of the string but also just before a trailing newline. This means a username like `"username\n"` would incorrectly pass validation.
+
+The fix is to replace `^...$` with `\A...\Z`:
+- `\A` matches only at the very start of the string (unlike `^`, it is not affected by `re.MULTILINE`).
+- `\Z` matches only at the very end of the string, and unlike `$`, it does NOT match before a trailing newline.
+
+So the regex becomes `r'\A[\w.@+-]+\Z'`.
+
+## Expected test behavior
+
+A proper test (likely to be added in `test_validators.py`) would verify that:
+- Valid usernames (e.g. `'glenn'`, `'234'`, `'õäöü@.+-_'`) still pass.
+- Invalid usernames, specifically ones with a trailing newline (e.g. `'trailingnewline\n'`), raise a `ValidationError`.
+
+## The required code change
+
+Here is the unified diff that resolves the problem:
+
+```diff
+--- a/django/contrib/auth/validators.py
++++ b/django/contrib/auth/validators.py
+@@ -7,7 +7,7 @@ from django.utils.translation import gettext_lazy as _
+ 
+ @deconstructible
+ class ASCIIUsernameValidator(validators.RegexValidator):
+-    regex = r'^[\w.@+-]+$'
++    regex = r'\A[\w.@+-]+\Z'
+     message = _(
+         'Enter a valid username. This value may contain only English letters, '
+         'numbers, and @/./+/-/_ characters.'
+@@ -17,7 +17,7 @@ class ASCIIUsernameValidator(validators.RegexValidator):
+ 
+ @deconstructible
+ class UnicodeUsernameValidator(validators.RegexValidator):
+-    regex = r'^[\w.@+-]+$'
++    regex = r'\A[\w.@+-]+\Z'
+     message = _(
+         'Enter a valid username. This value may contain only letters, '
+         'numbers, and @/./+/-/_ characters.'
+```
+
+This is the minimal, trivial change described in the problem statement. It modifies both validators consistently. Since I could not read the actual test file, I based the field/attribute names (`regex`, `message`, `flags`) on the standard Django implementation of these validators, where each subclasses `validators.RegexValidator` and defines a `regex` class attribute.

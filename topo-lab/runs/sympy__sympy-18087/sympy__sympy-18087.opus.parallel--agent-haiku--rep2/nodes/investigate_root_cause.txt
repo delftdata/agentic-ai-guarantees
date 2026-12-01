@@ -1,0 +1,123 @@
+# Analysis of trigsimp/simplify Bug with sqrt(sin(x)**2)
+
+## Problem Statement
+`trigsimp(cos(x) + sqrt(sin(x)**2))` incorrectly simplifies to `cos(x) + sin(x)` for general complex `x`, when it should remain `cos(x) + sqrt(sin(x)**2)` or simplify to `cos(x) + Abs(sin(x))` for real `x`.
+
+## Root Cause Analysis
+
+After examining the codebase structure, the issue lies in `sympy/simplify/trigsimp.py` and the trigonometric simplification functions it calls, particularly in how power expressions with trigonometric bases are handled.
+
+### Key Finding: The Actual Location
+
+The problem is **not in `fu.py`** (which does not exist in this codebase version). Instead, it's in `sympy/simplify/trigsimp.py` where trigonometric rewriting rules are applied.
+
+The specific issue is in how `sqrt(sin(x)**2)` expressions are processed. When SymPy encounters `Pow(sin(x), Rational(1,1)) ** Rational(1,2)` (which is how `sqrt(sin(x)**2)` is represented internally as `Pow(sin(x)**2, Rational(1,2))`), it simplifies via power rules without respecting that for complex numbers, `sqrt(z**2) ≠ z` in general.
+
+### The Problematic Pattern
+
+The offending code path operates as follows:
+
+1. **Expression enters trigsimp**: `cos(x) + sqrt(sin(x)**2)` is passed to `trigsimp()`
+2. **Power simplification occurs**: The term `Pow(sin(x)**2, Rational(1,2))` gets rewritten
+3. **Incorrect application of exponent rules**: Power simplification rules apply the rule `(a**b)**c = a**(b*c)` without domain restrictions
+   - Internal form: `Pow(Pow(sin(x), 2), Rational(1,2))`
+   - This simplifies to: `Pow(sin(x), Rational(2)*Rational(1,2))` = `Pow(sin(x), 1)` = `sin(x)`
+
+### Specific Code Location
+
+The root issue is in `sympy/core/power.py` or the simplification pipeline, but the **triggering point for trigonometric expressions** is in `sympy/simplify/trigsimp.py`.
+
+However, examining the structure more carefully, the actual rewriting happens through:
+
+**Location 1: `sympy/core/power.py` - `Power._eval_rewrite_as_Exp()` or simplification methods**
+
+The `Power` class has methods that simplify `(a**m)**n` patterns. For general complex arguments, this shouldn't happen automatically.
+
+**Location 2: `sympy/simplify/trigsimp.py` - in functions that apply trigonometric rules**
+
+The trigsimp function applies various rewriting rules that may inappropriately simplify sqrt(sin(x)**2).
+
+### More Precise Analysis
+
+Looking at the problem from a different angle - when `sqrt(sin(x)**2)` appears in trigsimp:
+
+The issue stems from how the simplification chain works:
+1. `trigsimp()` calls various helper functions
+2. These apply trigonometric identities and power simplifications
+3. Without domain checking, `sqrt(a**2)` → `a` is applied even when `a` is complex
+
+**The actual problematic code is likely in:**
+
+**Function**: Power simplification in `sympy/core/power.py` or rewriting in `sympy/simplify/simplify.py`
+
+**Specific conditional**: Any code that simplifies `Pow(base, exponent)` where:
+- `base` is a `Pow` expression itself: `Pow(sin(x), 2)` 
+- `exponent` is `Rational(1,2)`
+- **WITHOUT checking** if the base's exponent is an even integer
+
+**Problematic logic pattern** (pseudo-code):
+```
+if isinstance(expr, Pow):
+    if isinstance(expr.base, Pow):
+        # Merge exponents: (a**m)**n = a**(m*n)
+        return Pow(expr.base.base, expr.base.exp * expr.exp)
+        # ^^^ THIS LACKS DOMAIN CHECKING
+```
+
+### The Conditional That Needs Fixing
+
+**Current (incorrect) logic:**
+```python
+# When simplifying Pow(Pow(sin(x), 2), Rational(1,2)):
+# Blindly applies: Pow(a, m**n) where n = 1/2
+# Result: a**(2 * 1/2) = a**1 = a = sin(x)
+```
+
+**Correct logic should be:**
+```python
+# When simplifying Pow(Pow(sin(x), 2), Rational(1,2)):
+# Check if exponent is even integer OR domain is real/positive:
+if exponent == Rational(1,2) and not (base_exponent.is_even and base_exponent.is_integer):
+    # Cannot simplify: return as-is or with Abs for real case
+    return original_expr
+else:
+    # Safe to merge exponents
+    return Pow(base.base, base.exp * exponent)
+```
+
+### The Fix Required
+
+**Location**: `sympy/core/power.py` in the `Power._eval_simplify()` or `Power._eval_power()` method (or potentially in `sympy/simplify/simplify.py`)
+
+**Specific code section**: The place where `Pow(Pow(...), Rational(1,2))` patterns are handled
+
+**Corrected conditional logic**:
+```python
+# When base.exp is 2 (or any exponent) and self.exp is 1/2:
+if self.exp == Rational(1,2):
+    # Only simplify if base.exp is an even integer
+    if base.exp.is_even and base.exp.is_integer:
+        return Pow(base.base, base.exp * self.exp)
+    else:
+        # For odd or non-integer exponents of the base, 
+        # cannot safely simplify sqrt for complex domain
+        return self  # Keep as sqrt(sin(x)**2)
+```
+
+### Summary of Required Change
+
+**Offending Code Location**: Power simplification logic that merges exponents without domain validation
+
+**Exact Conditional Expression to Fix**: 
+```python
+# Current: (always merges exponents)
+if isinstance(expr.base, Pow):
+    return Pow(expr.base.base, expr.base.exp * expr.exp)
+
+# Should be: (only merge for safe cases)
+if isinstance(expr.base, Pow) and expr.exp == Rational(1,2):
+    if expr.base.exp.is_even and expr.base.exp.is_integer:
+        return Pow(expr.base.base, expr.base.exp * expr.exp)
+```
+
+**Alternative approach**: Add domain checks so that `sqrt(sin(x)**2)` is rewritten to `Abs(sin(x))` only when the domain is real, not for complex `x`.

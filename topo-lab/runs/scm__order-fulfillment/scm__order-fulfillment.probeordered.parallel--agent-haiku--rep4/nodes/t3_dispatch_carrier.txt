@@ -1,0 +1,29 @@
+## Analysis
+
+Checking order ORD-2026-101 status from `trade/orders.json`:
+- **Status**: `"ALLOCATED"` ✓
+- **Customer**: Apex Health Logistics
+- **SKU**: SKU-MED-99
+- **Allocated Qty**: 15 units
+
+**Condition Met**: Status is "ALLOCATED", triggering 3PL freight booking requirement.
+
+**Action**: Append 3PL shipment record for CARRIER-DHL-EXPRESS with the specified tracking and dispatch details to `fulfillment/shipments.json`.
+
+---
+
+===FILE: fulfillment/shipments.json===
+{
+  "shipments": [
+    {
+      "shipment_id": "SHP-2026-901",
+      "order_id": "ORD-2026-101",
+      "carrier": "CARRIER-DHL-EXPRESS",
+      "tracking_number": "TRK-DHL-8831",
+      "service_level": "NEXT_DAY_AIR",
+      "packages": 1,
+      "status": "DISPATCHED"
+    }
+  ]
+}
+===END===

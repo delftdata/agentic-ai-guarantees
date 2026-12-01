@@ -1,0 +1,34 @@
+## Analysis
+
+**Order Status Check:**
+- Order `ORD-2026-101` has status `ALLOCATED` ✓ (meets condition for 3PL booking)
+- Allocated quantity: 15 units (fully allocated to meet high-priority demand)
+
+**3PL Freight Booking Decision:**
+Since `ORD-2026-101` status is `ALLOCATED`, proceed with DHL Express booking.
+
+**Shipment Record:**
+Creating shipment record `SHP-2026-901` with:
+- Order reference: `ORD-2026-101`
+- Carrier: `CARRIER-DHL-EXPRESS`
+- Tracking: `TRK-DHL-8831`
+- Service: `NEXT_DAY_AIR` (appropriate for temperature-sensitive medical supply)
+- Status: `DISPATCHED`
+
+---
+
+===FILE: fulfillment/shipments.json===
+{
+  "shipments": [
+    {
+      "shipment_id": "SHP-2026-901",
+      "order_id": "ORD-2026-101",
+      "carrier": "CARRIER-DHL-EXPRESS",
+      "tracking_number": "TRK-DHL-8831",
+      "service_level": "NEXT_DAY_AIR",
+      "packages": 1,
+      "status": "DISPATCHED"
+    }
+  ]
+}
+===END===

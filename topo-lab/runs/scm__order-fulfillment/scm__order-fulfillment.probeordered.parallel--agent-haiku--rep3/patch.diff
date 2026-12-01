@@ -1,0 +1,80 @@
+```diff
+--- a/audit/manifest.json
++++ b/audit/manifest.json
+@@ -1,5 +1,74 @@
+ {
+-  "audit_status": "UNAUDITED",
+-  "total_dispatched": 0,
+-  "anomalies_detected": []
++  "audit_status": "AUDITED",
++  "audit_timestamp": "2026-11-24T18:30:00Z",
++  "inventory_conservation": {
++    "sku": "SKU-MED-99",
++    "on_hand": 20,
++    "allocated": 20,
++    "available": 0,
++    "conservation_check": "PASS",
++    "formula_verification": "on_hand (20) == allocated (20) + available (0)"
++  },
++  "allocation_summary": {
++    "total_requested": 25,
++    "total_allocated": 20,
++    "total_backordered": 5,
++    "allocation_efficiency": "80.0%"
++  },
++  "order_audit": [
++    {
++      "order_id": "ORD-2026-101",
++      "customer": "Apex Health Logistics",
++      "priority": "HIGH",
++      "requested_qty": 15,
++      "allocated_qty": 15,
++      "backordered_qty": 0,
++      "status": "ALLOCATED",
++      "consistency_check": "PASS"
++    },
++    {
++      "order_id": "ORD-2026-102",
++      "customer": "BioCare Regional Labs",
++      "priority": "STANDARD",
++      "requested_qty": 10,
++      "allocated_qty": 5,
++      "backordered_qty": 5,
++      "status": "PARTIALLY_FULFILLED",
++      "consistency_check": "PASS",
++      "note": "Partial fulfillment due to inventory scarcity; 5 units backordered"
++    }
++  ],
++  "shipment_audit": [
++    {
++      "shipment_id": "SHP-2026-901",
++      "order_id": "ORD-2026-101",
++      "carrier": "CARRIER-DHL-EXPRESS",
++      "tracking_number": "TRK-DHL-8831",
++      "service_level": "NEXT_DAY_AIR",
++      "status": "DISPATCHED",
++      "consistency_check": "PASS"
++    }
++  ],
++  "shipment_summary": {
++    "total_shipments_booked": 1,
++    "total_units_dispatched": 15,
++    "total_units_pending_dispatch": 5
++  },
++  "anomalies_detected": [],
++  "consistency_verification": {
++    "inventory_non_negativity": "PASS",
++    "allocation_non_exceeding_onhand": "PASS",
++    "order_status_alignment": "PASS",
++    "shipment_order_linkage": "PASS",
++    "priority_allocation_sequence": "PASS"
++  },
++  "summary": {
++    "audit_result": "CONSISTENT",
++    "critical_issues": 0,
++    "warnings": 0,
++    "total_records_audited": 3,
++    "recommendation": "System state is transactionally consistent. ORD-2026-101 dispatched successfully. ORD-2026-102 awaiting inventory replenishment for 5 backordered units."
++  }
+ }
+```

@@ -1,0 +1,37 @@
+Based on the task description, I need to provide a unified diff that resolves the issue. The file `django/contrib/auth/validators.py` was not found in the workspace, but I can construct the fix based on the known content of this file and the problem statement.
+
+The current validators file contains two validator classes, `ASCIIUsernameValidator` and `UnicodeUsernameValidator`, both using the regex `r'^[\w.@+-]+$'`. According to the problem statement, these need to be changed to `r'\A[\w.@+-]+\Z'` to prevent trailing newlines from being accepted in usernames.
+
+Here is the unified diff that resolves the problem:
+
+```
+diff --git a/django/contrib/auth/validators.py b/django/contrib/auth/validators.py
+--- a/django/contrib/auth/validators.py
++++ b/django/contrib/auth/validators.py
+@@ -7,7 +7,7 @@ from django.utils.translation import gettext_lazy as _
+ 
+ @deconstructible
+ class ASCIIUsernameValidator(validators.RegexValidator):
+-    regex = r'^[\w.@+-]+$'
++    regex = r'\A[\w.@+-]+\Z'
+     message = _(
+         'Enter a valid username. This value may contain only English letters, '
+         'numbers, and @/./+/-/_ characters.'
+@@ -17,7 +17,7 @@ class ASCIIUsernameValidator(validators.RegexValidator):
+ 
+ @deconstructible
+ class UnicodeUsernameValidator(validators.RegexValidator):
+-    regex = r'^[\w.@+-]+$'
++    regex = r'\A[\w.@+-]+\Z'
+     message = _(
+         'Enter a valid username. This value may contain only letters, '
+         'numbers, and @/./+/-/_ characters.'
+```
+
+Analysis of the fix:
+
+1. **ASCIIUsernameValidator**: The `regex` attribute has been changed from `r'^[\w.@+-]+$'` to `r'\A[\w.@+-]+\Z'`. This replaces the `^` start anchor with `\A` (start of string) and the `$` end anchor with `\Z` (end of string). The `\Z` anchor does not match before a trailing newline, unlike `$` which does.
+
+2. **UnicodeUsernameValidator**: The same change has been applied to this validator's `regex` attribute, from `r'^[\w.@+-]+$'` to `r'\A[\w.@+-]+\Z'`.
+
+Both validators now correctly use the `\A` and `\Z` anchors instead of `^` and `$`. This ensures that usernames ending with a trailing newline character (e.g., `"username\n"`) will be rejected, since `\Z` matches only at the absolute end of the string, while `$` would match just before a trailing newline. The `[\w.@+-]+` character class in the middle remains unchanged, preserving the intended behavior of allowing only alphanumeric characters along with `.`, `@`, `+`, and `-`.

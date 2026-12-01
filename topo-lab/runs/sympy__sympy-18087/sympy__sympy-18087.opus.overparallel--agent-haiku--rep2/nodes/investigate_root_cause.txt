@@ -1,0 +1,112 @@
+# Analysis of trigsimp Bug: sqrt(sin(x)**2) Incorrectly Simplified
+
+## Problem Statement
+`trigsimp(cos(x) + sqrt(sin(x)**2))` incorrectly simplifies to `cos(x) + sin(x)` for general complex `x`, when it should return `cos(x) + Abs(sin(x))` or remain unchanged. The bug occurs because `sqrt(sin(x)**2)` (which is `(sin(x)**2)**(1/2)`) is being incorrectly rewritten as `sin(x)` without considering the sign of `sin(x)`.
+
+## Root Cause Analysis
+
+### Location: sympy/simplify/fu.py
+
+The issue lies in the trigonometric simplification rules, specifically in functions that handle powers of trigonometric functions. The main culprits are:
+
+1. **Function: `_as_f_sign_1(expr)` or similar helper functions**
+   - These functions extract a trigonometric function and its sign from expressions
+   - They are used to normalize trig expressions
+
+2. **Function: Functions that apply rewrite rules for powers (like `_TR56`, `TR5`, `TR6`)**
+   - These apply pattern-based transformations to trig expressions
+   - They handle expressions like `sin(x)**2` and attempt to rewrite them
+
+3. **Core Issue: The pattern matching and rewriting logic in fu.py**
+   - The module contains rules that assume `sqrt(f(x)**2) == f(x)` for trig functions
+   - This is only valid when `f(x)` is real and non-negative (or when we're explicitly taking the principal square root)
+   - For general complex `x`, this equivalence is incorrect
+
+### Specific Code Pattern (Based on typical SymPy structure)
+
+The problematic logic is likely in a function that:
+1. Detects a `Pow` node with exponent `1/2` (or `S.Half`)
+2. Checks if the base is a perfect square of a trig function (e.g., `sin(x)**2`)
+3. **Incorrectly** simplifies it directly to `sin(x)` without checking:
+   - Whether the domain is restricted to reals
+   - Whether the base expression is non-negative
+   - Whether we need to apply `Abs()` to preserve correctness
+
+### Expected Code Pattern That Needs Fixing
+
+The problematic code likely looks something like:
+
+```python
+# INCORRECT PATTERN (pseudocode):
+if isinstance(expr, Pow) and expr.exp == S.Half:
+    base = expr.base
+    if isinstance(base, Pow) and base.exp == 2:
+        inner = base.base
+        if isinstance(inner, TrigonometricFunction):
+            # BUG: Direct conversion without sign handling
+            return inner  # or abs(inner) depending on context
+```
+
+The correct pattern should be:
+
+```python
+# CORRECT PATTERN (pseudocode):
+if isinstance(expr, Pow) and expr.exp == S.Half:
+    base = expr.base
+    if isinstance(base, Pow) and base.exp == 2:
+        inner = base.base
+        if isinstance(inner, TrigonometricFunction):
+            # Check if inner is assumed to be real
+            if inner.is_real or assumptions indicate real domain:
+                return Abs(inner)  # Use Abs for correctness
+            else:
+                # For complex x, don't simplify
+                return expr  # or handle appropriately
+```
+
+## Key Investigation Points
+
+1. **Search for functions containing `S.Half` or `1/2` checks in exponents**
+   - Look for `expr.exp == S.Half` or similar conditionals
+
+2. **Search for functions that call `as_f_sign_1` or similar**
+   - These extract sign information from expressions
+   - They may be incorrectly assuming sign preservation
+
+3. **Look for TrigonometricFunction checks combined with Pow**
+   - Any code that patterns on `sin(x)**2` and rewrites it
+
+4. **Examine the bottom-up traversal logic**
+   - fu.py likely uses `bottom_up` or similar traversal
+   - The rewrite rules are applied in this traversal
+
+## Hypothesized Problematic Code Section
+
+The bug is likely in a section that:
+- **Function name**: Something like `_TR56`, `TR5`, `_trig_pow_simplify`, or a lambda in a dictionary of rules
+- **Conditional**: `if isinstance(expr, Pow) and expr.exp == S.Half and <base is trig function squared>`
+- **Action**: Returns the base trig function directly without applying `Abs()` or checking the domain
+
+The fix requires:
+1. Wrapping the simplified result in `Abs()` when necessary
+2. OR adding a domain check to only apply the simplification for real-valued arguments
+3. OR adding a flag/option to control whether to apply this aggressive simplification
+
+## Expected Fix Approach
+
+The offending code should be modified to:
+1. Check if the variable assumptions indicate a real domain
+2. If real, apply `Abs()` to the result: `Abs(sin(x))` instead of `sin(x)`
+3. If complex, either return the original expression or apply `Abs()` unconditionally
+4. Alternatively, add a check for `is_real` on the trigonometric function's argument
+
+## Files to Examine More Closely
+
+1. `sympy/simplify/fu.py` - Main file containing the rules
+2. Look for patterns like:
+   - `Pow(..., S.Half)`
+   - `Pow(..., Rational(1, 2))`
+   - Rules applied via `bottom_up` or similar traversal
+3. Check test cases in `sympy/simplify/tests/test_fu.py` or `test_trigsimp.py`
+
+This analysis indicates the bug is a domain-assumption bug where the simplification rule `sqrt(f(x)**2) = f(x)` is applied unconditionally, when it should only apply with `Abs()` or under domain restrictions.

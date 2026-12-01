@@ -1,0 +1,78 @@
+I don't have access to the file contents since the file was not found in the workspace. However, I can share my analysis of this known issue based on understanding of SymPy's trig simplification code.
+
+## Analysis
+
+The bug is that `trigsimp(cos(x) + sqrt(sin(x)**2))` incorrectly returns `cos(x) + sin(x)` for general complex `x`, which is wrong because `sqrt(sin(x)**2) = |sin(x)|` only for real values, and simplifies to `sin(x)` only when `sin(x)` is non-negative.
+
+### Likely source of the bug
+
+The problem is almost certainly in `sympy/simplify/fu.py`, specifically in the function **`_TR56`** (the helper used by `TR5` and `TR6`), and possibly in `_osborne`/`_osbornei` or `TR5`/`TR6` themselves.
+
+`_TR56` is designed to rewrite powers of sine/cosine:
+- `TR5`: `sin(x)**2 -> 1 - cos(x)**2`
+- `TR6`: `cos(x)**2 -> 1 - sin(x)**2`
+
+The core `_TR56` function examines a power `base**exp` where `base` is `sin` or `cos`. It contains logic like this:
+
+```python
+def _f(rv):
+    # bottom out
+    if not (rv.is_Pow and rv.base.func == f):
+        return rv
+
+    if not rv.exp.is_Integer:
+        if rv.exp.is_Rational and rv.exp.q == 2:
+            ...  # or some half-handling
+        else:
+            return rv
+
+    if (rv.exp < 0) == True:
+        return rv
+    if (rv.exp > max) == True:
+        return rv
+    ...
+```
+
+The key defect: the guard that checks whether the exponent is an even integer (or an acceptable rational) is not strict enough. When the expression is `sqrt(sin(x)**2)`, this is internally represented as `(sin(x)**2)**(1/2)` or `Pow(sin(x), 2*(1/2))` — depending on automatic simplification, `sqrt(sin(x)**2)` may be held as `Pow(sin(x)**2, S.Half)`.
+
+The issue: the `_TR56` logic (via a check that accepts `rv.exp` when it is a positive even integer) ends up treating the inner `sin(x)**2` and then the sqrt collapses it to `sin(x)`. The rewrite `sin(x)**2 -> 1 - cos(x)**2` and the subsequent recombination through the `fu` machinery loses the absolute-value / branch information.
+
+### The actual check that needs guarding
+
+In `_TR56`, there is typically a line:
+
+```python
+if rv.exp.is_Integer:
+    ...
+```
+
+and crucially a half-power branch that, when exp has `q == 2`, proceeds to rewrite. The fix needs to ensure that `_TR56` does **not** process a power whose exponent is not an integer in a way that would allow `sqrt(sin(x)**2)` to be rewritten as if `sqrt` distributes over the base. Specifically:
+
+- The condition handling `rv.exp` should bail out (`return rv`) unless `rv.exp.is_integer` is `True` (and even). A fractional exponent like `1/2` applied to `sin(x)**2` must be rejected.
+
+### Recommended fix
+
+In `_TR56` in `sympy/simplify/fu.py`, tighten the early-return guard so that non-integer exponents are rejected:
+
+```python
+def _f(rv):
+    # bottom out
+    if not (rv.is_Pow and rv.base.func == f):
+        return rv
+
+    if not rv.exp.is_Integer:
+        return rv          # <-- reject half-integer / rational exponents
+    ...
+```
+
+(or, if the half-power branch must be kept for legitimate cases, add an explicit check that the base is non-negative, e.g. `rv.base.is_nonnegative` before rewriting.)
+
+Additionally, the root cause may be that `sqrt(sin(x)**2)` is being auto-simplified to `sin(x)` elsewhere (in `Pow._eval_power` / `powsimp` / `powdenest`), via rules that assume `(z**2)**(1/2) == z`. That assumption is only valid when `z` is non-negative. The guard in `powsimp`/`powdenest` using the `force` flag or `is_nonnegative` checks is the place where `sqrt(x**2) -> x` is incorrectly permitted. The correct simplification is `sqrt(sin(x)**2) = Abs(sin(x))` for real `sin(x)`.
+
+### Summary
+
+- Primary suspect: `_TR56` helper in `sympy/simplify/fu.py` processing `Pow` objects with non-integer (half) exponents.
+- Secondary suspects: `TR5`/`TR6` and the Osborne helpers.
+- The fix: reject non-integer exponents in `_TR56` (add `if not rv.exp.is_Integer: return rv`), or require `rv.base.is_nonnegative` before rewriting, so that `sqrt(sin(x)**2)` is not collapsed to `sin(x)` for general complex/real `x`.
+
+Without the actual file contents I cannot produce a guaranteed-clean unified diff, but the targeted change is the `_TR56` exponent guard in `sympy/simplify/fu.py`.

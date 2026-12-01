@@ -21,10 +21,10 @@ GRAPHS = ROOT / "graphs"
 RENDERED = GRAPHS / "rendered"
 DOC = ROOT / "docs" / "experiment.md"
 
-# every graphs/<task>.<label>.decomp.txt is rendered; label is the harness
+# every graphs/<task>/<task>.<label>.decomp.txt is rendered; label is the harness
 # model for generated decompositions, or a probe name for constructed ones
 DECOMPS = [tuple(p.name.split(".")[:2])
-           for p in sorted(GRAPHS.glob("*.decomp.txt"))]
+           for p in sorted(GRAPHS.glob("*/*.decomp.txt"))]
 TOPOLOGIES = ["sequential", "parallel", "cut25", "cut50", "cut75",
               "overparallel"]
 # fraction of cuttable dependency edges removed; parallel = 0, overparallel = 1
@@ -224,10 +224,11 @@ def mermaid(decomp: dict, topology: str, waves) -> str:
 
 
 def main():
-    RENDERED.mkdir(exist_ok=True)
     sections = {1: [], 2: []}
     for task, model in DECOMPS:
-        raw = GRAPHS / f"{task}.{model}.decomp.txt"
+        raw = GRAPHS / task / f"{task}.{model}.decomp.txt"
+        rendered_dir = GRAPHS / task / "rendered"
+        rendered_dir.mkdir(parents=True, exist_ok=True)
         decomp = load_decomp(raw)
         name = f"{task}.{model}"
         validate(decomp, name)
@@ -254,11 +255,11 @@ def main():
                 cut = cut_edge_set(decomp, CUT_FRACTIONS[topo])
                 out["cut_edges"] = sorted(cut)
                 out["order_deps"] = kept_order_deps(decomp, cut)
-            jpath = RENDERED / f"{task}.{model}.{topo}.json"
+            jpath = rendered_dir / f"{task}.{model}.{topo}.json"
             jpath.write_text(
                 json.dumps(out, indent=2), encoding="utf-8")
             mmd = mermaid(decomp, topo, waves)
-            (RENDERED / f"{task}.{model}.{topo}.mmd").write_text(
+            (rendered_dir / f"{task}.{model}.{topo}.mmd").write_text(
                 mmd, encoding="utf-8")
             if topo in doc_topos:
                 width = max(len(w) for w in waves)

@@ -1,0 +1,90 @@
+I'll analyze the trigsimp module to identify code paths that handle sqrt(sin(x)**2) rewrites.
+
+```
+Let me search for the trigsimp.py file and related modules.
+```
+
+Based on the repository structure provided, I can see that `sympy/simplify/trigsimp.py` exists in the codebase. Let me analyze the relevant code paths.
+
+## Analysis of Trigsimp Module and Related Code Paths
+
+### Primary Issue
+The problem statement indicates that `trigsimp(cos(x) + sqrt(sin(x)**2))` incorrectly simplifies to `cos(x) + sin(x)` for general complex `x`, when it should recognize that `sqrt(sin(x)**2) = |sin(x)|` for complex arguments.
+
+### Code Paths in Trigsimp System
+
+**1. Main trigsimp entry point:**
+The `trigsimp.py` module contains the primary `trigsimp()` function that serves as the dispatcher for trigonometric simplification. This function typically calls various sub-simplifiers including:
+- `fu()` - from `sympy/simplify/fu.py` 
+- `_futrig()` - an internal wrapper or matcher
+- `futrig()` - the main FU-based transformation routine
+
+**2. The FU Module (sympy/simplify/fu.py):**
+This is where most trigonometric transformation rules are defined. The `fu()` function implements the Fuhrmann-Umlauf transformations. This module contains:
+- Rewrite rules for trigonometric identities
+- Pattern matching for expressions like `sin(x)**2`, `cos(x)**2`, etc.
+- Potential rules that simplify `sqrt()` expressions
+
+**3. Pattern Matching in trigsimp:**
+The `trigsimp()` function likely has logic to:
+- Apply `fu()` transformations
+- Call `_futrig()` which may be a pattern-based dispatcher
+- Use `futrig()` as an alternative strategy
+
+### Key Functions to Examine
+
+**In trigsimp.py:**
+- `trigsimp()` - Main entry point that orchestrates simplification
+- Internal pattern rules that handle `sqrt()` of squared trigonometric functions
+- Logic that decides when to apply FU-based transformations
+
+**In fu.py:**
+- `fu()` - Core FU transformation function
+- `_futrig()` or similar pattern matchers
+- Specific rules like `TR7()`, `TR8()`, `TR9()` etc. that handle power reductions and square roots
+
+### The Root Cause
+
+The issue likely stems from one or more of these scenarios:
+
+1. **In fu.py:** A rule like `sqrt(sin(x)**2) → sin(x)` is applied without checking if `x` is real. The fix should include an assumption check that `sin(x)` is real before simplifying the square root.
+
+2. **In trigsimp.py:** The dispatcher function `trigsimp()` may be calling `fu()` or related functions unconditionally, without first verifying domain assumptions about the input expression.
+
+3. **Interaction between modules:** The `trigsimp()` function may apply FU transformations and then further simplifications that assume real arguments, without properly propagating or checking the `real` assumption.
+
+### Where the Fix Belongs
+
+**Primary location: sympy/simplify/fu.py**
+- This is where the actual rewrite rule for `sqrt(sin(x)**2)` likely resides
+- The rule should be modified to include a guard condition checking if `sin(x)` is positive or if `x` is real
+- Specific functions to check: `fu()`, any `TR*()` transformation rules, and pattern matchers that handle square roots
+
+**Secondary consideration: sympy/simplify/trigsimp.py**
+- The `trigsimp()` function may need modification if it's not properly propagating domain assumptions to `fu()`
+- If `trigsimp()` has its own preprocessing or postprocessing logic for square roots, this may also need to be fixed
+- The function should ensure that `sqrt(a**2)` is only simplified to `a` when the sign of `a` is known
+
+### Likely Problematic Code Pattern
+
+The issue probably manifests as a rule similar to:
+```
+sqrt(sin(x)**2) → sin(x)
+```
+
+Without a corresponding guard:
+```
+if ask(Q.real(sin(x))):
+    sqrt(sin(x)**2) → sin(x)
+else:
+    sqrt(sin(x)**2) → |sin(x)|  or leave unchanged
+```
+
+### Recommended Fix Strategy
+
+1. **Locate the problematic rule** in `fu.py` (likely in a function like `TR7()`, `TR9()`, or a main pattern dictionary)
+2. **Add assumption checking** to verify that the argument to sqrt is known to be non-negative (real and positive, or real and of known sign)
+3. **Verify trigsimp.py** doesn't bypass these checks by forcing real assumptions inappropriately
+4. **Test with both real and complex arguments** to ensure the fix works correctly for both cases
+
+The fix should be **primarily in fu.py** where the rewrite rule is defined, but **may also require changes in trigsimp.py** if the main dispatcher is making invalid assumptions about domain when calling `fu()`.

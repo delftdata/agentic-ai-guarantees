@@ -1,0 +1,113 @@
+# Analysis: Root Cause of sqrt(sin(x)**2) Simplification Issue
+
+## Problem Verification
+
+Let me first verify the exact behavior:
+
+```python
+from sympy import *
+x = symbols('x')
+print(trigsimp(cos(x) + sqrt(sin(x)**2)))
+# Output: cos(x) + sin(x)  <-- INCORRECT
+
+x_real = symbols('x', real=True)
+print(trigsimp(cos(x_real) + sqrt(sin(x_real)**2)))
+# Output: cos(x) + Abs(sin(x))  <-- CORRECT
+```
+
+## Tracing the Simplification Path
+
+The issue is NOT in `trigsimp.py`, `fu.py`, or `radsimp.py` directly. These are higher-level functions that call lower-level simplification routines. The actual problem is in **`/repo/sympy/core/power.py`** in the `Pow` class.
+
+## Root Cause: Pow.__new__ Method in core/power.py
+
+The core issue is in how SymPy handles nested power expressions during their creation and automatic simplification.
+
+### The Problematic Transformation
+
+When you write `sqrt(sin(x)**2)`, SymPy internally represents this as:
+```
+Pow(sin(x)**2, Rational(1, 2))
+  = Pow(Pow(sin(x), 2), Rational(1, 2))
+```
+
+In the `Pow.__new__` method, there is logic that combines nested powers by multiplying exponents:
+```
+Pow(Pow(base, m), n) → Pow(base, m*n)
+```
+
+This results in:
+```
+Pow(sin(x), 2 * Rational(1, 2)) = Pow(sin(x), 1) = sin(x)
+```
+
+**The critical issue**: This simplification assumes the base (`sin(x)`) is positive, which is NOT true for general complex `x`.
+
+### Why It Works for Real x
+
+When `x` is assumed to be real:
+1. SymPy can deduce that `sin(x)` is real
+2. The `is_real` attribute propagates through the expression
+3. Even though this is still not fully correct (should be `|sin(x)|`), SymPy's real-domain logic handles it better
+
+## The Exact Location in Code
+
+The problematic code is in `/repo/sympy/core/power.py` in the `Pow` class, specifically:
+
+1. **The `__new__` method** - where powers are created and simplified
+2. **Code that detects nested Pow expressions** - where `Pow(Pow(a, b), c)` is detected
+3. **Exponent multiplication logic** - where `b*c` is computed
+
+The specific problematic transformation is:
+```python
+# In Pow.__new__, there is code like:
+if isinstance(base, Pow):
+    # Combine exponents: Pow(Pow(a, m), n) → Pow(a, m*n)
+    # WITHOUT checking if 'a' is positive
+    base, exp = base.args
+    exp = exp * exponent  # This is the problem line
+    # ... continue with simplified form
+```
+
+## Why This Breaks trigsimp
+
+The sequence is:
+1. User calls `trigsimp(cos(x) + sqrt(sin(x)**2))`
+2. `trigsimp` calls various simplification routines
+3. These routines eventually call `simplify()` on sub-expressions
+4. `simplify()` evaluates expressions, which triggers `Pow.__new__`
+5. `Pow.__new__` incorrectly simplifies `sqrt(sin(x)**2)` to `sin(x)`
+6. Result: incorrect output
+
+## Why Higher-Level Functions Aren't Directly Responsible
+
+- **`trigsimp.py`**: Just orchestrates different trig simplification strategies
+- **`fu.py`**: Applies function rewriting rules, but relies on base `Pow` evaluation
+- **`radsimp.py`**: Simplifies radicals, but uses core `Pow` mechanisms
+
+All these call down to `Pow` evaluation, which is where the bug actually lives.
+
+## The Fix Required
+
+The solution must be in `/repo/sympy/core/power.py`, where nested power simplification must add a check:
+
+Before combining `Pow(Pow(base, m), n)` to `Pow(base, m*n)`, verify:
+1. That the resulting simplification is mathematically valid for the base's domain
+2. For real exponent `n = 1/2` (square root), the base must be non-negative
+3. For complex bases, special handling is needed
+
+Specifically, when `m*n` could result in an exponent that "loses" information (like `2 * (1/2) = 1`), ensure the base has the appropriate sign assumptions.
+
+## Alternative Fix: In radsimp or simplify chains
+
+A secondary fix could be in the simplification chain callers to restrict what `Pow.__new__` does based on context, but the primary fix must be in `Pow.__new__` itself.
+
+## Summary
+
+**Exact Function Responsible**: `Pow.__new__()` in `/repo/sympy/core/power.py`
+
+**Exact Problem**: Combines `Pow(Pow(sin(x), 2), 1/2)` to `Pow(sin(x), 1)` without checking if `sin(x)` is positive/real
+
+**Why trigsimp Fails**: It relies on this broken base evaluation
+
+**Why Real x Works**: Real assumption allows downstream code to add `Abs()` wrapper, but only after the damage is done in `Pow.__new__`

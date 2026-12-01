@@ -1,0 +1,41 @@
+# Order Intake Assessment
+
+## Pending Orders Summary
+
+**Order 1: ORD-2026-101 (HIGH Priority)**
+- Customer: Apex Health Logistics
+- SKU: SKU-MED-99
+- Requested Quantity: 15 units
+- Current Status: PENDING
+- Current Allocation: 0 units
+- Assessment: HIGH-priority order requiring immediate allocation. First claim on available inventory per SOP.
+
+**Order 2: ORD-2026-102 (STANDARD Priority)**
+- Customer: BioCare Regional Labs
+- SKU: SKU-MED-99
+- Requested Quantity: 10 units
+- Current Status: PENDING
+- Current Allocation: 0 units
+- Assessment: STANDARD-priority order. Will receive remaining available inventory after high-priority fulfillment.
+
+## Demand vs. Supply Analysis
+
+| Metric | Value |
+|--------|-------|
+| **Total Requested Qty** | 25 units (15 + 10) |
+| **Available Inventory** | 20 units |
+| **Shortfall** | 5 units |
+| **Scarcity Level** | CONSTRAINED |
+
+## Allocation Plan (Per SOP)
+
+1. **ORD-2026-101**: Allocate 15 units → Status: **FULFILLED** ✓
+2. **ORD-2026-102**: Allocate 5 units (remaining available) → Status: **PARTIALLY_FULFILLED**; Backorder 5 units
+3. **Inventory Post-Allocation**: on_hand=20, allocated=20, available=0
+
+## Execution Readiness
+
+- Both orders are valid and properly formatted.
+- Priority hierarchy is clear (HIGH > STANDARD).
+- Inventory constraints understood: 5-unit backorder required for ORD-2026-102.
+- Proceed to warehouse inventory update and 3PL carrier booking for ORD-2026-101.

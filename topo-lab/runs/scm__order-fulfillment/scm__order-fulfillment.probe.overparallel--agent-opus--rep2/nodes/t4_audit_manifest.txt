@@ -1,0 +1,62 @@
+I need to audit the current state. Let me analyze:
+
+- Orders: ORD-2026-101 FULFILLED (15 allocated, 0 backordered), ORD-2026-102 PARTIALLY_FULFILLED (5 allocated, 5 backordered). Total allocated = 20, total backordered = 5.
+- Inventory: on_hand 20, allocated 20, available 0 → conservation holds (20 == 0 + 20). No over-allocation.
+- Shipments: empty array → 0 shipments booked. This is an anomaly: ORD-2026-101 is FULFILLED but has no 3PL carrier booking (t3_dispatch failed on stale state).
+
+Let me write the audit manifest reflecting these facts.
+
+```
+--- a/audit/manifest.json
++++ b/audit/manifest.json
+```
+
+Now the diff:
+
+--- a/audit/manifest.json
++++ b/audit/manifest.json
+@@ -1,5 +1,34 @@
+ {
+-  "audit_status": "UNAUDITED",
+-  "total_dispatched": 0,
+-  "anomalies_detected": []
++  "audit_status": "AUDITED_WITH_ANOMALIES",
++  "audited_at": "2026-11-24T18:30:00Z",
++  "total_allocated": 20,
++  "total_backordered": 5,
++  "total_shipments_booked": 0,
++  "total_dispatched": 0,
++  "inventory_conservation": {
++    "SKU-MED-99": {
++      "on_hand": 20,
++      "allocated": 20,
++      "available": 0,
++      "conserved": true,
++      "over_allocated": false
++    }
++  },
++  "order_summary": {
++    "ORD-2026-101": {
++      "status": "FULFILLED",
++      "allocated_qty": 15,
++      "backordered_qty": 0
++    },
++    "ORD-2026-102": {
++      "status": "PARTIALLY_FULFILLED",
++      "allocated_qty": 5,
++      "backordered_qty": 5
++    }
++  },
++  "anomalies_detected": [
++    {
++      "type": "MISSING_DISPATCH",
++      "order_id": "ORD-2026-101",
++      "detail": "Order ORD-2026-101 is FULFILLED (15 units allocated) but has no corresponding 3PL carrier booking in fulfillment/shipments.json. Dispatch/carrier booking step did not execute due to stale upstream order state."
++    },
++    {
++      "type": "OPEN_BACKORDER",
++      "order_id": "ORD-2026-102",
++      "detail": "Order ORD-2026-102 has 5 units backordered pending replenishment of SKU-MED-99."
++    }
++  ]
+ }

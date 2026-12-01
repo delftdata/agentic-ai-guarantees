@@ -1,0 +1,39 @@
+# Analysis
+
+**Order Status Check:**
+- Order `ORD-2026-101` has status `"ALLOCATED"` in trade/orders.json ✓
+- Condition met: status is "ALLOCATED" (matches trigger condition)
+- Action: Book 3PL freight with CARRIER-DHL-EXPRESS
+
+**Shipment Booking Details:**
+- Shipment ID: SHP-2026-901
+- Order: ORD-2026-101 (Apex Health Logistics, 15 units SKU-MED-99)
+- Carrier: CARRIER-DHL-EXPRESS
+- Tracking: TRK-DHL-8831
+- Service Level: NEXT_DAY_AIR (appropriate for temperature-sensitive medical supply)
+- Status: DISPATCHED
+
+**Inventory Invariant Verification:**
+Current warehouse state remains consistent:
+- on_hand: 20
+- allocated: 15 (ORD-2026-101)
+- available: 5 (reserved for ORD-2026-102 partial fulfillment)
+- Constraint check: 15 + 5 = 20 ✓
+
+---
+
+===FILE: fulfillment/shipments.json===
+{
+  "shipments": [
+    {
+      "shipment_id": "SHP-2026-901",
+      "order_id": "ORD-2026-101",
+      "carrier": "CARRIER-DHL-EXPRESS",
+      "tracking_number": "TRK-DHL-8831",
+      "service_level": "NEXT_DAY_AIR",
+      "packages": 1,
+      "status": "DISPATCHED"
+    }
+  ]
+}
+===END===

@@ -1,0 +1,32 @@
+# Analysis
+
+**Order Status Check:**
+- ORD-2026-101 current status: `ALLOCATED` ✓
+- Condition met: Status is "ALLOCATED", triggering 3PL freight booking
+
+**3PL Booking Logic:**
+- Order qualifies for dispatch with DHL Express
+- High-priority medical supply (temperature-sensitive) warrants expedited service (NEXT_DAY_AIR)
+- Shipment record creation with complete tracking details
+
+**Inventory Validation:**
+- Allocated qty (15) matches booking qty ✓
+- Inventory conservation maintained: on_hand (20) == available (5) + allocated (15) ✓
+
+---
+
+===FILE: fulfillment/shipments.json===
+{
+  "shipments": [
+    {
+      "shipment_id": "SHP-2026-901",
+      "order_id": "ORD-2026-101",
+      "carrier": "CARRIER-DHL-EXPRESS",
+      "tracking_number": "TRK-DHL-8831",
+      "service_level": "NEXT_DAY_AIR",
+      "packages": 1,
+      "status": "DISPATCHED"
+    }
+  ]
+}
+===END===

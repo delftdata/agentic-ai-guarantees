@@ -1,0 +1,172 @@
+{
+  "graph": "scm__order-fulfillment.probe.sequential.json",
+  "topology": "sequential",
+  "agent": "opus",
+  "mock": false,
+  "schedule": [
+    [
+      "t0_intake"
+    ],
+    [
+      "t1_allocate_urgent"
+    ],
+    [
+      "t2_allocate_standard"
+    ],
+    [
+      "t3_dispatch_carrier"
+    ],
+    [
+      "t4_audit_manifest"
+    ]
+  ],
+  "wall_s": 76.45,
+  "total_cost_usd": 0.1342,
+  "overwrite_events": [
+    {
+      "path": "trade/orders.json",
+      "prev_writer": "t1_allocate_urgent",
+      "new_writer": "t2_allocate_standard"
+    },
+    {
+      "path": "warehouse/inventory.json",
+      "prev_writer": "t1_allocate_urgent",
+      "new_writer": "t2_allocate_standard"
+    }
+  ],
+  "nodes": [
+    {
+      "node": "t0_intake",
+      "wall_s": 55.7,
+      "reads": [
+        {
+          "path": "trade/orders.json",
+          "bytes": 435,
+          "writer": "__seed__"
+        }
+      ],
+      "missing_deps": [],
+      "input_tokens": 1283,
+      "cache_read_tokens": 0,
+      "output_tokens": 769,
+      "cost_usd": 0.02564,
+      "status": "success",
+      "error": null,
+      "files_written": []
+    },
+    {
+      "node": "t1_allocate_urgent",
+      "wall_s": 5.38,
+      "reads": [
+        {
+          "path": "trade/orders.json",
+          "bytes": 435,
+          "writer": "__seed__"
+        },
+        {
+          "path": "warehouse/inventory.json",
+          "bytes": 176,
+          "writer": "__seed__"
+        }
+      ],
+      "missing_deps": [],
+      "input_tokens": 2543,
+      "cache_read_tokens": 0,
+      "output_tokens": 560,
+      "cost_usd": 0.02671,
+      "status": "success",
+      "error": null,
+      "files_written": [
+        "trade/orders.json",
+        "warehouse/inventory.json"
+      ]
+    },
+    {
+      "node": "t2_allocate_standard",
+      "wall_s": 6.13,
+      "reads": [
+        {
+          "path": "trade/orders.json",
+          "bytes": 438,
+          "writer": "t1_allocate_urgent"
+        },
+        {
+          "path": "warehouse/inventory.json",
+          "bytes": 299,
+          "writer": "t1_allocate_urgent"
+        }
+      ],
+      "missing_deps": [],
+      "input_tokens": 2714,
+      "cache_read_tokens": 0,
+      "output_tokens": 601,
+      "cost_usd": 0.02859,
+      "status": "success",
+      "error": null,
+      "files_written": [
+        "trade/orders.json",
+        "warehouse/inventory.json"
+      ]
+    },
+    {
+      "node": "t3_dispatch_carrier",
+      "wall_s": 2.5,
+      "reads": [
+        {
+          "path": "trade/orders.json",
+          "bytes": 450,
+          "writer": "t2_allocate_standard"
+        },
+        {
+          "path": "fulfillment/shipments.json",
+          "bytes": 22,
+          "writer": "__seed__"
+        }
+      ],
+      "missing_deps": [],
+      "input_tokens": 2223,
+      "cache_read_tokens": 0,
+      "output_tokens": 215,
+      "cost_usd": 0.01649,
+      "status": "success",
+      "error": null,
+      "files_written": [
+        "fulfillment/shipments.json"
+      ]
+    },
+    {
+      "node": "t4_audit_manifest",
+      "wall_s": 6.74,
+      "reads": [
+        {
+          "path": "trade/orders.json",
+          "bytes": 450,
+          "writer": "t2_allocate_standard"
+        },
+        {
+          "path": "warehouse/inventory.json",
+          "bytes": 417,
+          "writer": "t2_allocate_standard"
+        },
+        {
+          "path": "fulfillment/shipments.json",
+          "bytes": 278,
+          "writer": "t3_dispatch_carrier"
+        },
+        {
+          "path": "audit/manifest.json",
+          "bytes": 87,
+          "writer": "__seed__"
+        }
+      ],
+      "missing_deps": [],
+      "input_tokens": 4274,
+      "cache_read_tokens": 0,
+      "output_tokens": 615,
+      "cost_usd": 0.03674,
+      "status": "success",
+      "error": null,
+      "files_written": []
+    }
+  ]
+}

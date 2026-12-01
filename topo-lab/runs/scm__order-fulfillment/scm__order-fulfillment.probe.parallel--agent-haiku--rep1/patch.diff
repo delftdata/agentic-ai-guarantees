@@ -1,0 +1,72 @@
+```diff
+--- a/audit/manifest.json
++++ b/audit/manifest.json
+@@ -1,5 +1,65 @@
+ {
+-  "audit_status": "UNAUDITED",
+-  "total_dispatched": 0,
+-  "anomalies_detected": []
++  "audit_status": "AUDITED",
++  "audit_timestamp": "2026-11-24T18:30:00Z",
++  "inventory_verification": {
++    "sku": "SKU-MED-99",
++    "on_hand": 20,
++    "allocated": 25,
++    "available": -5,
++    "conservation_check": "FAILED",
++    "conservation_equation": "on_hand (20) == available (-5) + allocated (25)",
++    "expected_result": true,
++    "actual_result": false
++  },
++  "order_summary": {
++    "total_orders": 2,
++    "total_requested_qty": 25,
++    "total_allocated_qty": 25,
++    "total_backordered_qty": 0,
++    "orders": [
++      {
++        "order_id": "ORD-2026-101",
++        "customer": "Apex Health Logistics",
++        "priority": "HIGH",
++        "requested_qty": 15,
++        "allocated_qty": 15,
++        "backordered_qty": 0,
++        "status": "ALLOCATED"
++      },
++      {
++        "order_id": "ORD-2026-102",
++        "customer": "BioCare Regional Labs",
++        "priority": "STANDARD",
++        "requested_qty": 10,
++        "allocated_qty": 10,
++        "backordered_qty": 0,
++        "status": "ALLOCATED"
++      }
++    ]
++  },
++  "fulfillment_summary": {
++    "total_shipments_booked": 1,
++    "shipments": [
++      {
++        "shipment_id": "SHP-2026-901",
++        "order_id": "ORD-2026-101",
++        "carrier": "CARRIER-DHL-EXPRESS",
++        "tracking_number": "TRK-DHL-8831",
++        "status": "DISPATCHED"
++      }
++    ]
++  },
++  "anomalies_detected": [
++    {
++      "severity": "CRITICAL",
++      "type": "INVENTORY_OVER_ALLOCATION",
++      "description": "Total allocated inventory (25 units) exceeds physical on-hand inventory (20 units) by 5 units",
++      "affected_sku": "SKU-MED-99",
++      "violation": "allocated (25) > on_hand (20)",
++      "inventory_non_negativity_violated": true,
++      "available_balance": -5,
++      "root_cause": "Both ORD-2026-101 and ORD-2026-102 fully allocated without respecting priority hierarchy; ORD-2026-102 should have been partially fulfilled with backorder"
++    }
++  ]
+ }
+```

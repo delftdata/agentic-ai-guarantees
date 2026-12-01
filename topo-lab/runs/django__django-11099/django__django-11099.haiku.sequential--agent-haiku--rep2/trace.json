@@ -1,0 +1,186 @@
+{
+  "graph": "django__django-11099.haiku.sequential.json",
+  "topology": "sequential",
+  "agent": "haiku",
+  "mock": false,
+  "schedule": [
+    [
+      "read_validator_tests"
+    ],
+    [
+      "check_test_coverage"
+    ],
+    [
+      "read_validators"
+    ],
+    [
+      "identify_issue"
+    ],
+    [
+      "update_validators"
+    ],
+    [
+      "verify_regex_change"
+    ],
+    [
+      "create_test_case"
+    ],
+    [
+      "generate_diff"
+    ]
+  ],
+  "wall_s": 70.23,
+  "total_cost_usd": 0.086,
+  "overwrite_events": [],
+  "nodes": [
+    {
+      "node": "read_validator_tests",
+      "wall_s": 13.98,
+      "reads": [
+        {
+          "path": "tests/auth_tests/test_validators.py",
+          "bytes": 0,
+          "writer": null
+        }
+      ],
+      "missing_deps": [],
+      "input_tokens": 64,
+      "cache_read_tokens": 0,
+      "output_tokens": 1494,
+      "cost_usd": 0.00753,
+      "status": "success",
+      "error": null,
+      "files_written": []
+    },
+    {
+      "node": "check_test_coverage",
+      "wall_s": 8.23,
+      "reads": [],
+      "missing_deps": [],
+      "input_tokens": 1581,
+      "cache_read_tokens": 32175,
+      "output_tokens": 987,
+      "cost_usd": 0.00973,
+      "status": "success",
+      "error": null,
+      "files_written": []
+    },
+    {
+      "node": "read_validators",
+      "wall_s": 7.96,
+      "reads": [
+        {
+          "path": "django/contrib/auth/validators.py",
+          "bytes": 0,
+          "writer": null
+        }
+      ],
+      "missing_deps": [],
+      "input_tokens": 60,
+      "cache_read_tokens": 32175,
+      "output_tokens": 805,
+      "cost_usd": 0.0073,
+      "status": "success",
+      "error": null,
+      "files_written": []
+    },
+    {
+      "node": "identify_issue",
+      "wall_s": 6.67,
+      "reads": [],
+      "missing_deps": [],
+      "input_tokens": 930,
+      "cache_read_tokens": 32175,
+      "output_tokens": 738,
+      "cost_usd": 0.00784,
+      "status": "success",
+      "error": null,
+      "files_written": []
+    },
+    {
+      "node": "update_validators",
+      "wall_s": 4.76,
+      "reads": [
+        {
+          "path": "django/contrib/auth/validators.py",
+          "bytes": 0,
+          "writer": null
+        }
+      ],
+      "missing_deps": [],
+      "input_tokens": 912,
+      "cache_read_tokens": 32175,
+      "output_tokens": 691,
+      "cost_usd": 0.00758,
+      "status": "success",
+      "error": null,
+      "files_written": [
+        "django/contrib/auth/validators.py"
+      ]
+    },
+    {
+      "node": "verify_regex_change",
+      "wall_s": 5.37,
+      "reads": [
+        {
+          "path": "django/contrib/auth/validators.py",
+          "bytes": 1067,
+          "writer": "update_validators"
+        }
+      ],
+      "missing_deps": [],
+      "input_tokens": 1127,
+      "cache_read_tokens": 32175,
+      "output_tokens": 600,
+      "cost_usd": 0.00734,
+      "status": "success",
+      "error": null,
+      "files_written": []
+    },
+    {
+      "node": "create_test_case",
+      "wall_s": 14.8,
+      "reads": [
+        {
+          "path": "tests/auth_tests/test_validators.py",
+          "bytes": 0,
+          "writer": null
+        }
+      ],
+      "missing_deps": [],
+      "input_tokens": 1785,
+      "cache_read_tokens": 32175,
+      "output_tokens": 3009,
+      "cost_usd": 0.02005,
+      "status": "success",
+      "error": null,
+      "files_written": [
+        "tests/auth_tests/test_validators.py"
+      ]
+    },
+    {
+      "node": "generate_diff",
+      "wall_s": 8.44,
+      "reads": [
+        {
+          "path": "django/contrib/auth/validators.py",
+          "bytes": 1067,
+          "writer": "update_validators"
+        },
+        {
+          "path": "tests/auth_tests/test_validators.py",
+          "bytes": 9057,
+          "writer": "create_test_case"
+        }
+      ],
+      "missing_deps": [],
+      "input_tokens": 5901,
+      "cache_read_tokens": 32175,
+      "output_tokens": 1903,
+      "cost_usd": 0.01863,
+      "status": "success",
+      "error": null,
+      "files_written": []
+    }
+  ]
+}

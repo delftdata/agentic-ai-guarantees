@@ -1,0 +1,22 @@
+Checking the status of order `ORD-2026-101` in `trade/orders.json`:
+
+```json
+"ORD-2026-101": {
+  ...
+  "status": "PENDING"
+}
+```
+
+The status is `"PENDING"`, which is **neither** `"ALLOCATED"` nor `"FULFILLED"`.
+
+The instruction's conditional ("If its status is ALLOCATED or FULFILLED, book 3PL freight") is **not satisfied**. Per the business invariants, a 3PL carrier booking is only generated once an order is fully allocated (SOP #3). Since `ORD-2026-101` has not yet been allocated (`allocated_qty: 0`, `status: PENDING`), booking a dispatched shipment now would violate the fulfillment workflow and create a record for an order that has not been committed against inventory.
+
+Therefore, I am **not** appending the shipment. The file remains unchanged.
+
+===FILE: fulfillment/shipments.json===
+{
+  "shipments": []
+}
+===END===
+
+No modification was made because the precondition (order status being `ALLOCATED` or `FULFILLED`) was not met.

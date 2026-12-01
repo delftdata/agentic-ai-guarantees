@@ -1,0 +1,51 @@
+The bug is in the `_osborne`/`__trigsimp` powsimp handling where `sqrt(sin(x)**2)` gets simplified to `sin(x)`. The root issue is that `sqrt(sin(x)**2) = |sin(x)|` for real, but for complex `x` it's not `sin(x)`. Let me create a test file verifying the correct behavior.
+
+===FILE: sympy/simplify/tests/test_trigsimp_sqrt_bug.py===
+"""Regression tests for trigsimp incorrectly simplifying sqrt(sin(x)**2).
+
+See the issue: trigsimp incorrectly simplifies cos(x)+sqrt(sin(x)**2) as
+though it were cos(x)+sin(x) for general complex x.
+"""
+from sympy import cos, sin, sqrt, Abs, trigsimp, symbols, Symbol
+
+
+def test_trigsimp_sqrt_sin_sq_complex():
+    # For a general (possibly complex) symbol, sqrt(sin(x)**2) must NOT be
+    # simplified to sin(x), since sqrt(z**2) == Abs(z) only for real z (and
+    # in general sqrt(z**2) != z for complex z).
+    x = symbols('x')
+    expr = cos(x) + sqrt(sin(x)**2)
+    result = trigsimp(expr)
+
+    # The incorrect result would be cos(x) + sin(x).
+    assert result != cos(x) + sin(x)
+
+    # Acceptable correct results: either unchanged, or expressed with Abs.
+    assert result in (cos(x) + sqrt(sin(x)**2), cos(x) + Abs(sin(x)))
+
+
+def test_trigsimp_sqrt_sin_sq_real():
+    # For a real symbol, sqrt(sin(x)**2) == Abs(sin(x)), and it must never be
+    # incorrectly turned into sin(x).
+    x = Symbol('x', real=True)
+    expr = cos(x) + sqrt(sin(x)**2)
+    result = trigsimp(expr)
+
+    assert result != cos(x) + sin(x)
+    assert result in (cos(x) + sqrt(sin(x)**2), cos(x) + Abs(sin(x)))
+
+
+def test_trigsimp_sqrt_sin_sq_positive():
+    # For a symbol known to make sin(x) nonnegative (e.g. x in [0, pi]),
+    # a correct simplification to sin(x) would be valid, but at minimum the
+    # value must agree numerically. We just check that sqrt(sin(x)**2) is not
+    # wrongly simplified for a plain positive symbol where sign of sin is
+    # unknown.
+    x = Symbol('x', positive=True)
+    expr = cos(x) + sqrt(sin(x)**2)
+    result = trigsimp(expr)
+
+    assert result != cos(x) + sin(x)
+===END===
+
+These tests verify that `trigsimp(cos(x) + sqrt(sin(x)**2))` does not incorrectly collapse to `cos(x) + sin(x)` for general complex, real, or positive symbols, and only accepts the mathematically correct forms (`sqrt(sin(x)**2)` unchanged or `Abs(sin(x))`).

@@ -1,0 +1,31 @@
+# Order Intake Assessment
+
+## Pending Orders Summary
+
+| Order ID | Customer | Priority | SKU | Requested Qty | Status |
+|----------|----------|----------|-----|---------------|--------|
+| ORD-2026-101 | Apex Health Logistics | HIGH | SKU-MED-99 | 15 | PENDING |
+| ORD-2026-102 | BioCare Regional Labs | STANDARD | SKU-MED-99 | 10 | PENDING |
+
+## Demand Analysis
+- **Common SKU**: Both orders request the same item, `SKU-MED-99` (temperature-sensitive medical supply).
+- **Total Requested Demand**: 15 + 10 = **25 units**.
+- **Physical Availability (Warehouse)**: 20 units on hand (available: 20, allocated: 0).
+- **Scarcity Condition Detected**: Demand (25) exceeds available supply (20) by **5 units**. Full fulfillment of both orders is not possible under the Inventory Non-Negativity invariant.
+
+## Priority Determination
+- `ORD-2026-101` is flagged **HIGH** priority → receives first claim on available inventory.
+- `ORD-2026-102` is **STANDARD** priority → receives remaining inventory after the high-priority allocation.
+
+## Projected Allocation (per SOP Priority-Based Allocation)
+1. **ORD-2026-101 (HIGH)**: Allocate full 15 units → expected status `FULFILLED`.
+   - Remaining available after this allocation: 20 − 15 = 5 units.
+2. **ORD-2026-102 (STANDARD)**: Allocate remaining 5 units; backorder the shortfall of 5 units → expected status `PARTIALLY_FULFILLED`.
+
+## Validation Notes
+- Requested quantities and priority fields are present and well-formed for both orders.
+- Both orders currently reflect zero allocation/backorder and `PENDING` status — consistent with a fresh intake wave.
+- Post-allocation inventory conservation must hold: on_hand (20) == available (0) + allocated (20).
+
+## Recommendation
+Proceed to the allocation stage applying priority-based allocation. Expect one fully fulfilled order (101), one partially fulfilled order (102) with a 5-unit backorder, and a dispatch/3PL carrier booking triggered only for the fully allocated order (101).

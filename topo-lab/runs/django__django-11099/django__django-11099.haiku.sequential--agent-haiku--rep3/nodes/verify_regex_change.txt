@@ -1,0 +1,52 @@
+# Analysis of Regex Pattern Changes in django/contrib/auth/validators.py
+
+## Current State
+
+The file content provided shows that BOTH validator classes have already been updated with the correct regex patterns:
+
+### ASCIIUsernameValidator
+- **Current regex**: `r'\A[\w.@+-]+\Z'`
+- **Status**: ✓ CORRECT - Uses `\A` and `\Z` anchors
+
+### UnicodeUsernameValidator
+- **Current regex**: `r'\A[\w.@+-]+\Z'`
+- **Status**: ✓ CORRECT - Uses `\A` and `\Z` anchors
+
+## Verification Details
+
+### Pattern Analysis
+
+Both validators now use:
+```
+\A[\w.@+-]+\Z
+```
+
+Where:
+- `\A` = Absolute beginning of string (Python regex only, not affected by MULTILINE flag)
+- `[\w.@+-]` = Character class allowing word characters, dots, @, plus, and hyphen
+- `+` = One or more occurrences
+- `\Z` = Absolute end of string (not before trailing newline like `$` does)
+
+### Why This Is Correct
+
+1. **Prevents trailing newline acceptance**: Unlike `$` which matches before a trailing newline, `\Z` only matches at the absolute end
+2. **Prevents leading newline acceptance**: Unlike `^` which can match after a leading newline in MULTILINE mode, `\A` only matches at the absolute start
+3. **Consistent behavior**: Both validators use identical patterns, ensuring uniform behavior regardless of ASCII vs Unicode mode
+
+### Test Cases That Would Now Fail Correctly
+
+- `"user\n"` - Would be REJECTED (previously accepted due to `$` behavior)
+- `"\nuser"` - Would be REJECTED (previously accepted due to `^` behavior)  
+- `"user\nname"` - Would be REJECTED (embedded newline)
+
+### Valid Cases Still Accepted
+
+- `"user"` - ACCEPTED
+- `"user.name"` - ACCEPTED
+- `"user+tag"` - ACCEPTED
+- `"user-name"` - ACCEPTED
+- `"user@domain"` - ACCEPTED
+
+## Conclusion
+
+**VERIFICATION PASSED**: Both `ASCIIUsernameValidator` and `UnicodeUsernameValidator` have been correctly updated to use `\A` and `\Z` anchors instead of `^` and `$`. The fix properly addresses the security issue described in the problem statement where trailing newlines were being accepted in usernames.

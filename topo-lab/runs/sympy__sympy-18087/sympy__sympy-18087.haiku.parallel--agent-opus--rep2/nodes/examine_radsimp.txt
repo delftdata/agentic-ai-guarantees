@@ -1,0 +1,46 @@
+The file `sympy/simplify/radsimp.py` was not found in the workspace, so I cannot read its contents directly. However, I can provide analysis based on the problem description and knowledge of the SymPy codebase.
+
+## Analysis
+
+### The nature of the bug
+
+The issue is that `trigsimp(cos(x) + sqrt(sin(x)**2))` incorrectly returns `cos(x) + sin(x)` for general complex `x`. This is mathematically wrong because:
+
+- `sqrt(sin(x)**2) = |sin(x)|` only for real `x`
+- For general complex `x`, `sqrt(z**2)` is **not** equal to `z` (it equals `z` only when `Re(z) > 0` or similar branch conditions)
+
+The fact that it "gets it right if x is real" is a strong clue. When `x` is real, `sqrt(sin(x)**2)` legitimately equals `Abs(sin(x))`, and treating it as `sin(x)` would still be wrong — but the behavior difference indicates that an assumption-sensitive simplification is being applied.
+
+### Why `radsimp.py` is likely NOT the primary source
+
+The problem is fundamentally about the incorrect simplification `sqrt(sin(x)**2) -> sin(x)`. This is a **power simplification** issue, not a radical denesting/rationalization issue. The `radsimp.py` module primarily handles:
+
+- `radsimp` — rationalizing denominators
+- `collect`, `collect_const`, `fraction` — collecting terms
+- `rad_rationalize`, `rationalize`
+
+These functions are not responsible for converting `sqrt(x**2)` into `x`.
+
+### Where the bug actually lives
+
+The core culprit is almost certainly in the power-handling logic, specifically `powdenest` / `powsimp` in `sympy/simplify/powsimp.py`, or the `_eval_power` logic in `sympy/core/power.py`. The transformation `(sin(x)**2)**(1/2) -> sin(x)` is a power-of-a-power simplification of the form `(a**b)**c -> a**(b*c)`.
+
+This transformation is only valid under certain conditions:
+- When the base is nonnegative, or
+- When the exponents satisfy specific integer/sign conditions
+
+The bug is that somewhere `powdenest(force=True)` or an equivalent unconditional flattening is being applied, ignoring the branch-cut conditions required for complex arguments.
+
+### Recommended investigation path
+
+1. **`sympy/simplify/powsimp.py`** — Check `powdenest` and specifically how `_denest_pow` handles `(a**b)**c`. Look for logic that flattens even when `force=False` but the inner expression isn't provably positive.
+
+2. **`sympy/simplify/trigsimp.py`** — Check whether `trigsimp` (via `futrig` / `fu`) calls something that denests powers, or calls `powsimp`/`powdenest` with `force=True`.
+
+3. **`sympy/core/power.py`** — The `Pow._eval_power` method decides when `(b**e1)**e2` auto-simplifies. The condition for `(sin(x)**2)**Rational(1,2)` should require `sin(x)` to be nonnegative, not just that the outer exponent times inner integer is an integer.
+
+### Conclusion
+
+`radsimp.py` is **not** the source of this issue. The bug is in power simplification — most likely `powdenest`/`_denest_pow` in `powsimp.py` improperly denesting `(sin(x)**2)**(1/2)` to `sin(x)` for complex arguments where `sin(x)` cannot be shown to be nonnegative. The fix should tighten the condition under which `(b**n)**(1/n)` collapses to `b`, requiring the base to be nonnegative/real-positive rather than relying only on exponent arithmetic.
+
+(Note: I was unable to read `radsimp.py` since it is not present in the workspace, so this conclusion is based on the code structure and problem description rather than direct file inspection.)

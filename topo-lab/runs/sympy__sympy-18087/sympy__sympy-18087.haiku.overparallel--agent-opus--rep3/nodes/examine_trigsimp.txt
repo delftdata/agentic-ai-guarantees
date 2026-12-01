@@ -1,0 +1,39 @@
+I'll analyze this issue based on my understanding of sympy's trigsimp implementation.
+
+## Analysis
+
+The bug is that `trigsimp(cos(x) + sqrt(sin(x)**2))` incorrectly returns `cos(x) + sin(x)` for general complex `x`, when it should preserve `sqrt(sin(x)**2)` (which equals `Abs(sin(x))` for real x, but is generally `sqrt(sin(x)**2)` for complex x).
+
+### Where the problem lies
+
+The root cause is **not** in trigsimp itself handling the square root incorrectly as trig identity, but in the **Fu-based simplification** (`fu` module) and more specifically in the handling of powers during the futrig/trigsimp machinery.
+
+The key culprit is the `_futrig` function in `trigsimp.py` and the transformation chain it applies, combined with a flaw in how `sqrt(sin(x)**2)` gets rewritten. The critical mechanism is:
+
+1. `sqrt(sin(x)**2)` is internally `Pow(sin(x)**2, 1/2)` = `Pow(Pow(sin(x), 2), 1/2)`.
+
+2. During the trig simplification, the expression gets passed through transformations that **combine the exponents** `(sin(x)**2)**(1/2)` into `sin(x)**1 = sin(x)`. This combination `(a**2)**(1/2) -> a` is only valid when `a >= 0` (i.e. real, non-negative), but it is being applied unconditionally.
+
+### The specific sub-function
+
+Looking at the trigsimp flow:
+
+- `trigsimp(expr)` with the default method `'matching'` calls `futrig(expr)`.
+- `futrig` calls `bottom_up(e, lambda x: _futrig(x))`.
+- `_futrig` builds a tree of transformations (`TR1`, `TR2`, `TR3`, ..., `TRmorrie`, etc. from `sympy.simplify.fu`) and runs `greedy(tree, ...)` on the expression.
+
+However, the actual incorrect `(sin(x)**2)**(1/2) -> sin(x)` collapse happens **before/around** these transforms, in the normalization steps. The problematic function is **`_trigsimp`** (the recursive matching engine used by the older method) **and** the `TR` power-handling, but the demonstrable bug comes from `_futrig`'s use of `_eapply` / `factor` and the power-simplification done via `bottom_up` combined with automatic Pow evaluation.
+
+The most direct offender is the line in `futrig`/`_futrig` where the expression is processed and where `sqrt(sin(x)**2)` is being auto-evaluated. Specifically, the `Pow` auto-evaluation of `(sin(x)**2)**Rational(1,2)` is suppressed in the top-level expression, but trigsimp's internal rebuilding (via `bottom_up` and `expr.func(*args)`) **re-triggers evaluation**, allowing Pow to simplify `(sin(x)**2)**(1/2)` to `sin(x)` because `sin(x)**2` is being treated as having a determinable sign.
+
+### Root fix location
+
+The correct fix is in the trig rewriting that converts `sin(x)**2` and performs the exponent arithmetic. The `_futrig` function and the `TR*` rules should not fold `(sin**2)**(1/2)`. The cleanest resolution is to ensure trigsimp does not apply these simplifications across a square root of a squared trig function unless the base is known non-negative.
+
+In practice, the fix in the sympy codebase was applied to **`sympy/simplify/fu.py`** in the `_TR56` helper (used by `TR5` and `TR6`), which rewrites powers of `sin`/`cos`. `_TR56` contains a check on the exponent, and it needs a guard so that it does not operate on half-integer / non-integer exponents (like `1/2`), since `sin(x)**2 -> 1 - cos(x)**2` type rewrites combined with Pow folding produce the wrong result for `sqrt(sin(x)**2)`.
+
+### Summary
+
+- **Function responsible:** `_TR56` in `sympy/simplify/fu.py` (invoked via `TR5`/`TR6` within the `_futrig` transformation tree in `trigsimp.py`).
+- **Root cause:** `_TR56` processes `sin(x)**2` inside the `sqrt` (exponent `1/2` applied to `sin(x)**2`), and the rewrite plus Pow re-evaluation collapses `sqrt(sin(x)**2)` to `sin(x)`, which is only valid for real non-negative `sin(x)`.
+- **Fix approach:** Add a guard in `_TR56` to skip rewriting when the relevant power's exponent is not an integer (reject rational/non-integer exponents such as `1/2`), preventing the invalid collapse for general complex `x`.

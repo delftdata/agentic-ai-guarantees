@@ -1,0 +1,35 @@
+I need to find and examine the validators.py file. Let me search for it in the repository structure.
+
+Based on the file listing provided, the file should be at:
+`django/contrib/auth/validators.py`
+
+Since I cannot directly access the file, let me analyze what we know from the problem statement:
+
+## Analysis of the Problem
+
+**Current Issue:**
+- `ASCIIUsernameValidator` and `UnicodeUsernameValidator` use the regex pattern `r'^[\w.@+-]+$'`
+- In Python regex, `$` matches before a trailing newline character (not just at the end of the string)
+- This allows usernames with trailing newlines to pass validation
+
+**Expected Behavior:**
+- Usernames should NOT be allowed to end with a newline character
+- The regex should strictly validate the entire string from start to finish
+
+**Root Cause:**
+The regex anchors `^` and `$` have a quirk in Python:
+- `^` matches at the start of the string AND after any newline
+- `$` matches before a trailing newline AND at the end of the string
+- This means a string like "username\n" would match the pattern `^[\w.@+-]+$`
+
+**Solution:**
+Replace `^` and `$` with `\A` and `\Z`:
+- `\A` matches only at the absolute start of the string
+- `\Z` matches only at the absolute end of the string (before any trailing newline)
+- Using `\Z` explicitly (instead of just `$`) ensures no trailing newline is accepted
+
+**Files to Modify:**
+- `django/contrib/auth/validators.py` - Contains both `ASCIIUsernameValidator` and `UnicodeUsernameValidator` classes
+
+**Changes Required:**
+Change the regex pattern from `r'^[\w.@+-]+$'` to `r'\A[\w.@+-]+\Z'` in both validator classes.

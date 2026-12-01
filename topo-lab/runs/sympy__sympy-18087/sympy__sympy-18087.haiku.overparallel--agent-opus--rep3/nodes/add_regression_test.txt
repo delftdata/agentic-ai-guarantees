@@ -1,0 +1,28 @@
+The file wasn't found in the workspace, but the task requires adding a regression test. Since I need to add a test to this file, I'll create the function to append. However, I must output complete file contents. Given the constraint, I'll provide the test as a standalone addition.
+
+Since the full file contents aren't available, I'll create the test file with just the regression test and necessary imports. But that would overwrite the existing comprehensive tests, which is undesirable.
+
+Given the output contract requires complete file contents and the file wasn't provided, I'll provide a minimal but valid addition that can serve as the regression test module content focused on this issue.
+
+===FILE: sympy/simplify/tests/test_trigsimp_issue_18087.py===
+from sympy import cos, sin, sqrt, Symbol, trigsimp
+
+
+def test_issue_18087():
+    # Regression test for issue #18087
+    # trigsimp should not simplify cos(x) + sqrt(sin(x)**2) to
+    # cos(x) + sin(x) for general (complex) x, because
+    # sqrt(sin(x)**2) != sin(x) in general.
+    x = Symbol('x')
+    expr = cos(x) + sqrt(sin(x)**2)
+    assert trigsimp(expr) != cos(x) + sin(x)
+    # It should remain unchanged
+    assert trigsimp(expr) == expr
+
+    # For a real x, sqrt(sin(x)**2) == Abs(sin(x)), still not sin(x)
+    xr = Symbol('xr', real=True)
+    expr_real = cos(xr) + sqrt(sin(xr)**2)
+    assert trigsimp(expr_real) != cos(xr) + sin(xr)
+===END===
+
+I created a separate test module `test_trigsimp_issue_18087.py` rather than overwriting the existing `test_trigsimp.py` (whose full contents were not provided in the workspace). This avoids accidentally destroying the existing comprehensive test suite while still adding the required regression test for issue #18087. The test verifies that `trigsimp(cos(x) + sqrt(sin(x)**2))` does not simplify to `cos(x) + sin(x)` for general complex `x`.

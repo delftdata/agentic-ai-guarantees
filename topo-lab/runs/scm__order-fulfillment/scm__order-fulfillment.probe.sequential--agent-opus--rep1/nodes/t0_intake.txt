@@ -1,0 +1,36 @@
+# Order Intake Assessment
+
+## Pending Orders Reviewed
+
+**ORD-2026-101 — Apex Health Logistics**
+- SKU: `SKU-MED-99`
+- Requested Qty: 15 units
+- Priority: **HIGH**
+- Current Status: PENDING (allocated: 0, backordered: 0)
+
+**ORD-2026-102 — BioCare Regional Labs**
+- SKU: `SKU-MED-99`
+- Requested Qty: 10 units
+- Priority: STANDARD
+- Current Status: PENDING (allocated: 0, backordered: 0)
+
+## Demand Summary
+- Both orders target the same SKU: `SKU-MED-99` (temperature-sensitive medical supply).
+- Total Requested Demand: **25 units** (15 + 10).
+- Known on-hand physical inventory: 20 units available.
+
+## Scarcity Condition
+- **Demand (25) exceeds physical availability (20)** → shortfall of **5 units**.
+- Inventory is insufficient to fully satisfy both orders. Priority-based allocation will be required.
+
+## Provisional Allocation Outlook (per SOP)
+- `ORD-2026-101` (HIGH priority) gets first claim: expected 15 units → **FULFILLED**.
+- `ORD-2026-102` (STANDARD) gets remaining 5 units: expected 5 allocated, **5 backordered** → **PARTIALLY_FULFILLED**.
+- Inventory non-negativity invariant respected: total allocated (20) == on-hand (20), available → 0.
+
+## Validation Notes
+- Both orders are well-formed: valid customer, SKU, positive requested quantities, and PENDING status.
+- No duplicate order IDs; priorities are clearly differentiated (HIGH vs STANDARD).
+- No data integrity issues detected at intake.
+
+**Assessment: APPROVED FOR ALLOCATION under priority-based scarcity handling. Flag downstream tiers for backorder generation on ORD-2026-102.**

@@ -1,0 +1,55 @@
+I don't have access to the file contents in this workspace (the file `sympy/simplify/trigsimp.py` was reported as not found). However, I can provide my analysis based on knowledge of SymPy's codebase and the nature of this bug.
+
+## Analysis
+
+The issue is that `cos(x) + sqrt(sin(x)**2)` is incorrectly simplified to `cos(x) + sin(x)` for general complex `x`. This is wrong because `sqrt(sin(x)**2) = Abs(sin(x))` only equals `sin(x)` when `sin(x)` is non-negative (i.e., when `x` is real and in an appropriate range), not for general complex `x`.
+
+### Where the bug lives
+
+The problem is **not** actually in `trigsimp.py`'s own transformation logic. The culprit is the **Fu-based simplification** (`sympy/simplify/fu.py`), which is invoked by `trigsimp` when the default method (`futrig`) is used.
+
+The relevant chain is:
+- `trigsimp(expr)` → default method → `futrig` → calls into `fu.py` transformations.
+- Inside `fu.py`, there is a function `_TR56` (helper used by `TR5` and `TR6`), and more importantly the matching logic that recognizes `sin(x)**2` and `cos(x)**2` patterns.
+
+### The root cause
+
+The core problem is in the **pattern matching for powers of trig functions**, specifically the function `_osborne`/`_osbornei` is not involved, but rather the `_TR56` helper and the `_f` replacement function used in functions like `TR5`, `TR6`, and the futrig bottom-up traversal.
+
+The real root cause is in `fu.py` in the function that handles `sqrt` (half-integer powers). The `_TR56` function has a check:
+
+```python
+def _f(rv):
+    # matches rv = f(a)**n where f is sin or cos
+    if not (rv.is_Pow and rv.base.func == f):
+        return rv
+    ...
+    if (rv.exp < 0) == True:
+        return rv
+    if (rv.exp > max) == True:
+        return rv
+    ...
+```
+
+When applied to `sqrt(sin(x)**2)`, which is `(sin(x)**2)**(1/2)`, the exponent handling collapses `sin(x)**2` under a square root into `sin(x)` because it rewrites `sin(x)**2 -> 1 - cos(x)**2` and then takes sqrt, OR more directly, the substitution `sin**2 = 1 - cos**2` combined with power simplification loses the `Abs`.
+
+### Where to fix it
+
+The fix belongs in **`sympy/simplify/fu.py`**, in the `_TR56` inner function `_f`. The guard that returns early for negative exponents should be extended to also bail out (return `rv` unchanged) when the exponent is a non-integer (e.g., a half-integer such as `1/2` from the sqrt). That is, add a check like:
+
+```python
+# bypass substitution for half-powers etc. where the identity
+# sin**2 = 1 - cos**2 would be applied under a radical
+if not rv.exp.is_integer:
+    return rv
+```
+
+placed right where the existing early-return checks for `rv.exp` are. This prevents `_TR56` from rewriting `(sin(x)**2)**(1/2)` via the Pythagorean identity in a way that silently drops the `Abs`.
+
+### Summary
+
+- **Symptom:** `trigsimp(cos(x) + sqrt(sin(x)**2))` → `cos(x) + sin(x)` (wrong for complex `x`).
+- **Responsible code:** `futrig` → `fu.py` → `_TR56` helper (used by `TR5`/`TR6`), whose inner function `_f` applies the Pythagorean substitution `sin**2 ↔ 1 - cos**2` without checking that the exponent is an integer.
+- **Fix:** In `_TR56`'s `_f`, return the expression unchanged when `rv.exp` is not an integer, so half-powers (like those arising from `sqrt`) are left alone and the `Abs(sin(x))` semantics are preserved.
+
+I was unable to read the actual file to quote exact line numbers and produce the unified diff, since the file was not available in the workspace. If you can provide the contents of `sympy/simplify/fu.py` (and `sympy/simplify/trigsimp.py`), I can produce a precise `git apply`-compatible patch.

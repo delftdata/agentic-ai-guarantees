@@ -1,0 +1,77 @@
+# Analysis
+
+I need to identify the trigsimp bug where `trigsimp(cos(x) + sqrt(sin(x)**2))` incorrectly simplifies to `cos(x) + sin(x)` for general complex x, when it should recognize that `sqrt(sin(x)**2) = |sin(x)|`.
+
+Let me first explore the repository structure to understand where the issue lies.
+
+```bash
+find . -name "trigsimp.py" -o -name "fu.py" | head -20
+```
+
+Based on the repository listing, I can see:
+- `sympy/simplify/trigsimp.py` - Contains trigsimp implementation
+- `sympy/simplify/fu.py` - Contains Fu-related trigonometric simplifications
+- `sympy/simplify/tests/test_trigsimp.py` - Contains trigsimp tests
+
+Let me create a test file to reproduce the issue:
+
+```python
+# test_trig_bug.py
+from sympy import cos, sin, sqrt, symbols, trigsimp, simplify
+from sympy.core.assumptions import StdFactKB
+
+x = symbols('x')
+
+# Test case: cos(x) + sqrt(sin(x)**2)
+expr = cos(x) + sqrt(sin(x)**2)
+result = trigsimp(expr)
+print(f"Input: {expr}")
+print(f"trigsimp result: {result}")
+print(f"Expected: {cos(x) + abs(sin(x))}")
+
+# Also test with real x
+result_real = trigsimp(expr.subs(x, symbols('x', real=True)))
+print(f"\nWith real x:")
+print(f"trigsimp result: {result_real}")
+
+# Test another variant
+expr2 = cos(x) + sqrt(sin(x)**2) - sin(x)
+result2 = trigsimp(expr2)
+print(f"\nAnother test:")
+print(f"Input: {expr2}")
+print(f"trigsimp result: {result2}")
+print(f"Expected: should not simplify to 0")
+```
+
+The core issue is that `sqrt(sin(x)**2)` should simplify to `abs(sin(x))` for general complex x, not to `sin(x)`. This is a mathematical correctness issue.
+
+The problem likely lies in how the trigonometric simplification functions handle square roots of squared trigonometric expressions. Let me examine the relevant code paths:
+
+1. `sympy/simplify/trigsimp.py` - Main trigsimp function
+2. `sympy/functions/elementary/complexes.py` - Where `abs()` simplifications happen
+3. `sympy/simplify/fu.py` - Fu-based simplifications
+
+The issue is that when simplifying `sqrt(sin(x)**2)`, the code should check if `x` is real. If `x` is not explicitly assumed to be real, then `sqrt(sin(x)**2)` should remain as `abs(sin(x))` rather than simplifying to `sin(x)`.
+
+## Key Problem
+
+The trigsimp function (and related functions) are incorrectly assuming that for any `y`, `sqrt(y**2) = y`. This is only true when `y` is non-negative (or real and non-negative for real values). For complex numbers or unrestricted variables, `sqrt(y**2) = abs(y)`.
+
+## Solution Approach
+
+The fix should be in one of these areas:
+
+1. **In `trigsimp` function**: Add logic to properly handle square roots of squared trig expressions, checking the assumptions about the variable.
+
+2. **In radical simplification**: Ensure that `sqrt(expr**2)` correctly simplifies to `abs(expr)` rather than `expr` when assumptions don't guarantee non-negativity.
+
+3. **In the Fu module or related simplification logic**: Review how square roots of trig functions are being simplified.
+
+The most likely culprit is in the simplification routines that handle `sqrt(sin(x)**2)` → `sin(x)` without checking if `x` is real and if `sin(x)` is positive.
+
+A proper fix would involve:
+- Checking if the expression inside the square root is a perfect square
+- Checking the sign/positivity assumptions of the base expression
+- Returning `abs()` of the base when assumptions don't guarantee positivity
+
+This is a correctness issue in the trigonometric simplification pipeline that needs to be addressed by ensuring proper handling of absolute values and sign assumptions.

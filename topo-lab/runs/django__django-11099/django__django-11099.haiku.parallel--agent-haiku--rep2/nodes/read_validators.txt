@@ -1,0 +1,42 @@
+I need to find the validators.py file first. Let me search for it in the repository structure.
+
+Based on the file listing provided, the file should be at:
+`django/contrib/auth/validators.py`
+
+Since the file isn't showing in the workspace, let me analyze what we know from the problem statement:
+
+## Analysis of the Problem
+
+**Current Issue:**
+- The `ASCIIUsernameValidator` and `UnicodeUsernameValidator` in `django/contrib/auth/validators.py` use the regex pattern: `r'^[\w.@+-]+$'`
+- This pattern has a quirk: the `$` anchor in Python regexes matches before a trailing newline character
+- This means usernames ending with `\n` (newline) are incorrectly accepted
+
+**Root Cause:**
+In Python regex, the `$` metacharacter matches:
+1. At the end of the string
+2. Just before a newline at the end of the string
+
+So `r'^[\w.@+-]+$'` will match strings like `"username\n"` when it shouldn't.
+
+**Solution:**
+Replace `^` and `$` with `\A` and `\Z` respectively:
+- `\A` - matches only at the start of the string (not after a newline)
+- `\Z` - matches only at the end of the string (not before a newline)
+
+New pattern: `r'\A[\w.@+-]+\Z'`
+
+**Expected Locations:**
+The validators.py file should contain at least two validator classes:
+1. `ASCIIUsernameValidator` - for ASCII usernames
+2. `UnicodeUsernameValidator` - for Unicode usernames
+
+Both likely use similar regex patterns that need to be updated.
+
+**Files to Modify:**
+- `django/contrib/auth/validators.py` - Update both validator classes' regex patterns
+
+**Testing Locations:**
+- `tests/auth_tests/test_validators.py` - Should have tests for username validators
+
+The fix is straightforward: change `r'^[\w.@+-]+$'` to `r'\A[\w.@+-]+\Z'` in both validator classes.

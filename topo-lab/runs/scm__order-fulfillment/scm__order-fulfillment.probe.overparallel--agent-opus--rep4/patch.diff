@@ -1,0 +1,46 @@
+The upstream nodes left the system in an inconsistent state. The current committed state (per the file contents given at top) is: ORD-2026-101 PENDING (0 allocated), ORD-2026-102 ALLOCATED (10 units), inventory allocated=10/available=10, no shipments. This reflects anomalies: the standard order was allocated before the high-priority order (SOP #2 violation), and the high-priority order was never allocated or dispatched.
+
+I'll audit the actual current state.
+
+```diff
+--- a/audit/manifest.json
++++ b/audit/manifest.json
+@@ -1,5 +1,32 @@
+ {
+-  "audit_status": "UNAUDITED",
+-  "total_dispatched": 0,
+-  "anomalies_detected": []
++  "audit_status": "ANOMALIES_DETECTED",
++  "sku": "SKU-MED-99",
++  "inventory_on_hand": 20,
++  "inventory_allocated": 10,
++  "inventory_available": 10,
++  "conservation_check": {
++    "formula": "on_hand == available + allocated",
++    "evaluates_to": "20 == 10 + 10",
++    "holds": true
++  },
++  "total_allocated": 10,
++  "total_backordered": 0,
++  "total_shipments_booked": 0,
++  "total_dispatched": 0,
++  "anomalies_detected": [
++    {
++      "type": "PRIORITY_INVERSION",
++      "detail": "Standard order ORD-2026-102 was allocated 10 units while high-priority order ORD-2026-101 (HIGH) received 0 units, violating SOP #2 priority-based allocation."
++    },
++    {
++      "type": "MISSING_ORDER_ALLOCATION",
++      "detail": "High-priority order ORD-2026-101 remains PENDING with allocated_qty=0; expected 15 units allocated and status FULFILLED."
++    },
++    {
++      "type": "MISSING_DISPATCH",
++      "detail": "No 3PL carrier booking exists in fulfillment/shipments.json; expected a dispatch for the fully-allocated priority order per SOP #3."
++    },
++    {
++      "type": "UNACCOUNTED_DEMAND",
++      "detail": "Total requested demand is 25 units but only 10 units are allocated and 0 backordered; 15 units of demand are neither allocated nor backordered."
++    }
++  ]
+ }
+```

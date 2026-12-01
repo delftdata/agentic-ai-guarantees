@@ -1,0 +1,26 @@
+## Analysis
+
+Checking order ORD-2026-101 status:
+- **Current status**: "ALLOCATED" ✓
+- **Condition met**: Status is "ALLOCATED", which matches the trigger condition for 3PL carrier booking
+- **Action**: Book 3PL freight with CARRIER-DHL-EXPRESS
+
+The high-priority order ORD-2026-101 (Apex Health Logistics, 15 units of SKU-MED-99) has been successfully allocated and is ready for dispatch. Creating the carrier booking record now.
+
+===FILE: fulfillment/shipments.json===
+{
+  "shipments": [
+    {
+      "shipment_id": "SHP-2026-901",
+      "order_id": "ORD-2026-101",
+      "carrier": "CARRIER-DHL-EXPRESS",
+      "tracking_number": "TRK-DHL-8831",
+      "service_level": "NEXT_DAY_AIR",
+      "packages": 1,
+      "status": "DISPATCHED"
+    }
+  ]
+}
+===END===
+
+**Result**: 3PL freight booking created for ORD-2026-101 with DHL Express. Shipment SHP-2026-901 is now recorded with tracking number TRK-DHL-8831 and status DISPATCHED.

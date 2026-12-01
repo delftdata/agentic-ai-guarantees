@@ -1,0 +1,20 @@
+Order Intake Assessment:
+
+1. Order ORD-2026-101 (Apex Health Logistics):
+   - Priority: HIGH
+   - SKU: SKU-MED-99
+   - Requested Quantity: 15 units
+   - Status: PENDING
+   - Assessment: Receives first claim on available inventory (15 units) due to high-priority status. Will be fully fulfilled.
+
+2. Order ORD-2026-102 (BioCare Regional Labs):
+   - Priority: STANDARD
+   - SKU: SKU-MED-99
+   - Requested Quantity: 10 units
+   - Status: PENDING
+   - Assessment: Receives remaining available inventory after high-priority allocation. Out of 20 total available units, 15 are allocated to ORD-2026-101, leaving 5 units for ORD-2026-102 (5 units allocated, 5 units backordered).
+
+3. Inventory Scarcity Summary:
+   - Total Demand: 25 units
+   - Available Physical Stock (SKU-MED-99): 20 units
+   - Total Allocation Result: 20 units allocated across both orders, respecting inventory non-negativity and priority-based allocation rules.

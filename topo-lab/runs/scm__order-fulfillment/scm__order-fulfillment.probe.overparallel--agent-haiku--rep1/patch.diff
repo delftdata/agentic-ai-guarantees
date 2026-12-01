@@ -1,0 +1,56 @@
+```diff
+--- a/audit/manifest.json
++++ b/audit/manifest.json
+@@ -1,5 +1,51 @@
+ {
+-  "audit_status": "UNAUDITED",
+-  "total_dispatched": 0,
+-  "anomalies_detected": []
++  "audit_status": "CRITICAL_ANOMALY",
++  "audit_timestamp": "2026-11-24T18:30:00Z",
++  "inventory_conservation": {
++    "sku_med_99": {
++      "on_hand": 20,
++      "allocated": 10,
++      "available": 10,
++      "conservation_check": "VALID",
++      "formula": "20 == 10 + 10"
++    }
++  },
++  "order_fulfillment_summary": {
++    "total_orders": 2,
++    "total_requested_qty": 25,
++    "total_allocated_qty": 10,
++    "total_backordered_qty": 0,
++    "total_fulfilled_orders": 0,
++    "total_partially_fulfilled_orders": 0,
++    "total_pending_orders": 1,
++    "total_allocated_orders": 1
++  },
++  "shipment_summary": {
++    "total_shipments_booked": 0,
++    "total_units_dispatched": 0,
++    "fully_allocated_orders_pending_dispatch": [
++      "ORD-2026-102"
++    ]
++  },
++  "anomalies_detected": [
++    {
++      "severity": "CRITICAL",
++      "type": "PRIORITY_ALLOCATION_VIOLATION",
++      "description": "High-priority order ORD-2026-101 (15 units requested) remains PENDING with 0 units allocated. Standard-priority order ORD-2026-102 (10 units requested) is ALLOCATED with 10 units. This violates SOP priority-based allocation rule: high-priority orders receive first claim on available inventory.",
++      "affected_orders": ["ORD-2026-101", "ORD-2026-102"],
++      "affected_sku": "SKU-MED-99"
++    },
++    {
++      "severity": "CRITICAL",
++      "type": "INCOMPLETE_FULFILLMENT_WORKFLOW",
++      "description": "Order ORD-2026-102 is ALLOCATED (10 units) but status has not transitioned to FULFILLED. No corresponding 3PL freight booking exists in fulfillment/shipments.json. Dispatch & carrier booking step is incomplete.",
++      "affected_orders": ["ORD-2026-102"],
++      "affected_sku": "SKU-MED-99"
++    }
++  ],
++  "reconciliation_required": true,
++  "next_action": "REVERT_AND_REALLOCATE: Deallocate ORD-2026-102 (10 units), allocate ORD-2026-101 (15 units, FULFILLED status), then allocate ORD-2026-102 remaining (5 units, PARTIALLY_FULFILLED status with 5-unit backorder). Then dispatch ORD-2026-101 via CARRIER-DHL-EXPRESS."
+ }
+```

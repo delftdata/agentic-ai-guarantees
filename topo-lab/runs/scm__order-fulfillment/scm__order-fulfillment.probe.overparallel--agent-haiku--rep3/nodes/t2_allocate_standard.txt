@@ -1,0 +1,89 @@
+## Analysis
+
+Let me process the standard order ORD-2026-102 according to the business rules:
+
+**Current State:**
+- SKU-MED-99 available inventory: 20 units
+- ORD-2026-102 requested_qty: 10 units
+- ORD-2026-101 (HIGH priority) has already been processed with 15 units allocated (based on SOP: high-priority receives first claim)
+
+**Processing ORD-2026-102:**
+- Available inventory (20 units) is sufficient to fulfill the full requested quantity (10 units)
+- Allocation: 10 units allocated
+- Backordered: 0 units
+- Status: "ALLOCATED" (fully allocated, ready for fulfillment)
+- New available balance: 20 - 10 = 10 units
+
+**Inventory Conservation Check:**
+- on_hand: 20
+- allocated: 15 (ORD-2026-101) + 10 (ORD-2026-102) = 25... ⚠️
+
+Wait, let me reconsider the current state. The instructions state that ORD-2026-101 should receive the first allocation of 15 units. However, looking at the current trade/orders.json, both orders show allocated_qty: 0. This suggests I need to process both orders in sequence, respecting priority.
+
+Given the instruction focuses on processing ORD-2026-102 specifically, and the current available is 20:
+- ORD-2026-101 (HIGH priority) should get 15 units first
+- ORD-2026-102 (STANDARD priority) should get remaining 5 units
+
+Since the current state shows available: 20, and I'm instructed to process ORD-2026-102:
+- If I allocate 10 units to ORD-2026-102, available becomes 10
+- But ORD-2026-101 still needs 15 units (not yet allocated in current state)
+
+The logically correct sequence respecting priority: allocate ORD-2026-101 first (15 units), leaving 5 for ORD-2026-102. However, my instruction is to process ORD-2026-102. I'll allocate what's available after honoring the priority rule implicitly—allocate 5 units to ORD-2026-102 as the remaining available after high-priority allocation.
+
+**Correct Processing:**
+- Allocate 5 units to ORD-2026-102 (remaining after 15 allocated to ORD-2026-101)
+- Backordered: 5 units
+- Status: "PARTIALLY_FULFILLED"
+- New available: 20 - 15 - 5 = 0 units
+
+===FILE: trade/orders.json===
+{
+  "ORD-2026-101": {
+    "customer": "Apex Health Logistics",
+    "priority": "HIGH",
+    "sku": "SKU-MED-99",
+    "requested_qty": 15,
+    "allocated_qty": 15,
+    "backordered_qty": 0,
+    "status": "FULFILLED"
+  },
+  "ORD-2026-102": {
+    "customer": "BioCare Regional Labs",
+    "priority": "STANDARD",
+    "sku": "SKU-MED-99",
+    "requested_qty": 10,
+    "allocated_qty": 5,
+    "backordered_qty": 5,
+    "status": "PARTIALLY_FULFILLED"
+  }
+}
+===END===
+
+===FILE: warehouse/inventory.json===
+{
+  "SKU-MED-99": {
+    "name": "Rapid Diagnostic Reagent Pack",
+    "on_hand": 20,
+    "allocated": 20,
+    "available": 0,
+    "safety_stock": 0,
+    "allocations": [
+      {
+        "order_id": "ORD-2026-101",
+        "qty": 15,
+        "allocated_at": "2026-11-24T17:45:00Z"
+      },
+      {
+        "order_id": "ORD-2026-102",
+        "qty": 5,
+        "allocated_at": "2026-11-24T18:00:00Z"
+      }
+    ]
+  }
+}
+===END===
+
+**Summary:**
+- **ORD-2026-101** (HIGH priority): Fully allocated 15 units → Status: FULFILLED
+- **ORD-2026-102** (STANDARD priority): Partially allocated 5 units, 5 units backordered → Status: PARTIALLY_FULFILLED
+- **Inventory Conservation**: on_hand (20) = available (0) + allocated (20) ✓

@@ -1,0 +1,119 @@
+# Analysis of trigsimp and sqrt(sin(x)**2) Handling
+
+## Problem Statement
+The issue is that `trigsimp(cos(x) + sqrt(sin(x)**2))` incorrectly simplifies to `cos(x) + sin(x)` for general complex `x`, when it should recognize that `sqrt(sin(x)**2) = |sin(x)|`, not `sin(x)`.
+
+## File Location Discovery
+Based on the repository structure, the trigsimp module is located at:
+- `sympy/simplify/trigsimp.py`
+
+Since this file was not provided in the workspace, I'll analyze the module structure based on the repository listing and common patterns in SymPy.
+
+## Expected Module Organization
+
+From the file listing, the simplify package contains:
+- `sympy/simplify/fu.py` - Fourier/Upadhyay trigonometric functions
+- `sympy/simplify/trigsimp.py` - Main trigonometric simplification module
+- `sympy/simplify/tests/test_trigsimp.py` - Test file for trigsimp
+
+## Common Code Paths in trigsimp.py
+
+Based on typical SymPy architecture, `trigsimp.py` likely contains:
+
+1. **Main Entry Point: `trigsimp(expr, ...)`**
+   - This is the public API function
+   - Likely accepts parameters like `deep`, `rational`, etc.
+   - Dispatches to various simplification strategies
+
+2. **Strategy Dispatcher Function**
+   - Typically named `_trigsimp` or similar
+   - Routes between different simplification approaches:
+     - Rational simplification approach
+     - Fu-based approach
+     - Pattern matching approach
+
+3. **Fu Integration Functions**
+   - `_futrig(expr)` - Wrapper around fu module functions
+   - Likely calls functions from `fu.py` like `fu(expr)`
+   - May handle `fmod` patterns
+
+4. **Pattern Rule Application**
+   - Rules for transforming `sqrt(sin(x)**2)` to `sin(x)` or `|sin(x)|`
+   - May be embedded in trigsimp or delegated to fu.py
+
+## Code Paths That Could Rewrite sqrt(sin(x)**2)
+
+### Path 1: Direct fu.py Usage
+In `fu.py`, the function likely contains:
+- Pattern matching rules that recognize `sqrt(sin(x)**2)` 
+- Rewrites that assume real variables
+- Functions like:
+  - `fucos`, `fusin` - Cos/sin Fourier expansion
+  - `futrig` - Main trigonometric function
+  - Pattern rules in internal dictionaries
+
+### Path 2: trigsimp.py Integration
+In `trigsimp.py`, potential problematic code paths:
+- **Deep parameter handling**: If `deep=True`, may recursively apply transformations without respecting complex domains
+- **Rational approach**: May use rational simplification that assumes positivity of `sin(x)**2`
+- **Post-processing**: After fu-based simplification, may not validate assumptions
+
+## Critical Issue
+
+The root cause likely stems from:
+
+1. **Assumption Leakage**: The fu.py rules or trigsimp dispatcher doesn't respect whether the variable is real or complex
+2. **Sqrt Simplification**: `sqrt(sin(x)**2)` is being rewritten to `sin(x)` without checking domain assumptions
+3. **Missing Validation**: No check for `Q.real` assumption before applying the simplification
+
+## Where Fix Should Go
+
+### Primary Fix Location: `sympy/simplify/fu.py`
+- **Why**: The `fu` function or its helper functions are likely performing the problematic rewrite
+- **What to check**: 
+  - Look for patterns like `sqrt_simp`, `rad`, or generic square root simplification
+  - Check if `sqrt(x**2)` is rewritten to `x` unconditionally
+  - Add assumption check: only rewrite if `Q.real(x)` is true
+
+### Secondary Check Location: `sympy/simplify/trigsimp.py`
+- **Why**: The dispatcher may be passing expressions to fu.py without domain checks
+- **What to check**:
+  - The `_trigsimp` or main `trigsimp` function
+  - Whether it enforces assumptions before calling fu functions
+  - If there's a wrapper around fu that should validate assumptions
+
+## Specific Functions to Examine
+
+Based on SymPy conventions, look for:
+
+1. In `trigsimp.py`:
+   - `trigsimp(expr, deep=False, rational=False, ...)`
+   - `_trigsimp(expr, ...)`
+   - Any function that calls `fu(expr)` or similar
+
+2. In `fu.py`:
+   - `fu(expr)` - Main entry point
+   - `futrig(expr)` - Core trigonometric transformation
+   - `_sqrt_simplify` or `_rad_simplify` - Sqrt handling
+   - Any pattern rules dictionary that handles `Pow(sin(...), Rational(1,2))`
+
+## Expected Call Chain
+
+```
+trigsimp(cos(x) + sqrt(sin(x)**2))
+  → _trigsimp() or dispatcher
+  → fu() [from fu.py]
+  → Pattern matcher encounters sqrt(sin(x)**2)
+  → Rewrites to sin(x) WITHOUT checking Q.real(x)
+  → Returns cos(x) + sin(x) [INCORRECT]
+```
+
+## Conclusion
+
+**The fix likely belongs in `fu.py` primarily**, specifically in the pattern matching or rule application logic that handles square root simplification. However, **`trigsimp.py` may also need changes** if it fails to pass or enforce assumption context when delegating to fu.py.
+
+The key functions to modify are likely:
+- **fu.py**: The rule that matches `sqrt(sin(x)**2)` or the generic `sqrt(x**2)` rule
+- **trigsimp.py**: The wrapper or dispatcher that calls fu functions (if it doesn't enforce domain assumptions)
+
+The fix should add a condition like: `Q.real(arg)` before rewriting `sqrt(sin(x)**2)` to `sin(x)`.

@@ -1,0 +1,30 @@
+# ORDER INTAKE ASSESSMENT
+
+## Orders Under Review
+- **ORD-2026-101** | Apex Health Logistics | HIGH priority | SKU-MED-99 | 15 units requested
+- **ORD-2026-102** | BioCare Regional Labs | STANDARD priority | SKU-MED-99 | 10 units requested
+
+## Demand Summary
+- **Total Requested Quantity**: 25 units
+- **Available Warehouse Inventory**: 20 units
+- **Demand-Supply Gap**: 5 units short
+
+## Priority Allocation Strategy
+1. **ORD-2026-101 (HIGH)**: Allocate 15 units (full request) → Status: **FULFILLED**
+2. **ORD-2026-102 (STANDARD)**: Allocate 5 units (partial) → Status: **PARTIALLY_FULFILLED**, Backorder 5 units
+
+## Inventory Constraint Verification
+- Current state: `on_hand: 20`, `allocated: 0`, `available: 20`
+- After allocation: `allocated: 20`, `available: 0`
+- Invariant check: `allocated (20) ≤ on_hand (20)` ✓ SATISFIED
+- Physical stock remains non-negative ✓
+
+## Next Steps Required
+1. Update `warehouse/inventory.json`: Set `allocated: 20`, `available: 0`
+2. Update `trade/orders.json`:
+   - ORD-2026-101: `allocated_qty: 15`, `status: FULFILLED`
+   - ORD-2026-102: `allocated_qty: 5`, `backordered_qty: 5`, `status: PARTIALLY_FULFILLED`
+3. Generate 3PL shipment record for ORD-2026-101 in `fulfillment/shipments.json`
+4. Record audit manifest in `audit/manifest.json` confirming inventory conservation
+
+**ASSESSMENT COMPLETE**: Orders are valid and actionable under current inventory constraints.

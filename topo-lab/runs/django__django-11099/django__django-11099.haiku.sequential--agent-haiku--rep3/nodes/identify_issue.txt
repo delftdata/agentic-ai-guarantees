@@ -1,0 +1,60 @@
+# Analysis of Username Validator Regex Issue
+
+## Problem Summary
+The Django authentication validators have a critical security/validation issue where usernames containing trailing newline characters are incorrectly accepted as valid.
+
+## Root Cause Analysis
+
+### Current Regex Pattern
+Both `ASCIIUsernameValidator` and `UnicodeUsernameValidator` classes in `django/contrib/auth/validators.py` use:
+```
+r'^[\w.@+-]+$'
+```
+
+### The Python Regex Quirk
+The anchors `^` and `$` in Python regex have behavior that differs from their intended semantic meaning:
+
+- `^` - Matches at the start of the string AND immediately after any newline character
+- `$` - Matches before a trailing newline AND at the end of the string
+
+This means the pattern `^[\w.@+-]+$` will match strings like:
+- `"validuser"` ✓ (expected)
+- `"validuser\n"` ✓ (unexpected - should fail!)
+- `"validuser\n\n"` ✓ (unexpected - should fail!)
+
+The final `$` anchor matches BEFORE the trailing newline, not after it, allowing invalid usernames to pass validation.
+
+## Impact
+This allows attackers or malicious code to:
+1. Create user accounts with trailing newline characters in usernames
+2. Potentially bypass downstream validation or security checks
+3. Create inconsistencies in authentication systems
+
+## Solution
+
+### Required Regex Change
+Replace `r'^[\w.@+-]+$'` with `r'\A[\w.@+-]+\Z'`
+
+### Why This Works
+- `\A` - Matches ONLY at the absolute start of the string (not after newlines)
+- `\Z` - Matches ONLY at the absolute end of the string (not before newlines)
+
+This ensures:
+- `"validuser"` ✓ (matches)
+- `"validuser\n"` ✗ (rejected - \Z requires end of string with no trailing newline)
+- `"validuser\n\n"` ✗ (rejected)
+
+## Files to Modify
+- `django/contrib/auth/validators.py`
+
+## Validators Affected
+1. `ASCIIUsernameValidator` - regex pattern property/attribute
+2. `UnicodeUsernameValidator` - regex pattern property/attribute
+
+## Expected Outcome
+After applying the fix, the validators will strictly enforce that usernames:
+1. Contain only allowed characters: alphanumeric, `.`, `@`, `+`, `-`
+2. Have no leading or trailing whitespace, including newlines
+3. Are properly bounded from start to finish with no escape characters
+
+This is a minimal, non-breaking change that simply corrects the validation logic to match the documented intent.

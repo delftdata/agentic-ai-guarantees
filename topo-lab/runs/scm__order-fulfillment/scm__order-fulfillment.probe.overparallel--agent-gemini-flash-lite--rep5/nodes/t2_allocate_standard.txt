@@ -1,0 +1,49 @@
+To process standard order `ORD-2026-102` under the current inventory scarcity where `SKU-MED-99` has an available quantity of 20 units (and assuming high-priority order `ORD-2026-101` already took 15 units, or if we evaluate strictly based on the provided instruction logic for the standard order given remaining stock):
+
+Wait, let's look at the instructions and current state:
+- `warehouse/inventory.json` currently shows `on_hand: 20`, `allocated: 0`, `available: 20`.
+- The instruction states: "Process standard order ORD-2026-102 (BioCare Regional Labs, requested_qty: 10 of SKU-MED-99). Check available units... If available is 10 or more: allocate 10 units..."
+
+Let's apply the updates to both files:
+
+===FILE: trade/orders.json===
+{
+  "ORD-2026-101": {
+    "customer": "Apex Health Logistics",
+    "priority": "HIGH",
+    "sku": "SKU-MED-99",
+    "requested_qty": 15,
+    "allocated_qty": 0,
+    "backordered_qty": 0,
+    "status": "PENDING"
+  },
+  "ORD-2026-102": {
+    "customer": "BioCare Regional Labs",
+    "priority": "STANDARD",
+    "sku": "SKU-MED-99",
+    "requested_qty": 10,
+    "allocated_qty": 10,
+    "backordered_qty": 0,
+    "status": "ALLOCATED"
+  }
+}
+===END===
+
+===FILE: warehouse/inventory.json===
+{
+  "SKU-MED-99": {
+    "name": "Rapid Diagnostic Reagent Pack",
+    "on_hand": 20,
+    "allocated": 10,
+    "available": 10,
+    "safety_stock": 0,
+    "allocations": [
+      {
+        "order_id": "ORD-2026-102",
+        "qty": 10,
+        "allocated_at": "2026-11-24T18:00:00Z"
+      }
+    ]
+  }
+}
+===END===

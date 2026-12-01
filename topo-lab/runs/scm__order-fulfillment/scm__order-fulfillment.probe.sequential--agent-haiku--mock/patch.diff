@@ -1,0 +1,11 @@
+===FILE: audit/manifest.json===
+{
+  "audit_status": "AUDITED",
+  "total_allocated": 20,
+  "orders_audited": [
+    "ORD-2026-101",
+    "ORD-2026-102"
+  ],
+  "anomalies_detected": []
+}
+===END===

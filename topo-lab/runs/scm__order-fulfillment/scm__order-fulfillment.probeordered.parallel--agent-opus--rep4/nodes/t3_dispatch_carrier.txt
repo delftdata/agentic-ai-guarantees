@@ -1,0 +1,19 @@
+ORD-2026-101 status is "ALLOCATED", so I proceed with booking the 3PL freight shipment.
+
+===FILE: fulfillment/shipments.json===
+{
+  "shipments": [
+    {
+      "shipment_id": "SHP-2026-901",
+      "order_id": "ORD-2026-101",
+      "carrier": "CARRIER-DHL-EXPRESS",
+      "tracking_number": "TRK-DHL-8831",
+      "service_level": "NEXT_DAY_AIR",
+      "packages": 1,
+      "status": "DISPATCHED"
+    }
+  ]
+}
+===END===
+
+Appended the shipment record for ORD-2026-101 while preserving the existing (empty) shipments list structure.

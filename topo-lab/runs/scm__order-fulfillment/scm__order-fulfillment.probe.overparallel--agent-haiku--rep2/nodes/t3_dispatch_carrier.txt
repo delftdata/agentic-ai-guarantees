@@ -1,0 +1,23 @@
+## Analysis
+
+Checking the instruction prerequisites:
+
+**Current state of ORD-2026-101 in trade/orders.json:**
+- `status`: `"PENDING"` (not `"ALLOCATED"` or `"FULFILLED"`)
+
+**Conditional evaluation:**
+The instruction explicitly states: *"If its status is 'ALLOCATED' or 'FULFILLED', book 3PL freight..."*
+
+Since ORD-2026-101 currently has status `"PENDING"`, the conditional prerequisite is **NOT met**. The 3PL freight booking should **NOT be created** at this time.
+
+**Reasoning:**
+Before 3PL carrier booking can occur, the order must first be processed through the inventory allocation workflow (Step 1 of the fulfillment pipeline). The order status would transition from `PENDING` → `ALLOCATED` or `FULFILLED` only after inventory has been successfully claimed in `warehouse/inventory.json`.
+
+**Result:**
+No modification to `fulfillment/shipments.json` is warranted. The file remains unchanged.
+
+===FILE: fulfillment/shipments.json===
+{
+  "shipments": []
+}
+===END===

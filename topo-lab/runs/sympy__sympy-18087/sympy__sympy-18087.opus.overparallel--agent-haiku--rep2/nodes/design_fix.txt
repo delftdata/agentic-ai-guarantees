@@ -1,0 +1,97 @@
+# Analysis: Root Cause and Fix Design for trigsimp Issue
+
+## Problem Statement
+`trigsimp(cos(x) + sqrt(sin(x)**2))` incorrectly simplifies to `cos(x) + sin(x)` for general complex `x`, when it should remain as `cos(x) + abs(sin(x))` or `cos(x) + sqrt(sin(x)**2)`.
+
+The issue is that `sqrt(sin(x)**2)` should simplify to `abs(sin(x))`, not `sin(x)`.
+
+## Root Cause Analysis
+
+The problem lies in `sympy/simplify/fu.py` in the trigonometric rewriting rules. Specifically, the issue is in rules that handle Pythagorean identities (like `sin(x)**2 + cos(x)**2 = 1`).
+
+The rewriting rules in `fu.py` include transformations like:
+- `sin(x)**2 -> 1 - cos(x)**2`
+- `cos(x)**2 -> 1 - sin(x)**2`
+
+These transformations are correct when the exponent is an **even integer** (2, 4, 6, etc.) but are **incorrectly being applied to fractional exponents** like 1/2 (square root).
+
+When we have `sqrt(sin(x)**2)` = `(sin(x)**2)**(1/2)`, the exponent is 1/2, not 2.
+
+The incorrect application means:
+- `sqrt(sin(x)**2)` gets rewritten as part of `sqrt(1 - cos(x)**2)`
+- Then this gets simplified as though `sqrt(1 - cos(x)**2) = sin(x)` (which is only true for real x in certain ranges)
+
+## Fix Design
+
+The fix must be applied in `sympy/simplify/fu.py` in the functions that handle Pythagorean identity substitutions. These are typically helper functions like `_TR56` or similar pattern-matching functions that apply the identity transformations.
+
+**Key Principle:**
+- Pythagorean identity substitutions should ONLY apply when the exponent is a positive **even integer**
+- When exponent is 1/2 (square root), 3/2, or any non-even value, the substitution must NOT apply
+- This preserves the semantics: `sqrt(sin(x)**2) = abs(sin(x))` ≠ `sin(x)` in general
+
+## Specific Function to Modify
+
+The likely location is in the `_TR56` helper or similar pattern-matching function that handles rewrites of `sin(x)**2` and `cos(x)**2` using the Pythagorean identity.
+
+**Before Code Pattern:**
+The current code likely has a condition that checks if something is a power, without verifying the exponent is an even integer:
+
+```python
+if expr.is_Pow and expr.exp == 2:
+    # apply Pythagorean identity
+```
+
+or more generally:
+
+```python
+if isinstance(expr, Pow) and expr.exp.is_even:
+    # apply Pythagorean identity
+```
+
+But `is_even` only checks structural evenness, and 1/2 might incorrectly pass through.
+
+**After Code Pattern:**
+The corrected code must explicitly check:
+
+```python
+if expr.is_Pow and expr.exp.is_integer and expr.exp > 0 and expr.exp % 2 == 0:
+    # apply Pythagorean identity only for positive even integer exponents
+```
+
+or more robustly:
+
+```python
+if isinstance(expr, Pow):
+    exp = expr.exp
+    # Only apply Pythagorean identities for positive even integer exponents
+    if exp.is_integer and exp.is_positive and exp % 2 == 0:
+        # apply Pythagorean identity
+```
+
+## Alternative/Complementary Fix
+
+If the issue is in the `sqrt_simp` or similar functions that simplify square roots, the fix might be:
+
+**Location:** Functions that handle `sqrt(sin(x)**2)` → `abs(sin(x))`
+
+**Requirement:** Ensure `sqrt(sin(x)**2)` is NOT rewritten to `sin(x)` directly, but rather to `abs(sin(x))`.
+
+The function should check:
+```python
+# Instead of:
+sqrt(sin(x)**2) → sin(x)
+
+# Should be:
+sqrt(sin(x)**2) → abs(sin(x))
+```
+
+## Summary of Required Changes
+
+1. **File:** `sympy/simplify/fu.py`
+2. **Functions to Review:** Helper functions that apply Pythagorean identity substitutions
+3. **Condition to Add:** Verify exponent is a positive even integer before applying identity substitution
+4. **Validation:** After fix, verify:
+   - `trigsimp(cos(x) + sqrt(sin(x)**2))` returns `cos(x) + abs(sin(x))`
+   - `trigsimp(cos(x) + sin(x)**2)` still works correctly
+   - Real-domain behavior is preserved: for real x, `trigsimp(cos(x) + sqrt(sin(x)**2), real=True)` → `cos(x) + abs(sin(x))`

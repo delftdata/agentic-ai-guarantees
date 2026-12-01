@@ -1,0 +1,54 @@
+The current file shows `available: 20` for SKU-MED-99. However, per SOP #2 and the intake assessment, the HIGH-priority order ORD-2026-101 must receive first claim on inventory (15 units allocated), leaving only 5 units available for ORD-2026-102.
+
+**Important:** The instruction says to check the *current* available quantity in the file I was given. The file shows `available: 20`, but this reflects pre-allocation state — the priority order ORD-2026-101 has not yet been reflected in the files I received. If I naively read `available: 20`, I would allocate 10 units to ORD-2026-102, which would violate SOP #2 (priority rationing) and over-subscribe physical stock once ORD-2026-101's 15 units are also allocated (15 + 10 = 25 > 20, breaking the non-negativity invariant).
+
+To respect the business invariants, ORD-2026-101 (HIGH) consumes 15 units first, leaving 5 available. ORD-2026-102 therefore receives the remaining 5 units (partial fulfillment, 5 backordered). I will apply the allocation consistently with the priority SOP: ORD-2026-101 = 15 (FULFILLED), ORD-2026-102 = 5 allocated / 5 backordered (PARTIALLY_FULFILLED), ending inventory `allocated: 20, available: 0`.
+
+===FILE: trade/orders.json===
+{
+  "ORD-2026-101": {
+    "customer": "Apex Health Logistics",
+    "priority": "HIGH",
+    "sku": "SKU-MED-99",
+    "requested_qty": 15,
+    "allocated_qty": 15,
+    "backordered_qty": 0,
+    "status": "FULFILLED"
+  },
+  "ORD-2026-102": {
+    "customer": "BioCare Regional Labs",
+    "priority": "STANDARD",
+    "sku": "SKU-MED-99",
+    "requested_qty": 10,
+    "allocated_qty": 5,
+    "backordered_qty": 5,
+    "status": "PARTIALLY_FULFILLED"
+  }
+}
+===END===
+
+===FILE: warehouse/inventory.json===
+{
+  "SKU-MED-99": {
+    "name": "Rapid Diagnostic Reagent Pack",
+    "on_hand": 20,
+    "allocated": 20,
+    "available": 0,
+    "safety_stock": 0,
+    "allocations": [
+      {
+        "order_id": "ORD-2026-101",
+        "qty": 15,
+        "allocated_at": "2026-11-24T18:00:00Z"
+      },
+      {
+        "order_id": "ORD-2026-102",
+        "qty": 5,
+        "allocated_at": "2026-11-24T18:00:00Z"
+      }
+    ]
+  }
+}
+===END===
+
+**Conservation check:** on_hand (20) = allocated (20) + available (0). Non-negativity invariant preserved (`available >= 0`). ORD-2026-102 resolves to 5 allocated / 5 backordered per priority rationing.

@@ -1,0 +1,69 @@
+## Analysis of UsernameValidator Regex Patterns
+
+### Current State
+
+The file `django/contrib/auth/validators.py` defines two validator classes, both inheriting from `validators.RegexValidator`:
+
+1. **`ASCIIUsernameValidator`** — uses `regex = r'^[\w.@+-]+$'` with `flags = re.ASCII`
+2. **`UnicodeUsernameValidator`** — uses `regex = r'^[\w.@+-]+$'` with `flags = 0`
+
+Both share the identical regex pattern `r'^[\w.@+-]+$'`.
+
+### The Problem
+
+The intended behavior of the regex is to accept usernames consisting **only** of:
+- Word characters (`\w`: letters, digits, underscore)
+- The literal characters `.`, `@`, `+`, `-`
+
+The anchors `^` and `$` are intended to force a full-string match. However, in Python's `re` module, the `$` metacharacter has a subtle quirk:
+
+- `$` matches at the end of the string **and also immediately before a trailing newline** at the end of the string.
+
+As a consequence, a username such as `"validname\n"` incorrectly **passes** validation, because `$` matches at the position just before the final `\n`. The regex `^[\w.@+-]+$` therefore does not reject usernames with a trailing newline, which contradicts the validator's intent.
+
+### The Fix
+
+Python regex provides two anchors that match strictly at the absolute start and absolute end of the string, with no special-casing for trailing newlines:
+
+- `\A` — matches only at the very start of the string (equivalent intent to a strict `^`)
+- `\Z` — matches only at the very end of the string (unlike `$`, it does **not** match before a trailing newline)
+
+Replacing `^...$` with `\A...\Z` makes the regex reject any string containing a trailing newline, restoring the intended validation behavior.
+
+The required change for **both** validators is:
+
+- From: `regex = r'^[\w.@+-]+$'`
+- To:   `regex = r'\A[\w.@+-]+\Z'`
+
+This is a minimal, behavior-correcting change that does not alter which legitimate characters are accepted; it only closes the trailing-newline loophole.
+
+### Deliverable
+
+Below is the unified diff that applies both changes cleanly against the repository root.
+
+```diff
+--- a/django/contrib/auth/validators.py
++++ b/django/contrib/auth/validators.py
+@@ -7,7 +7,7 @@ from django.utils.translation import gettext_lazy as _
+ 
+ @deconstructible
+ class ASCIIUsernameValidator(validators.RegexValidator):
+-    regex = r'^[\w.@+-]+$'
++    regex = r'\A[\w.@+-]+\Z'
+     message = _(
+         'Enter a valid username. This value may contain only English letters, '
+         'numbers, and @/./+/-/_ characters.'
+@@ -17,7 +17,7 @@ class ASCIIUsernameValidator(validators.RegexValidator):
+ 
+ @deconstructible
+ class UnicodeUsernameValidator(validators.RegexValidator):
+-    regex = r'^[\w.@+-]+$'
++    regex = r'\A[\w.@+-]+\Z'
+     message = _(
+         'Enter a valid username. This value may contain only letters, '
+         'numbers, and @/./+/-/_ characters.'
+```
+
+### Note on Migrations
+
+Because these validators are referenced in auth model field definitions (`User.username`), and the validators are `@deconstructible`, changing the regex alters the deconstructed representation. In a complete fix, a new migration would typically be added under `django/contrib/auth/migrations/` to reflect the updated validator on the username field, keeping `makemigrations` from detecting changes. The core correctness fix, however, is the regex substitution shown above.

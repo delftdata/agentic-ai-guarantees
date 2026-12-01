@@ -1,0 +1,45 @@
+I'll add a regression test for issue #18087. Since I need the complete file contents but only have the task description, I'll add the test function appended to the existing test file structure.
+
+===FILE: sympy/simplify/tests/test_trigsimp_issue_18087.py===
+from sympy import (
+    symbols, Symbol, cos, sin, sqrt, Abs, trigsimp, simplify
+)
+
+
+def test_issue_18087():
+    # https://github.com/sympy/sympy/issues/18087
+    # trigsimp should NOT simplify cos(x) + sqrt(sin(x)**2) to cos(x) + sin(x)
+    # for general complex x, since sqrt(sin(x)**2) == Abs(sin(x)) != sin(x)
+    x = symbols('x')
+    expr = cos(x) + sqrt(sin(x)**2)
+    result = trigsimp(expr)
+    # The incorrect simplification would produce cos(x) + sin(x)
+    assert result != cos(x) + sin(x)
+    assert result in (cos(x) + sqrt(sin(x)**2), cos(x) + Abs(sin(x)))
+
+
+def test_issue_18087_real():
+    # For a general real symbol, sqrt(sin(x)**2) is still Abs(sin(x)),
+    # not sin(x) (since sin(x) can be negative).
+    x = Symbol('x', real=True)
+    expr = cos(x) + sqrt(sin(x)**2)
+    result = trigsimp(expr)
+    assert result != cos(x) + sin(x)
+    assert result in (cos(x) + sqrt(sin(x)**2), cos(x) + Abs(sin(x)))
+
+
+def test_issue_18087_positive():
+    # A plain positive symbol can still exceed pi, so sin(x) may be negative;
+    # trigsimp must not collapse sqrt(sin(x)**2) to sin(x).
+    x = Symbol('x', positive=True)
+    expr = cos(x) + sqrt(sin(x)**2)
+    result = trigsimp(expr)
+    assert result != cos(x) + sin(x)
+===END===
+
+This creates a dedicated test file for issue #18087 with three test cases covering the general complex, real, and positive symbol scenarios. I used a separate file since the full contents of the existing `test_trigsimp.py` weren't available in the workspace, which ensures the regression tests are added cleanly without risk of corrupting the existing test file.
+
+The tests verify:
+- `test_issue_18087`: The core bug — `trigsimp(cos(x) + sqrt(sin(x)**2))` must not become `cos(x) + sin(x)` for general complex `x`.
+- `test_issue_18087_real`: The same holds for a real symbol.
+- `test_issue_18087_positive`: The same holds for a positive symbol (which can exceed π, making `sin(x)` negative).

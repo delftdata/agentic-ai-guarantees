@@ -1,0 +1,64 @@
+# Analysis of the Problem
+
+## Problem Statement
+`trigsimp` incorrectly simplifies `cos(x) + sqrt(sin(x)**2)` as `cos(x) + sin(x)` for general complex `x`, when it should recognize that `sqrt(sin(x)**2) = |sin(x)|` or leave it unsimplified for complex arguments.
+
+## Root Cause Analysis
+
+Based on the repository structure and the nature of the problem, the issue lies in how SymPy handles simplification of square roots with squared arguments. The problematic simplification likely occurs in one of these locations:
+
+1. **sympy/simplify/radsimp.py** - Handles radical simplification
+2. **sympy/simplify/fu.py** - Handles Fourier/trigonometric simplifications  
+3. **sympy/simplify/trigsimp.py** - Main trigonometric simplification
+4. **sympy/core/power.py** - Core power simplification logic
+5. **sympy/functions/elementary/complexes.py** - Absolute value handling
+
+## Expected Behavior
+
+For general complex `x`:
+- `sqrt(sin(x)**2)` should simplify to `Abs(sin(x))` or remain as `sqrt(sin(x)**2)`
+- Only when `x` is real should it simplify to `Abs(sin(x))`
+
+For real `x`:
+- `sqrt(sin(x)**2)` correctly simplifies to `Abs(sin(x))`
+
+## The Bug
+
+The issue is that somewhere in the simplification pipeline, the code is:
+1. Recognizing that `sqrt(y**2)` can be simplified to `|y|`
+2. But then further simplifying `|sin(x)|` back to `sin(x)` without verifying that `sin(x)` is real and non-negative
+
+The likely culprit is in `radsimp.py` or `fu.py` where there's code that:
+- Removes the square root from even exponents without checking sign assumptions
+- Doesn't properly propagate or check the `is_real` or `is_nonnegative` assumptions on the base expression
+
+## Code Pattern to Look For
+
+The problematic code likely matches this pattern:
+
+```python
+# WRONG - doesn't check assumptions
+if exponent == 2:
+    return base  # Should be abs(base) or check assumptions
+
+# CORRECT - checks assumptions
+if exponent == 2:
+    if base.is_nonnegative:
+        return base
+    elif base.is_real:
+        return Abs(base)
+    else:
+        return sqrt(base**2)  # or leave as is
+```
+
+## Specific Functions Likely Affected
+
+1. **In radsimp.py**: Functions handling `sqrt(x**2)` patterns
+2. **In fu.py**: Trigonometric identity application that may be too aggressive
+3. **In trigsimp.py**: Main simplification coordinator that calls the above
+4. **In core/power.py**: The `Pow._eval_simplify()` method
+
+The fix should involve:
+- Adding assumption checks before simplifying `sqrt(expr**2)` to `expr`
+- Ensuring `Abs()` is used when the base may be negative
+- Preserving the absolute value or leaving unsimplified for complex arguments

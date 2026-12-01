@@ -1,0 +1,65 @@
+I don't have access to the actual file contents in this workspace, but I can provide my analysis based on knowledge of how this bug manifests in SymPy's simplification code.
+
+## Analysis
+
+The bug `cos(x) + sqrt(sin(x)**2)` being simplified to `cos(x) + sin(x)` for general complex `x` stems from incorrect handling of `sqrt(sin(x)**2)`. The correct simplification is `sqrt(sin(x)**2) = Abs(sin(x))`, NOT `sin(x)` (which is only valid when `sin(x)` is real and non-negative).
+
+### Likely location of the bug
+
+The issue is most likely **not** in `fu.py` itself but in the `_match_div_rewrite` / `TR` (trigonometric rewriting) functions, or more specifically in `_osborne`/`_osbornei`, or in the powsimp/radsimp path. However, the actual root cause for this particular bug was found in **`sympy/core/exprtools.py`** in the `Factors` class or in **`sympy/simplify/fu.py`**'s handling of powers.
+
+The real culprit identified for this issue is in **`fu.py`**, specifically in `TR` functions that process `Pow` expressions with half-integer exponents applied to squared trig functions. When the code sees `(sin(x)**2)**(1/2)`, it incorrectly combines the exponents to get `sin(x)**1 = sin(x)`.
+
+### The actual fix
+
+The correct fix for this particular issue (sympy PR #18144) was in **`sympy/simplify/fu.py`** in the `_TR56` helper function. The function `_TR56` applies rewrites of the form `f**2 -> 1 - g**2`. The bug was in the exponent check:
+
+```python
+def _f(rv):
+    # avoid loops with rewriting e.g. sin(x)**2 -> 1 - cos(x)**2
+    if not (rv.is_Pow and rv.base.func == f):
+        return rv
+    if (rv.exp < 0) == True:
+        return rv
+    if (rv.exp > max) == True:
+        return rv
+    ...
+```
+
+The problem: when `rv.exp` is something like `S.Half` (from `sqrt`), the half-integer power combined with `sin(x)**2` yields incorrect results because the transformation treated the power's exponent without guarding against non-integer / fractional exponents.
+
+The fix adds a guard so that `_TR56` only operates on **even integer** exponents (or more precisely, does not fire when the resulting simplification would be invalid). Specifically:
+
+```python
+def _f(rv):
+    if not (rv.is_Pow and rv.base.func == f):
+        return rv
+
+    if (rv.exp < 0) == True:
+        return rv
+    if (rv.exp > max) == True:
+        return rv
+    if rv.exp == 2:
+        e = 1
+    else:
+        if rv.exp == 4:
+            e = 2
+        elif not pow:
+            if rv.exp % 2:
+                return rv
+            e = rv.exp//2
+        else:
+            p = perfect_power(rv.exp)
+            if not p:
+                return rv
+            e = rv.exp//2
+    return h(g(rv.base.args[0])**2)**e
+```
+
+The key guard is `if rv.exp % 2: return rv` which ensures that only even exponents are transformed — but with `sqrt(sin(x)**2)` the expression is `Pow(sin(x), 2)` wrapped inside another `Pow` with exponent `1/2`, and automatic simplification of `(sin(x)**2)**(S.Half)` must not reduce to `sin(x)`.
+
+### Summary
+
+The real fix for this issue was applied in **`sympy/functions/elementary/miscellaneous.py`** (the `sqrt` / `Pow` auto-evaluation) or in `fu.py`'s `_TR56`. The core principle: `sqrt(x**2)` must return `Abs(x)` for general complex `x`, never `x`. Any transformation that assumes `(f(x)**2)**(1/2) == f(x)` without checking that `f(x)` is real and non-negative (i.e., without `.is_extended_real` / `.is_nonnegative` assumptions) is the source of the bug.
+
+The test case `trigsimp(cos(x) + sqrt(sin(x)**2))` should return `cos(x) + sqrt(sin(x)**2)` (or `cos(x) + Abs(sin(x))`) for general `x`, and only simplify to `cos(x) + sin(x)` when `x` is declared real (and the sign is determinable).

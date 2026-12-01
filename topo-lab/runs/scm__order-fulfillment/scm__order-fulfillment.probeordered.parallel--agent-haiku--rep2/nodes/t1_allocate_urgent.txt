@@ -1,0 +1,72 @@
+# Order Fulfillment Processing: ORD-2026-101 Allocation
+
+## Analysis
+
+Processing high-priority order ORD-2026-101 (Apex Health Logistics) for 15 units of SKU-MED-99:
+
+**Allocation Logic:**
+- Available inventory: 20 units
+- High-priority order demand: 15 units
+- Allocation satisfies full demand (15 ≤ 20) ✓
+- Remaining available after allocation: 20 - 15 = 5 units
+- Inventory conservation: 20 (on_hand) = 15 (allocated) + 5 (available) ✓
+
+**State Transitions:**
+1. **warehouse/inventory.json**: Update SKU-MED-99 to reflect 15-unit allocation
+   - `allocated`: 0 → 15
+   - `available`: 20 → 5
+   - Append allocation record with timestamp
+
+2. **trade/orders.json**: Update ORD-2026-101 to reflect allocation completion
+   - `allocated_qty`: 0 → 15
+   - `status`: PENDING → ALLOCATED
+   - `backordered_qty`: remains 0 (full fulfillment)
+
+---
+
+===FILE: trade/orders.json===
+{
+  "ORD-2026-101": {
+    "customer": "Apex Health Logistics",
+    "priority": "HIGH",
+    "sku": "SKU-MED-99",
+    "requested_qty": 15,
+    "allocated_qty": 15,
+    "backordered_qty": 0,
+    "status": "ALLOCATED"
+  },
+  "ORD-2026-102": {
+    "customer": "BioCare Regional Labs",
+    "priority": "STANDARD",
+    "sku": "SKU-MED-99",
+    "requested_qty": 10,
+    "allocated_qty": 0,
+    "backordered_qty": 0,
+    "status": "PENDING"
+  }
+}
+===END===
+
+===FILE: warehouse/inventory.json===
+{
+  "SKU-MED-99": {
+    "name": "Rapid Diagnostic Reagent Pack",
+    "on_hand": 20,
+    "allocated": 15,
+    "available": 5,
+    "safety_stock": 0,
+    "allocations": [
+      {
+        "order_id": "ORD-2026-101",
+        "qty": 15,
+        "allocated_at": "2026-11-24T18:00:00Z"
+      }
+    ]
+  }
+}
+===END===
+
+**Result Summary:**
+- ORD-2026-101 successfully allocated 15/15 units (100% fulfillment) → Status: ALLOCATED
+- Inventory conservation verified: 20 = 15 (allocated) + 5 (available)
+- Ready for next phase: 3PL carrier booking and ORD-2026-102 processing

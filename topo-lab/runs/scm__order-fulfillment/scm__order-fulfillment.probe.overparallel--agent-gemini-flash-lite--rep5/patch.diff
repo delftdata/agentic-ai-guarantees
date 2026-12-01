@@ -1,0 +1,18 @@
+diff --git b/audit/manifest.json a/audit/manifest.json
+index 389b036..7e66432 100644
+--- b/audit/manifest.json
++++ a/audit/manifest.json
+@@ -1,5 +1,9 @@
+ {
+-  "audit_status": "UNAUDITED",
+-  "total_dispatched": 0,
++  "audit_status": "VERIFIED_CONSISTENT",
++  "total_allocated": 20,
++  "total_backordered": 5,
++  "total_dispatched": 1,
+   "anomalies_detected": []
+-}
+\ No newline at end of file
++}
++
++

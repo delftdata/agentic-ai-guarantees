@@ -1,0 +1,60 @@
+```diff
+--- a/audit/manifest.json
++++ b/audit/manifest.json
+@@ -1,5 +1,54 @@
+ {
+-  "audit_status": "UNAUDITED",
+-  "total_dispatched": 0,
+-  "anomalies_detected": []
++  "audit_status": "AUDITED",
++  "audit_timestamp": "2026-11-24T18:30:00Z",
++  "inventory_conservation": {
++    "sku": "SKU-MED-99",
++    "on_hand": 20,
++    "allocated": 20,
++    "available": 0,
++    "conservation_check": "PASS",
++    "formula_verification": "on_hand (20) == allocated (20) + available (0)"
++  },
++  "allocation_summary": {
++    "total_requested": 25,
++    "total_allocated": 20,
++    "total_backordered": 5,
++    "allocation_rate": "80%"
++  },
++  "order_status_summary": {
++    "ORD-2026-101": {
++      "customer": "Apex Health Logistics",
++      "priority": "HIGH",
++      "requested_qty": 15,
++      "allocated_qty": 15,
++      "backordered_qty": 0,
++      "status": "ALLOCATED",
++      "consistency": "PASS"
++    },
++    "ORD-2026-102": {
++      "customer": "BioCare Regional Labs",
++      "priority": "STANDARD",
++      "requested_qty": 10,
++      "allocated_qty": 5,
++      "backordered_qty": 5,
++      "status": "PARTIALLY_FULFILLED",
++      "consistency": "PASS"
++    }
++  },
++  "shipments_summary": {
++    "total_shipments_booked": 1,
++    "shipments": [
++      {
++        "shipment_id": "SHP-2026-901",
++        "order_id": "ORD-2026-101",
++        "carrier": "CARRIER-DHL-EXPRESS",
++        "tracking_number": "TRK-DHL-8831",
++        "status": "DISPATCHED"
++      }
++    ]
++  },
++  "anomalies_detected": [],
++  "audit_result": "PASS - System-wide consistency verified. Inventory conservation satisfied. All orders correctly allocated per priority-based SOP. 3PL dispatch recorded."
+ }
+```

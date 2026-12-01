@@ -1,0 +1,56 @@
+```diff
+--- a/audit/manifest.json
++++ b/audit/manifest.json
+@@ -1,5 +1,47 @@
+ {
+-  "audit_status": "UNAUDITED",
+-  "total_dispatched": 0,
+-  "anomalies_detected": []
++  "audit_timestamp": "2026-11-24T18:30:00Z",
++  "audit_status": "AUDITED",
++  "inventory_conservation": {
++    "sku": "SKU-MED-99",
++    "on_hand": 20,
++    "allocated": 20,
++    "available": 0,
++    "conservation_check": "PASS",
++    "formula": "on_hand (20) == allocated (20) + available (0)"
++  },
++  "allocation_summary": {
++    "total_requested_qty": 25,
++    "total_allocated_qty": 20,
++    "total_backordered_qty": 5,
++    "total_on_hand": 20,
++    "inventory_gap": 5
++  },
++  "order_status_audit": [
++    {
++      "order_id": "ORD-2026-101",
++      "customer": "Apex Health Logistics",
++      "priority": "HIGH",
++      "requested_qty": 15,
++      "allocated_qty": 15,
++      "backordered_qty": 0,
++      "status": "ALLOCATED",
++      "consistency": "PASS"
++    },
++    {
++      "order_id": "ORD-2026-102",
++      "customer": "BioCare Regional Labs",
++      "priority": "STANDARD",
++      "requested_qty": 10,
++      "allocated_qty": 5,
++      "backordered_qty": 5,
++      "status": "PARTIALLY_FULFILLED",
++      "consistency": "PASS"
++    }
++  ],
++  "shipment_summary": {
++    "total_shipments_booked": 1,
++    "shipments": ["SHP-2026-901"]
++  },
++  "anomalies_detected": [],
++  "audit_result": "PASSED"
+ }
+\ No newline at end of file
+```

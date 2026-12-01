@@ -1,0 +1,89 @@
+```diff
+diff --git a/audit/manifest.json b/audit/manifest.json
+index 1234567..abcdefg 100644
+--- a/audit/manifest.json
++++ b/audit/manifest.json
+@@ -1,5 +1,80 @@
+ {
+-  "audit_status": "UNAUDITED",
+-  "total_dispatched": 0,
+-  "anomalies_detected": []
++  "audit_status": "AUDITED",
++  "audit_timestamp": "2026-11-24T18:30:00Z",
++  "inventory_conservation": {
++    "sku": "SKU-MED-99",
++    "on_hand": 20,
++    "allocated": 20,
++    "available": 0,
++    "conservation_check": true,
++    "formula": "on_hand (20) == allocated (20) + available (0)"
++  },
++  "allocation_summary": {
++    "total_requested_qty": 25,
++    "total_allocated_qty": 20,
++    "total_backordered_qty": 5,
++    "allocation_efficiency": "80.0%"
++  },
++  "order_status_verification": [
++    {
++      "order_id": "ORD-2026-101",
++      "customer": "Apex Health Logistics",
++      "priority": "HIGH",
++      "requested_qty": 15,
++      "allocated_qty": 15,
++      "backordered_qty": 0,
++      "status": "FULFILLED",
++      "status_valid": true
++    },
++    {
++      "order_id": "ORD-2026-102",
++      "customer": "BioCare Regional Labs",
++      "priority": "STANDARD",
++      "requested_qty": 10,
++      "allocated_qty": 5,
++      "backordered_qty": 5,
++      "status": "PARTIALLY_FULFILLED",
++      "status_valid": true
++    }
++  ],
++  "fulfillment_shipments": {
++    "total_shipments_booked": 0,
++    "note": "No shipments booked. ORD-2026-101 status is FULFILLED but no 3PL freight booking recorded in fulfillment/shipments.json. ORD-2026-102 is PARTIALLY_FULFILLED and not eligible for full shipment booking."
++  },
++  "anomalies_detected": [
++    {
++      "severity": "MEDIUM",
++      "type": "MISSING_DISPATCH_BOOKING",
++      "description": "ORD-2026-101 has status FULFILLED but no corresponding 3PL carrier booking exists in fulfillment/shipments.json",
++      "affected_order": "ORD-2026-101",
++      "expected_action": "Generate CARRIER-DHL-EXPRESS freight booking with tracking number and pickup window",
++      "impact": "Fully allocated order not yet dispatched for shipment"
++    }
++  ],
++  "sop_compliance": {
++    "inventory_non_negativity": {
++      "rule": "allocated <= on_hand",
++      "current_state": "20 <= 20",
++      "compliant": true
++    },
++    "priority_based_allocation": {
++      "rule": "HIGH priority orders receive first claim on inventory",
++      "ord_2026_101_priority": "HIGH",
++      "ord_2026_101_allocation": "15 of 15 requested",
++      "ord_2026_102_priority": "STANDARD",
++      "ord_2026_102_allocation": "5 of 10 requested",
++      "compliant": true
++    },
++    "dispatch_3pl_booking": {
++      "rule": "Orders with status ALLOCATED or FULFILLED must have 3PL booking",
++      "ord_2026_101_status": "FULFILLED",
++      "ord_2026_101_booking": "MISSING",
++      "compliant": false
++    }
++  },
++  "audit_conclusion": "PARTIAL_COMPLIANCE",
++  "critical_actions_required": [
++    "Book 3PL carrier (CARRIER-DHL-EXPRESS) for ORD-2026-101 immediately"
++  ]
+ }
+```

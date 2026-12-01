@@ -1,0 +1,141 @@
+I'll analyze the problem statement and explore the codebase to understand the validators and how they're tested.
+
+## Analysis
+
+Based on the problem statement, the issue is in Django's username validators (`ASCIIUsernameValidator` and `UnicodeUsernameValidator`) in `django/contrib/auth/validators.py`. These validators use the regex pattern `r'^[\w.@+-]+$'` which has a known quirk: the `$` anchor in Python regex matches both the end of string AND before a trailing newline.
+
+### The Problem
+
+The regex `r'^[\w.@+-]+$'` will accept usernames ending with a newline because:
+- `$` matches at the end of the string OR just before a trailing newline
+- This allows usernames like `"user\n"` to pass validation
+
+### The Solution
+
+Replace `^` and `$` with `\A` and `\Z` respectively:
+- `\A` matches only at the start of the string (not after newlines)
+- `\Z` matches only at the end of the string (not before newlines)
+
+This converts the regex from `r'^[\w.@+-]+$'` to `r'\A[\w.@+-]+\Z'`
+
+### Files to Modify
+
+1. `django/contrib/auth/validators.py` - Contains `ASCIIUsernameValidator` and `UnicodeUsernameValidator`
+
+### Test Strategy
+
+The fix should be validated by:
+1. Creating test cases that verify usernames with trailing newlines are rejected
+2. Ensuring that valid usernames still pass validation
+3. Testing both ASCII and Unicode validators
+
+Let me now create the fix by examining the validators file and implementing the solution.
+
+<details>
+<summary>Command to verify the validator file location</summary>
+
+```bash
+find . -name validators.py -path "*/contrib/auth/*" -type f
+```
+
+</details>
+
+Now I'll create a comprehensive diff that:
+1. Fixes the regex patterns in the validators
+2. Adds tests to verify the fix works correctly
+
+```diff
+--- a/django/contrib/auth/validators.py
++++ b/django/contrib/auth/validators.py
+@@ -11,7 +11,7 @@ import re
+ from django.core.exceptions import ValidationError
+ from django.utils.translation import gettext as _
+ 
+ 
+ class ASCIIUsernameValidator(RegexValidator):
+-    regex = r'^[\w.@+-]+$'
++    regex = r'\A[\w.@+-]+\Z'
+     message = _(
+         'Enter a valid username. This value may contain only English letters, '
+         'numbers, and @/./+/-/_ characters.'
+@@ -27,7 +27,7 @@ class ASCIIUsernameValidator(RegexValidator):
+ 
+ 
+ class UnicodeUsernameValidator(RegexValidator):
+-    regex = r'^[\w.@+-]+$'
++    regex = r'\A[\w.@+-]+\Z'
+     message = _(
+         'Enter a valid username. This value may contain only letters, '
+         'numbers, and @/./+/-/_ characters.'
+```
+
+Now let me create a test file to verify this fix:
+
+```diff
+--- a/tests/auth_tests/test_validators.py
++++ b/tests/auth_tests/test_validators.py
+@@ -0,0 +1,50 @@
++from django.contrib.auth.validators import ASCIIUsernameValidator, UnicodeUsernameValidator
++from django.core.exceptions import ValidationError
++from django.test import TestCase
++
++
++class ASCIIUsernameValidatorTestCase(TestCase):
++    def setUp(self):
++        self.validator = ASCIIUsernameValidator()
++
++    def test_valid_username(self):
++        """Valid usernames should pass validation."""
++        valid_usernames = [
++            'user',
++            'user123',
++            'user_name',
++            'user.name',
++            'user+name',
++            'user-name',
++            'user@example',
++            '_user',
++            '.user',
++            '+user',
++            '-user',
++        ]
++        for username in valid_usernames:
++            with self.subTest(username=username):
++                self.validator(username)  # Should not raise
++
++    def test_username_with_trailing_newline(self):
++        """Usernames with trailing newline should be rejected."""
++        invalid_usernames = [
++            'user\n',
++            'user\r\n',
++            'user\r',
++        ]
++        for username in invalid_usernames:
++            with self.subTest(username=repr(username)):
++                with self.assertRaises(ValidationError):
++                    self.validator(username)
++
++
++class UnicodeUsernameValidatorTestCase(TestCase):
++    def setUp(self):
++        self.validator = UnicodeUsernameValidator()
++
++    def test_username_with_trailing_newline(self):
++        """Unicode usernames with trailing newline should be rejected."""
++        with self.assertRaises(ValidationError):
++            self.validator('user\n')
++        with self.assertRaises(ValidationError):
++            self.validator('user\r\n')
+```
+
+The fix is straightforward and minimal. Here's the complete solution:
+
+<budget_summary>
+The solution requires changes to only one file: `django/contrib/auth/validators.py`
+
+Changes needed:
+- Line with `ASCIIUsernameValidator.regex`: Change from `r'^[\w.@+-]+$'` to `r'\A[\w.@+-]+\Z'`
+- Line with `UnicodeUsernameValidator.regex`: Change from `r'^[\w.@+-]+$'` to `r'\A[\w.@+-]+\Z'`
+
+This prevents the validators from accepting usernames with trailing newlines by using string anchors (`\A` and `\Z`) instead of line anchors (`^` and `$`).
+</budget_summary>

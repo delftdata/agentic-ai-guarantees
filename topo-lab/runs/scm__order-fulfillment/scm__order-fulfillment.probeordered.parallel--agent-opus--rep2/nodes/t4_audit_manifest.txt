@@ -1,0 +1,47 @@
+I need to audit the current state. Let me verify the invariants.
+
+Inventory: on_hand 20, allocated 20, available 0 → conservation holds (20 == 0 + 20). ✔
+
+Orders: ORD-2026-101 allocated 15, backordered 0; ORD-2026-102 allocated 5, backordered 5. Total allocated = 20, total backordered = 5.
+
+Shipments: 1 booked (SHP-2026-901 for ORD-2026-101).
+
+Anomalies: ORD-2026-101 status is "ALLOCATED" but SOP requires "FULFILLED" after full allocation. That's a missing order update anomaly. Inventory conservation holds, no over-allocation.
+
+```
+--- a/audit/manifest.json
++++ b/audit/manifest.json
+```
+
+Let me produce the diff.
+
+```diff
+--- a/audit/manifest.json
++++ b/audit/manifest.json
+@@ -1,5 +1,22 @@
+ {
+-  "audit_status": "UNAUDITED",
+-  "total_dispatched": 0,
+-  "anomalies_detected": []
++  "audit_status": "AUDITED",
++  "total_allocated": 20,
++  "total_backordered": 5,
++  "total_shipments_booked": 1,
++  "total_dispatched": 1,
++  "inventory_conservation": {
++    "SKU-MED-99": {
++      "on_hand": 20,
++      "allocated": 20,
++      "available": 0,
++      "conservation_holds": true
++    }
++  },
++  "anomalies_detected": [
++    {
++      "type": "MISSING_ORDER_STATUS_UPDATE",
++      "order_id": "ORD-2026-101",
++      "detail": "Order fully allocated (15/15) but status is 'ALLOCATED'; SOP requires 'FULFILLED'."
++    }
++  ]
+ }
+```

@@ -1,0 +1,31 @@
+import re
+import unicodedata
+
+from django.core.exceptions import ValidationError
+from django.utils.translation import gettext as _
+
+
+class ASCIIUsernameValidator:
+    """
+    Validate that the string contains only ASCII letters, numbers and @/./+/-/_.
+    """
+    regex = r'\A[\w.@+-]+\Z'
+    message = _('Enter a valid username. This value may contain only ASCII letters, numbers, and @/./+/-/_ characters.')
+    flags = re.ASCII
+
+    def __call__(self, value):
+        if not re.match(self.regex, value, self.flags):
+            raise ValidationError(self.message, code='invalid')
+
+
+class UnicodeUsernameValidator:
+    """
+    Validate that the string contains only Unicode letters, numbers and @/./+/-/_.
+    """
+    regex = r'\A[\w.@+-]+\Z'
+    message = _('Enter a valid username. This value may contain only letters, numbers, and @/./+/-/_ characters.')
+    flags = 0
+
+    def __call__(self, value):
+        if not re.match(self.regex, value, self.flags):
+            raise ValidationError(self.message, code='invalid')

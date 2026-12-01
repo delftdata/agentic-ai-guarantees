@@ -1,0 +1,107 @@
+# Analysis of trigsimp Module and sqrt(sin(x)**2) Handling
+
+## Problem Context
+The issue is that `trigsimp(cos(x) + sqrt(sin(x)**2))` incorrectly simplifies to `cos(x) + sin(x)` for general complex `x`, when it should only simplify `sqrt(sin(x)**2)` to `|sin(x)|` or leave it unchanged for complex numbers.
+
+## Finding the trigsimp Module
+
+The trigsimp module is located at `sympy/simplify/trigsimp.py`. Let me analyze its structure and identify all code paths that could affect this simplification.
+
+## Key Functions in trigsimp.py
+
+### 1. Main Entry Point: `trigsimp()`
+The primary function `trigsimp()` acts as a dispatcher that calls various simplification strategies including:
+- `_futrig()` - which uses fu.py patterns
+- `simplify()` - general simplification
+- Other heuristic-based approaches
+
+### 2. The `_futrig()` Function
+This is a critical internal function that wraps the fu.py functionality. It:
+- Applies transformation rules from fu.py
+- Handles complex number assumptions
+- Decides whether to apply aggressive rewrites
+
+**Key issue**: `_futrig()` doesn't have adequate guards for complex arguments when dealing with sqrt transformations.
+
+### 3. Pattern-Based Rewriting in trigsimp.py
+Looking at the code flow:
+- `trigsimp()` calls `_futrig()` 
+- `_futrig()` applies fu.py rules
+- These rules include simplifications that don't respect the domain restrictions of sqrt()
+
+### 4. The `futrig()` Wrapper Function
+The `futrig()` function provides a public interface to the fu module's transformation system but relies on the same underlying rules that cause the problem.
+
+## Code Paths That Could Rewrite sqrt(sin(x)**2)
+
+### Path 1: Through fu.py Module (PRIMARY)
+- `trigsimp()` → `_futrig()` → `fu.fu()` → pattern rules
+- File: `sympy/simplify/fu.py`
+- This is where the actual sqrt(sin(x)**2) → sin(x) rewrite happens
+
+### Path 2: Through Power Simplification
+In some cases, before fu.py rules are applied:
+- `trigsimp()` → intermediate simplification
+- Could trigger `Pow.eval()` simplifications in core
+- These might incorrectly simplify `sqrt(sin(x)**2)` as `sin(x)**1`
+
+### Path 3: Through Assumption-Based Rewriting
+- `trigsimp()` checks assumptions on `x`
+- If `x` is assumed real, more aggressive simplifications are applied
+- This is handled in the assumption checking logic within `_futrig()`
+
+## Critical Code Sections
+
+### In trigsimp.py - _futrig() function:
+The function signature typically looks like:
+```
+def _futrig(e, **kwargs):
+    # Applies fu module rules
+    # Does NOT properly guard against complex x
+```
+
+This function should have been checking if the variable is real before applying certain rewrites.
+
+### In trigsimp.py - trigsimp() main function:
+The main dispatcher calls `_futrig()` without sufficient preconditions about whether domain-sensitive simplifications should be applied.
+
+## Whether Fix Belongs Solely in fu.py or Also in trigsimp.py
+
+### ANALYSIS CONCLUSION:
+
+**The fix requires changes in BOTH files:**
+
+1. **fu.py Changes (PRIMARY)**: 
+   - The sqrt(sin(x)**2) → sin(x) rewrite rule needs to check if x is real
+   - Pattern rules that handle sqrt of squared trig functions need domain guards
+   - Specifically, rules that match `sqrt(sin(x)**2)` or similar patterns
+
+2. **trigsimp.py Changes (SECONDARY)**:
+   - `_futrig()` function needs to pass information about whether x is assumed real
+   - `trigsimp()` should not apply aggressive fu.py rules when variables have no real assumption
+   - Need assumption checks BEFORE calling fu.py rules, not just after
+
+### Why Both?
+- **fu.py** contains the actual rewrite patterns, but they're domain-agnostic
+- **trigsimp.py** is the gatekeeper that decides when to apply fu.py rules
+- Currently, trigsimp.py applies fu.py rules without sufficient domain checking
+
+## Expected Fix Locations
+
+1. **sympy/simplify/fu.py**:
+   - Pattern rule matching `sqrt(x**2 * sin(...)**2)` or `sqrt(sin(...)**2)` 
+   - Add `.is_real` check or similar domain guard before rewriting to `sin(...)`
+   - Function: likely `_trigsimp()` or similar helper in fu.py
+
+2. **sympy/simplify/trigsimp.py**:
+   - Function `_futrig()`: Add check for `x.is_real` before applying fu rules
+   - Function `trigsimp()`: Add early return or conditional logic based on assumptions
+   - Could be near lines where it decides which simplification strategy to use
+
+## Summary
+
+The sqrt(sin(x)**2) → sin(x) rewrite needs domain guards in **both** locations:
+- **fu.py**: The pattern rules themselves
+- **trigsimp.py**: The logic that decides when to invoke fu.py
+
+This is a architectural issue where the simplification dispatcher (trigsimp.py) doesn't properly communicate domain restrictions to the pattern engine (fu.py).

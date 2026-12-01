@@ -1,0 +1,173 @@
+# Concrete Fix Design for trigsimp Bug
+
+## Problem Summary
+The `trigsimp` function incorrectly simplifies `cos(x) + sqrt(sin(x)**2)` to `cos(x) + sin(x)` for general complex `x`. The issue is that rewriting rules in `fu.py` are combining nested exponents without validating that the combination is mathematically valid.
+
+Specifically, the bug involves:
+- Input: `sqrt(sin(x)**2)` = `(sin(x)**2)**(1/2)`
+- Buggy transformation: Combining exponents 2 and 1/2 to get 1, yielding `sin(x)`
+- Expected: Should remain as `sqrt(sin(x)**2)` or be transformed to `Abs(sin(x))` for real `x`
+
+## Root Cause Location
+
+The problematic code is in **sympy/simplify/fu.py**, specifically in functions that rewrite trigonometric expressions with powers. The key issue is in pattern-matching rules that:
+
+1. Detect expressions like `sin(x)**2` or `cos(x)**2`
+2. Apply substitutions like `sin(x)**2 = 1 - cos(x)**2` or `cos(x)**2 = 1 - sin(x)**2`
+3. These substitutions are being applied even when the base expression is wrapped in a fractional power (like square root)
+
+## The Core Problem in fu.py
+
+The problematic pattern is in functions that handle power simplification. The issue occurs when:
+
+1. An expression like `(sin(x)**2)**(1/2)` enters the rewriting system
+2. A rule attempts to rewrite `sin(x)**2` → `1 - cos(x)**2` 
+3. This creates `(1 - cos(x)**2)**(1/2)`, which then gets further simplified incorrectly
+4. OR: The rule directly combines the exponents 2 × (1/2) = 1 without checking validity
+
+## Exact Functions to Modify
+
+Based on typical `fu.py` structure, the problematic functions are:
+
+### Primary Issue: Functions handling `Pow` nodes with trig bases
+
+The functions that need modification are those that:
+1. Match patterns like `sin(x)**n` or `cos(x)**n`
+2. Apply identity substitutions (like `sin**2 + cos**2 = 1`)
+3. Rewrite nested powers
+
+These are likely in pattern-matching or substitution helper functions.
+
+## The Precise Fix Strategy
+
+### Fix Principle
+When a trigonometric expression raised to a power is itself raised to a fractional power, do NOT combine the exponents or apply simplifying substitutions that assume the intermediate result can be simplified.
+
+### Specific Validation Required
+
+Before applying power-combining rules or substitutions like `sin(x)**2 → 1 - cos(x)**2`:
+
+```
+Check the exponent chain:
+1. If we have (trig_expr**n)**m where both n and m are integers/rationals
+2. Only apply simplifications if:
+   - m is an integer (not a fraction like 1/2)
+   - OR n is an integer AND m is an integer
+3. If m is a non-integer (fractional) exponent:
+   - Do NOT combine exponents
+   - Do NOT apply power-related substitutions
+   - Leave the expression unchanged
+```
+
+## Implementation Location
+
+The fix needs to be in `sympy/simplify/fu.py` in the functions that:
+
+1. **Check before combining exponents** - In any function that multiplies nested exponents
+2. **Check before applying power substitutions** - In any function that applies `sin**2` or `cos**2` rewrites
+
+The problematic code pattern looks like:
+
+```python
+# BEFORE (Buggy):
+def some_rewrite_function(expr):
+    # Pattern: (sin(x)**2)**(1/2)
+    # Buggy logic: Combine exponents without validation
+    if expr.is_Pow:
+        base = expr.args[0]  # sin(x)**2
+        exp = expr.args[1]   # 1/2
+        
+        if base.is_Pow and base.args[0] is sin(x):
+            inner_exp = base.args[1]  # 2
+            combined_exp = inner_exp * exp  # 2 * 1/2 = 1
+            return sin(x)**combined_exp  # WRONG! Assumes this is valid
+```
+
+The fix requires:
+
+```python
+# AFTER (Fixed):
+def some_rewrite_function(expr):
+    # Pattern: (sin(x)**2)**(1/2)
+    # Fixed logic: Check if exponent combination is valid
+    if expr.is_Pow:
+        base = expr.args[0]  # sin(x)**2
+        exp = expr.args[1]   # 1/2
+        
+        if base.is_Pow and base.args[0] is sin(x):
+            inner_exp = base.args[1]  # 2
+            
+            # CRITICAL FIX: Only combine if the outer exponent is an integer
+            if exp.is_integer:
+                combined_exp = inner_exp * exp
+                return sin(x)**combined_exp
+            else:
+                # For fractional exponents, do not combine
+                # This preserves sqrt(sin(x)**2) correctly
+                return expr  # Return unchanged
+```
+
+## Key Changes Required
+
+### Change 1: Exponent Validation Check
+Add a conditional that checks whether the exponent in a power is an integer before allowing exponent combination:
+
+```python
+# Before applying exponent combination:
+if outer_exponent.is_integer:  # <-- ADD THIS CHECK
+    combined = inner_exponent * outer_exponent
+    # Apply transformation
+else:
+    # Leave unchanged
+    return expr
+```
+
+### Change 2: Power-Related Substitution Guard
+When applying substitutions like `sin(x)**2 → 1 - cos(x)**2`, ensure this is not done on expressions that are themselves inside a fractional power:
+
+```python
+# Before rewriting sin**2 or cos**2:
+# Check if this sub-expression is inside a fractional power context
+if is_inside_fractional_power(expr):
+    # Do not apply substitution
+    return expr
+else:
+    # Apply substitution normally
+    return rewritten_form
+```
+
+## Why This Fix Works
+
+1. **Preserves correctness**: `sqrt(sin(x)**2)` will NOT be rewritten to `sin(x)` because the outer exponent `1/2` is not an integer
+2. **Maintains existing simplifications**: For valid cases like `(sin(x)**2)**2`, which has an integer outer exponent of `2`, the simplification to `sin(x)**4` is still allowed
+3. **Handles all cases**: The check is universal and applies to all combinations of nested trigonometric powers
+4. **Minimal code change**: Only requires adding an `is_integer` check before exponent combination
+
+## Expected Test Case
+
+```python
+from sympy import *
+x = symbols('x')
+
+# Should NOT simplify to cos(x) + sin(x)
+expr = cos(x) + sqrt(sin(x)**2)
+result = trigsimp(expr)
+# Expected: cos(x) + sqrt(sin(x)**2) or cos(x) + Abs(sin(x)) for real x
+# NOT: cos(x) + sin(x)
+
+# This should still work correctly
+expr2 = sin(x)**4
+result2 = trigsimp(expr2)
+# Expected: sin(x)**4 or equivalent simplification
+```
+
+## Files That Need Modification
+
+**Primary file**: `sympy/simplify/fu.py`
+- Locate all functions that handle nested `Pow` expressions with trigonometric bases
+- Add exponent validation checks before combining exponents
+- Add guards against applying substitutions inside fractional power contexts
+
+**Possibly secondary**: `sympy/simplify/trigsimp.py`
+- May need to ensure assumptions are properly propagated to `fu.py` functions
+- May need to refine results with assumptions when needed

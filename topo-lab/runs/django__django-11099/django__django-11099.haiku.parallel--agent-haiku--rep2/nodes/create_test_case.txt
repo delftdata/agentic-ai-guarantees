@@ -1,0 +1,296 @@
+I need to first examine the existing test file to understand its structure, then add appropriate test cases for the newline validation issue.
+
+Let me analyze the problem:
+
+1. The validators have been fixed to use `\A` and `\Z` instead of `^` and `$`
+2. I need to add test cases that verify this fix works correctly
+3. The tests should check that both validators reject usernames with trailing newlines
+4. The tests should also verify that valid usernames still work
+
+Let me create a comprehensive test file:
+
+===FILE: tests/auth_tests/test_validators.py===
+import re
+import unittest
+
+from django.contrib.auth.validators import ASCIIUsernameValidator, UnicodeUsernameValidator
+from django.core.exceptions import ValidationError
+
+
+class ASCIIUsernameValidatorTestCase(unittest.TestCase):
+    def setUp(self):
+        self.validator = ASCIIUsernameValidator()
+
+    def test_valid_username(self):
+        """Test that valid usernames are accepted."""
+        valid_usernames = [
+            'user',
+            'user123',
+            'user.name',
+            'user@example',
+            'user+name',
+            'user-name',
+            'user_name',
+            'USER',
+            '_user',
+            '123',
+        ]
+        for username in valid_usernames:
+            with self.subTest(username=username):
+                # Should not raise ValidationError
+                self.validator(username)
+
+    def test_invalid_characters(self):
+        """Test that invalid characters are rejected."""
+        invalid_usernames = [
+            'user name',  # space
+            'user#name',  # hash
+            'user$name',  # dollar
+            'user&name',  # ampersand
+            'user!name',  # exclamation
+            'user(name)',  # parentheses
+        ]
+        for username in invalid_usernames:
+            with self.subTest(username=username):
+                with self.assertRaises(ValidationError):
+                    self.validator(username)
+
+    def test_trailing_newline_rejected(self):
+        """Test that usernames with trailing newlines are rejected."""
+        invalid_usernames = [
+            'validuser\n',
+            'user\n',
+            'admin\n',
+            'test\n',
+        ]
+        for username in invalid_usernames:
+            with self.subTest(username=repr(username)):
+                with self.assertRaises(ValidationError):
+                    self.validator(username)
+
+    def test_leading_newline_rejected(self):
+        """Test that usernames with leading newlines are rejected."""
+        invalid_usernames = [
+            '\nvaliduser',
+            '\nuser',
+            '\nadmin',
+            '\ntest',
+        ]
+        for username in invalid_usernames:
+            with self.subTest(username=repr(username)):
+                with self.assertRaises(ValidationError):
+                    self.validator(username)
+
+    def test_embedded_newline_rejected(self):
+        """Test that usernames with embedded newlines are rejected."""
+        invalid_usernames = [
+            'valid\nuser',
+            'user\nname',
+            'admin\ntest',
+            'test\n\nuser',
+        ]
+        for username in invalid_usernames:
+            with self.subTest(username=repr(username)):
+                with self.assertRaises(ValidationError):
+                    self.validator(username)
+
+    def test_multiple_trailing_newlines_rejected(self):
+        """Test that usernames with multiple trailing newlines are rejected."""
+        invalid_usernames = [
+            'validuser\n\n',
+            'user\n\n\n',
+            'admin\n\n',
+        ]
+        for username in invalid_usernames:
+            with self.subTest(username=repr(username)):
+                with self.assertRaises(ValidationError):
+                    self.validator(username)
+
+    def test_carriage_return_rejected(self):
+        """Test that usernames with carriage returns are rejected."""
+        invalid_usernames = [
+            'validuser\r',
+            'user\r',
+            '\ruser',
+            'user\rname',
+        ]
+        for username in invalid_usernames:
+            with self.subTest(username=repr(username)):
+                with self.assertRaises(ValidationError):
+                    self.validator(username)
+
+    def test_tab_character_rejected(self):
+        """Test that usernames with tab characters are rejected."""
+        invalid_usernames = [
+            'validuser\t',
+            'user\t',
+            '\tuser',
+            'user\tname',
+        ]
+        for username in invalid_usernames:
+            with self.subTest(username=repr(username)):
+                with self.assertRaises(ValidationError):
+                    self.validator(username)
+
+    def test_regex_uses_absolute_anchors(self):
+        """Test that the validator regex uses \\A and \\Z anchors."""
+        regex_pattern = self.validator.regex.pattern
+        self.assertIn(r'\A', regex_pattern, "Regex should use \\A anchor")
+        self.assertIn(r'\Z', regex_pattern, "Regex should use \\Z anchor")
+        # Should NOT use ^ and $ for the outer anchors
+        # (there might be ^ inside character classes like [^...] but outer should be \A and \Z)
+
+
+class UnicodeUsernameValidatorTestCase(unittest.TestCase):
+    def setUp(self):
+        self.validator = UnicodeUsernameValidator()
+
+    def test_valid_username(self):
+        """Test that valid usernames are accepted."""
+        valid_usernames = [
+            'user',
+            'user123',
+            'user.name',
+            'user@example',
+            'user+name',
+            'user-name',
+            'user_name',
+            'USER',
+            '_user',
+            '123',
+            'üser',  # unicode character
+            'ñame',  # unicode character
+            '用户',  # Chinese characters
+        ]
+        for username in valid_usernames:
+            with self.subTest(username=username):
+                # Should not raise ValidationError
+                self.validator(username)
+
+    def test_invalid_characters(self):
+        """Test that invalid characters are rejected."""
+        invalid_usernames = [
+            'user name',  # space
+            'user#name',  # hash
+            'user$name',  # dollar
+            'user&name',  # ampersand
+            'user!name',  # exclamation
+        ]
+        for username in invalid_usernames:
+            with self.subTest(username=username):
+                with self.assertRaises(ValidationError):
+                    self.validator(username)
+
+    def test_trailing_newline_rejected(self):
+        """Test that usernames with trailing newlines are rejected."""
+        invalid_usernames = [
+            'validuser\n',
+            'user\n',
+            'admin\n',
+            'üser\n',
+            '用户\n',
+        ]
+        for username in invalid_usernames:
+            with self.subTest(username=repr(username)):
+                with self.assertRaises(ValidationError):
+                    self.validator(username)
+
+    def test_leading_newline_rejected(self):
+        """Test that usernames with leading newlines are rejected."""
+        invalid_usernames = [
+            '\nvaliduser',
+            '\nuser',
+            '\nadmin',
+            '\nüser',
+            '\n用户',
+        ]
+        for username in invalid_usernames:
+            with self.subTest(username=repr(username)):
+                with self.assertRaises(ValidationError):
+                    self.validator(username)
+
+    def test_embedded_newline_rejected(self):
+        """Test that usernames with embedded newlines are rejected."""
+        invalid_usernames = [
+            'valid\nuser',
+            'user\nname',
+            'admin\ntest',
+            'üser\nname',
+            '用\n户',
+        ]
+        for username in invalid_usernames:
+            with self.subTest(username=repr(username)):
+                with self.assertRaises(ValidationError):
+                    self.validator(username)
+
+    def test_multiple_trailing_newlines_rejected(self):
+        """Test that usernames with multiple trailing newlines are rejected."""
+        invalid_usernames = [
+            'validuser\n\n',
+            'user\n\n\n',
+            'admin\n\n',
+            'üser\n\n',
+        ]
+        for username in invalid_usernames:
+            with self.subTest(username=repr(username)):
+                with self.assertRaises(ValidationError):
+                    self.validator(username)
+
+    def test_carriage_return_rejected(self):
+        """Test that usernames with carriage returns are rejected."""
+        invalid_usernames = [
+            'validuser\r',
+            'user\r',
+            '\ruser',
+            'user\rname',
+            'üser\r',
+        ]
+        for username in invalid_usernames:
+            with self.subTest(username=repr(username)):
+                with self.assertRaises(ValidationError):
+                    self.validator(username)
+
+    def test_tab_character_rejected(self):
+        """Test that usernames with tab characters are rejected."""
+        invalid_usernames = [
+            'validuser\t',
+            'user\t',
+            '\tuser',
+            'user\tname',
+            'üser\t',
+        ]
+        for username in invalid_usernames:
+            with self.subTest(username=repr(username)):
+                with self.assertRaises(ValidationError):
+                    self.validator(username)
+
+    def test_regex_uses_absolute_anchors(self):
+        """Test that the validator regex uses \\A and \\Z anchors."""
+        regex_pattern = self.validator.regex.pattern
+        self.assertIn(r'\A', regex_pattern, "Regex should use \\A anchor")
+        self.assertIn(r'\Z', regex_pattern, "Regex should use \\Z anchor")
+===END===
+
+The test file I've created includes:
+
+1. **ASCIIUsernameValidatorTestCase** - Tests for ASCII usernames:
+   - Valid usernames that should pass
+   - Invalid characters that should fail
+   - Trailing newlines - **the main vulnerability fix**
+   - Leading newlines
+   - Embedded newlines
+   - Multiple trailing newlines
+   - Carriage returns
+   - Tab characters
+   - Verification that the regex uses `\A` and `\Z` anchors
+
+2. **UnicodeUsernameValidatorTestCase** - Tests for Unicode usernames:
+   - Same test structure as ASCII validator
+   - Includes Unicode characters (accented letters, Chinese characters)
+   - All the same edge cases including newlines
+
+3. **Key test methods**:
+   - `test_trailing_newline_rejected()` - Directly tests the vulnerability mentioned in the issue
+   - `test_regex_uses_absolute_anchors()` - Verifies the fix by checking the regex pattern uses `\A` and `\Z`
+
+The tests use `subTest()` for better error reporting when multiple test cases fail, and they test both validators independently to ensure consistent behavior.

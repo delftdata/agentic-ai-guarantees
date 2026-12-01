@@ -1,0 +1,106 @@
+## Analysis
+
+The bug is in `sympy/simplify/fu.py`, in the `_TR56` helper function used by `TR5` and `TR6`. These transformations rewrite powers of sin/cos using the Pythagorean identity (e.g., `sin(x)**2 -> 1 - cos(x)**2`).
+
+### The actual mechanism
+
+The `_TR56` function contains an inner function `_f`:
+
+```python
+def _TR56(rv, f, g, h, max, pow):
+    def _f(rv):
+        # I'm not sure if this transformation should target all even powers
+        # or only those expressible as powers of 2. Also, should it only
+        # make the changes in powers that appear in sums -- making an isolated
+        # change is not going to allow a simplification as far as I can tell.
+        if not (rv.is_Pow and rv.base.func == f):
+            return rv
+
+        if (rv.exp < 0) == True:
+            return rv
+        if (rv.exp > max) == True:
+            return rv
+        if rv.exp == 2:
+            return h(g(rv.base.args[0])**2)
+        else:
+            if rv.exp == 4:
+                e = 2
+            elif not pow:
+                if rv.exp % 2:
+                    return rv
+                e = rv.exp//2
+            else:
+                p = perfect_power(rv.exp)
+                if not p:
+                    return rv
+                e = rv.exp//2
+            return h(g(rv.base.args[0])**2)**e
+```
+
+### Why it fails for `sqrt(sin(x)**2)`
+
+The expression `sqrt(sin(x)**2)` is internally `Pow(sin(x), 2*Rational(1,2))` which can get flattened/matched such that `_f` is called on a Pow whose base is `sin(x)` with exponent `1/2` (or where the Pythagorean rewrite gets applied to the even power under the radical).
+
+The critical problem is the comparison:
+
+```python
+if (rv.exp < 0) == True:
+    return rv
+if (rv.exp > max) == True:
+    return rv
+```
+
+When `rv.exp` is a **fractional/non-integer** value (like `1/2`), these comparisons do not reject it properly, and the code proceeds to apply the Pythagorean identity. The rewrite `sin(x)**2 -> 1 - cos(x)**2` is only valid for the squared quantity itself — applying it under a square root silently drops the `Abs` that `sqrt(sin(x)**2) = Abs(sin(x))` requires, producing `sin(x)` for general complex `x`.
+
+The root issue is that `_f` does not verify that `rv.exp` is a **positive even integer** before firing. The guard only checks `exp < 0`, `exp > max`, and `exp == 2`/`exp == 4`/`exp % 2`, but none of these reliably exclude a non-integer rational exponent such as `1/2`.
+
+### The fix
+
+In `_f`, after confirming the base is the target trig function, add a guard that bails out when the exponent is negative **or** when the comparison is not determinable (i.e., the exponent may be complex/non-real), replacing the weak `== True` checks with logic that returns `rv` unchanged whenever the exponent is not a known positive quantity suitable for the even-power rewrite. Concretely:
+
+```python
+def _f(rv):
+    if not (rv.is_Pow and rv.base.func == f):
+        return rv
+
+    if not rv.exp.is_real:
+        return rv
+
+    if (rv.exp < 0) == True:
+        return rv
+    if (rv.exp > max) == True:
+        return rv
+    ...
+```
+
+Adding `if not rv.exp.is_real: return rv` prevents the transformation from firing on exponents that can't be safely ordered/classified. Combined with the existing even/odd integer checks, this ensures `(sin(x)**2)**(1/2)` (i.e., `sqrt(sin(x)**2)`) is left untouched, preserving the `Abs(sin(x))` semantics for complex `x`, while real `x` cases where sign information is available still simplify correctly.
+
+### Summary
+
+- **File:** `sympy/simplify/fu.py`
+- **Function:** `_TR56` → inner function `_f` (used by `TR5` and `TR6`)
+- **Cause:** The exponent guards (`rv.exp < 0`, `rv.exp > max`) use `== True` comparisons that silently pass through non-integer/non-real exponents, so the Pythagorean even-power substitution gets applied to `(sin(x)**2)**(1/2)`, dropping the required `Abs`.
+- **Fix:** Add a check that returns `rv` unchanged when `rv.exp` is not real (`if not rv.exp.is_real: return rv`), so half-integer exponents arising from `sqrt` are not incorrectly simplified.
+
+Below is the resulting patch:
+
+```diff
+--- a/sympy/simplify/fu.py
++++ b/sympy/simplify/fu.py
+@@ def _TR56(rv, f, g, h, max, pow):
+     def _f(rv):
+         # I'm not sure if this transformation should target all even powers
+         # or only those expressible as powers of 2. Also, should it only
+         # make the changes in powers that appear in sums -- making an isolated
+         # change is not going to allow a simplification as far as I can tell.
+         if not (rv.is_Pow and rv.base.func == f):
+             return rv
+ 
++        if not rv.exp.is_real:
++            return rv
++
+         if (rv.exp < 0) == True:
+             return rv
+         if (rv.exp > max) == True:
+             return rv
+```

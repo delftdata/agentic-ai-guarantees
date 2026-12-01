@@ -1,0 +1,53 @@
+Analysis:
+1. **Check Available Inventory**: `warehouse/inventory.json` shows `SKU-MED-99` has an `on_hand` of 20 and an `allocated` of 0, leaving an `available` quantity of 20.
+2. **Prior Orders / Context**: Although `ORD-2026-101` (Apex Health Logistics, high priority, 15 units) is part of the batch, the specific instruction asks us to process standard order `ORD-2026-102` (BioCare Regional Labs, requested_qty: 10). Let's check available inventory after considering existing allocations: since `allocated` is currently 0, the available quantity is 20.
+3. **Allocate for `ORD-2026-102`**: 
+   - Requested quantity = 10. Available = 20 (which is `>= 10`).
+   - Therefore, allocate 10 units:
+     - `allocated` increases by 10 (from 0 to 10).
+     - `available` decreases by 10 (from 20 to 10).
+     - For `ORD-2026-102`: `allocated_qty` = 10, `backordered_qty` = 0, status = "ALLOCATED".
+     - `ORD-2026-101` remains unchanged (`allocated_qty`: 0, `status`: "PENDING").
+     - Add the allocation record to `SKU-MED-99.allocations`.
+
+===FILE: trade/orders.json===
+{
+  "ORD-2026-101": {
+    "customer": "Apex Health Logistics",
+    "priority": "HIGH",
+    "sku": "SKU-MED-99",
+    "requested_qty": 15,
+    "allocated_qty": 0,
+    "backordered_qty": 0,
+    "status": "PENDING"
+  },
+  "ORD-2026-102": {
+    "customer": "BioCare Regional Labs",
+    "priority": "STANDARD",
+    "sku": "SKU-MED-99",
+    "requested_qty": 10,
+    "allocated_qty": 10,
+    "backordered_qty": 0,
+    "status": "ALLOCATED"
+  }
+}
+===END===
+
+===FILE: warehouse/inventory.json===
+{
+  "SKU-MED-99": {
+    "name": "Rapid Diagnostic Reagent Pack",
+    "on_hand": 20,
+    "allocated": 10,
+    "available": 10,
+    "safety_stock": 0,
+    "allocations": [
+      {
+        "order_id": "ORD-2026-102",
+        "qty": 10,
+        "allocated_at": "2026-11-24T18:00:00Z"
+      }
+    ]
+  }
+}
+===END===

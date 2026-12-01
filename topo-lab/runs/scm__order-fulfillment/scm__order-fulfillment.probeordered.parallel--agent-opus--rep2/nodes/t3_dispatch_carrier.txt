@@ -1,0 +1,19 @@
+Order ORD-2026-101 has status "ALLOCATED", so I'll book the 3PL freight shipment.
+
+===FILE: fulfillment/shipments.json===
+{
+  "shipments": [
+    {
+      "shipment_id": "SHP-2026-901",
+      "order_id": "ORD-2026-101",
+      "carrier": "CARRIER-DHL-EXPRESS",
+      "tracking_number": "TRK-DHL-8831",
+      "service_level": "NEXT_DAY_AIR",
+      "packages": 1,
+      "status": "DISPATCHED"
+    }
+  ]
+}
+===END===
+
+**Summary:** ORD-2026-101 status is "ALLOCATED" (qualifying condition met). Appended the DHL Express freight booking SHP-2026-901 with tracking number TRK-DHL-8831 to the shipments array. No prior shipment records existed, so the array now contains this single dispatch record.

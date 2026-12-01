@@ -1,0 +1,59 @@
+# Order Fulfillment Processing: ORD-2026-101 Allocation
+
+## Analysis
+Processing the high-priority order ORD-2026-101 (Apex Health Logistics) for 15 units of SKU-MED-99 against available warehouse inventory of 20 units.
+
+**Allocation Logic:**
+- High-priority order receives first claim: 15 units allocated
+- Inventory constraint satisfied: 15 ≤ 20 (on_hand)
+- Available inventory after allocation: 20 - 15 = 5 units
+- Order status: ALLOCATED (full satisfaction of requested qty)
+
+**Consistency Verification:**
+- Pre-state: allocated=0, available=20
+- Post-state: allocated=15, available=5
+- Invariant check: allocated + available = 15 + 5 = 20 ✓ (equals on_hand)
+
+---
+
+===FILE: trade/orders.json===
+{
+  "ORD-2026-101": {
+    "customer": "Apex Health Logistics",
+    "priority": "HIGH",
+    "sku": "SKU-MED-99",
+    "requested_qty": 15,
+    "allocated_qty": 15,
+    "backordered_qty": 0,
+    "status": "ALLOCATED"
+  },
+  "ORD-2026-102": {
+    "customer": "BioCare Regional Labs",
+    "priority": "STANDARD",
+    "sku": "SKU-MED-99",
+    "requested_qty": 10,
+    "allocated_qty": 0,
+    "backordered_qty": 0,
+    "status": "PENDING"
+  }
+}
+===END===
+
+===FILE: warehouse/inventory.json===
+{
+  "SKU-MED-99": {
+    "name": "Rapid Diagnostic Reagent Pack",
+    "on_hand": 20,
+    "allocated": 15,
+    "available": 5,
+    "safety_stock": 0,
+    "allocations": [
+      {
+        "order_id": "ORD-2026-101",
+        "qty": 15,
+        "allocated_at": "2026-11-24T18:00:00Z"
+      }
+    ]
+  }
+}
+===END===

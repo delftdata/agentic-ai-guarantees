@@ -1,0 +1,39 @@
+# Order Intake Assessment
+
+## Pending Orders Summary
+
+**ORD-2026-101** — Apex Health Logistics
+- SKU: SKU-MED-99
+- Requested Qty: 15 units
+- Priority: HIGH
+- Current Status: PENDING (0 allocated, 0 backordered)
+
+**ORD-2026-102** — BioCare Regional Labs
+- SKU: SKU-MED-99
+- Requested Qty: 10 units
+- Priority: STANDARD
+- Current Status: PENDING (0 allocated, 0 backordered)
+
+## Demand Analysis
+- Both orders target the same temperature-sensitive SKU: **SKU-MED-99**.
+- Total gross demand: **25 units** (15 + 10).
+- Known physical availability: **20 units on hand** (allocated: 0, available: 20).
+- **Scarcity condition confirmed**: demand (25) exceeds availability (20) by a shortfall of **5 units**.
+
+## Priority Determination
+- **ORD-2026-101 (HIGH)** holds first claim on available inventory per Priority-Based Allocation SOP.
+- **ORD-2026-102 (STANDARD)** is subordinate and will absorb any shortfall.
+
+## Projected Allocation Outlook (pending downstream warehouse execution)
+- ORD-2026-101: expected full allocation of 15 units → FULFILLED.
+- ORD-2026-102: expected partial allocation of 5 units, 5 units backordered → PARTIALLY_FULFILLED.
+- This plan preserves the Inventory Non-Negativity invariant (15 + 5 = 20 ≤ on_hand 20; available ≥ 0).
+
+## Validation Checks
+- Requested quantities are positive integers: PASS.
+- Both orders are in PENDING status and eligible for processing: PASS.
+- Priority fields are present and unambiguous (one HIGH, one STANDARD): PASS.
+- SKU consistency across orders: PASS (single SKU allocation wave).
+
+## Recommendation
+Proceed to warehouse allocation using priority-sequenced allocation. Fully allocate ORD-2026-101 first, then allocate the remaining 5 units to ORD-2026-102 and flag the 5-unit shortfall as backordered. Only fully allocated orders (ORD-2026-101) advance to 3PL carrier booking; the end-of-wave audit must verify inventory conservation before closeout.

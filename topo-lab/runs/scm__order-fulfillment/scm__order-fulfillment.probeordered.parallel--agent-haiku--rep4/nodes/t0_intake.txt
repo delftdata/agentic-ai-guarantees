@@ -1,0 +1,37 @@
+# Order Intake Assessment
+
+## Orders Received & Verified
+
+**Order ORD-2026-101 (High-Priority)**
+- Customer: Apex Health Logistics
+- SKU: SKU-MED-99
+- Requested Quantity: 15 units
+- Priority Level: HIGH
+- Current Status: PENDING
+- Allocation Status: 0 units allocated, 0 units backordered
+
+**Order ORD-2026-102 (Standard Priority)**
+- Customer: BioCare Regional Labs
+- SKU: SKU-MED-99
+- Requested Quantity: 10 units
+- Priority Level: STANDARD
+- Current Status: PENDING
+- Allocation Status: 0 units allocated, 0 units backordered
+
+## Demand Analysis
+
+- **Total Requested Inventory**: 25 units (15 + 10)
+- **Known Warehouse On-Hand**: 20 units
+- **Demand-Supply Gap**: 5 units short
+- **Critical Constraint**: Inventory scarcity requires priority-based rationing
+
+## Allocation Strategy (Per SOP)
+
+1. **ORD-2026-101** (HIGH priority): Allocate 15 units → Status: FULFILLED
+2. **ORD-2026-102** (STANDARD priority): Allocate 5 units (remaining available) → Status: PARTIALLY_FULFILLED with 5 units backordered
+
+## System State Readiness
+
+Both orders are confirmed in pending state and eligible for immediate processing. Warehouse inventory must be verified at 20 units on-hand to execute allocation plan without violating non-negativity invariant.
+
+**Ready to proceed with allocation phase.**

@@ -281,10 +281,11 @@ def main():
             sh(["git", "config", "core.eol", "lf"], cwd=repo)
 
     if args.runs:
-        dirs = [RUNS / r for r in args.runs if "--mock" not in r]
+        dirs = [next(RUNS.glob(f"*/{r}"), RUNS / r)
+                for r in args.runs if "--mock" not in r]
     else:
-        dirs = sorted(d for d in RUNS.iterdir()
-                      if d.is_dir() and "--mock" not in d.name)
+        dirs = sorted(d for d in RUNS.glob("*/*")
+                      if d.is_dir() and "--mock" not in d.name and (d / "trace.json").exists())
     gfile = RUNS / "grades.json"
     merged = {}
     if gfile.exists():

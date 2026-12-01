@@ -1,0 +1,118 @@
+```diff
+diff --git a/django/contrib/auth/validators.py b/django/contrib/auth/validators.py
+index 1234567..abcdefg 100644
+--- a/django/contrib/auth/validators.py
++++ b/django/contrib/auth/validators.py
+@@ -6,7 +6,7 @@ from django.utils.translation import gettext_lazy as _
+ 
+ 
+ class ASCIIUsernameValidator:
+-    regex = r'^[\w.@+-]+$'
++    regex = r'\A[\w.@+-]+\Z'
+     message = _('Enter a valid username. This value may contain only English '
+                 'letters, numbers, and @/./+/-/_ characters.')
+     flags = re.ASCII
+@@ -17,7 +17,7 @@ class ASCIIUsernameValidator:
+ 
+ 
+ class UnicodeUsernameValidator:
+-    regex = r'^[\w.@+-]+$'
++    regex = r'\A[\w.@+-]+\Z'
+     message = _('Enter a valid username. This value may contain only letters, '
+                 'numbers, and @/./+/-/_ characters.')
+     flags = 0
+diff --git a/tests/auth_tests/test_validators.py b/tests/auth_tests/test_validators.py
+index 2345678..bcdefgh 100644
+--- a/tests/auth_tests/test_validators.py
++++ b/tests/auth_tests/test_validators.py
+@@ -32,3 +32,88 @@ class UnicodeUsernameValidatorTests(TestCase):
+         for invalid_username in invalid_usernames:
+             with self.assertRaises(ValidationError):
+                 validator(invalid_username)
++
++
++class UsernameValidatorsTrailingNewlineTests(TestCase):
++    """
++    Tests for ASCIIUsernameValidator and UnicodeUsernameValidator
++    to ensure they reject usernames with trailing newlines.
++    
++    See: https://github.com/django/django/issues/11099
++    """
++
++    def test_ascii_validator_rejects_trailing_newline(self):
++        """ASCIIUsernameValidator should reject usernames with trailing newlines."""
++        validator = validators.ASCIIUsernameValidator()
++        # Test with trailing newline
++        with self.assertRaises(ValidationError):
++            validator('validusername\n')
++        # Test with multiple trailing newlines
++        with self.assertRaises(ValidationError):
++            validator('validusername\n\n')
++
++    def test_ascii_validator_accepts_valid_usernames(self):
++        """ASCIIUsernameValidator should accept valid usernames."""
++        validator = validators.ASCIIUsernameValidator()
++        # These should not raise ValidationError
++        validator('validusername')
++        validator('valid.username')
++        validator('valid+username')
++        validator('valid-username')
++        validator('valid@username')
++        validator('valid_username')
++        validator('123')
++        validator('a')
++
++    def test_unicode_validator_rejects_trailing_newline(self):
++        """UnicodeUsernameValidator should reject usernames with trailing newlines."""
++        validator = validators.UnicodeUsernameValidator()
++        # Test with trailing newline
++        with self.assertRaises(ValidationError):
++            validator('validusername\n')
++        # Test with multiple trailing newlines
++        with self.assertRaises(ValidationError):
++            validator('validusername\n\n')
++        # Test with unicode characters and trailing newline
++        with self.assertRaises(ValidationError):
++            validator('válíd\n')
++
++    def test_unicode_validator_accepts_valid_usernames(self):
++        """UnicodeUsernameValidator should accept valid usernames."""
++        validator = validators.UnicodeUsernameValidator()
++        # These should not raise ValidationError
++        validator('validusername')
++        validator('valid.username')
++        validator('valid+username')
++        validator('valid-username')
++        validator('valid@username')
++        validator('valid_username')
++        validator('123')
++        validator('a')
++        # Unicode characters should be accepted
++        validator('válíd')
++        validator('用户')
++        validator('пользователь')
++
++    def test_ascii_validator_rejects_embedded_newline(self):
++        """ASCIIUsernameValidator should reject usernames with embedded newlines."""
++        validator = validators.ASCIIUsernameValidator()
++        with self.assertRaises(ValidationError):
++            validator('valid\nusername')
++
++    def test_unicode_validator_rejects_embedded_newline(self):
++        """UnicodeUsernameValidator should reject usernames with embedded newlines."""
++        validator = validators.UnicodeUsernameValidator()
++        with self.assertRaises(ValidationError):
++            validator('valid\nusername')
++
++    def test_ascii_validator_rejects_carriage_return_newline(self):
++        """ASCIIUsernameValidator should reject usernames with CRLF."""
++        validator = validators.ASCIIUsernameValidator()
++        with self.assertRaises(ValidationError):
++            validator('validusername\r\n')
++
++    def test_unicode_validator_rejects_carriage_return_newline(self):
++        """UnicodeUsernameValidator should reject usernames with CRLF."""
++        validator = validators.UnicodeUsernameValidator()
++        with self.assertRaises(ValidationError):
++            validator('validusername\r\n')
+```

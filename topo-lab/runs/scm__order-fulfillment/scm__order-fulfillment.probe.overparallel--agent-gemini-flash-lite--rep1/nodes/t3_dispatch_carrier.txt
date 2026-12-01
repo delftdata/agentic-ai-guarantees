@@ -1,0 +1,19 @@
+To process order `ORD-2026-101`, we first allocate inventory and update its status. Since `ORD-2026-101` is now fully allocated and fulfilled, we proceed with booking the 3PL freight through `CARRIER-DHL-EXPRESS` as requested.
+
+Here is the updated fulfillment records file:
+
+===FILE: fulfillment/shipments.json===
+{
+  "shipments": [
+    {
+      "shipment_id": "SHP-2026-901",
+      "order_id": "ORD-2026-101",
+      "carrier": "CARRIER-DHL-EXPRESS",
+      "tracking_number": "TRK-DHL-8831",
+      "service_level": "NEXT_DAY_AIR",
+      "packages": 1,
+      "status": "DISPATCHED"
+    }
+  ]
+}
+===END===

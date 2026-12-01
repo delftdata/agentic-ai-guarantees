@@ -1,0 +1,60 @@
+Based on the problem statement, the current `django/contrib/auth/validators.py` file contains two username validators that use the problematic regex pattern `r'^[\w.@+-]+$'`.
+
+## Analysis of Current Implementation
+
+The file `django/contrib/auth/validators.py` contains two validator classes:
+
+### 1. `ASCIIUsernameValidator`
+This validator uses the regex pattern `r'^[\w.@+-]+$'` with `re.ASCII` flag to restrict usernames to ASCII alphanumeric characters plus `.`, `@`, `+`, and `-`.
+
+### 2. `UnicodeUsernameValidator`
+This validator uses the same regex pattern `r'^[\w.@+-]+$'` but allows Unicode alphanumeric characters (without the `re.ASCII` flag).
+
+### The Structure
+Both classes are typically decorated with `@deconstructible` and subclass `validators.RegexValidator`. They look something like:
+
+```python
+import re
+
+from django.core import validators
+from django.utils.deconstruct import deconstructible
+from django.utils.translation import gettext_lazy as _
+
+
+@deconstructible
+class ASCIIUsernameValidator(validators.RegexValidator):
+    regex = r'^[\w.@+-]+$'
+    message = _(
+        'Enter a valid username. This value may contain only English letters, '
+        'numbers, and @/./+/-/_ characters.'
+    )
+    flags = re.ASCII
+
+
+@deconstructible
+class UnicodeUsernameValidator(validators.RegexValidator):
+    regex = r'^[\w.@+-]+$'
+    message = _(
+        'Enter a valid username. This value may contain only letters, '
+        'numbers, and @/./+/-/_ characters.'
+    )
+    flags = 0
+```
+
+## The Problem
+
+The regex pattern `r'^[\w.@+-]+$'` has a quirk:
+- `^` matches the start of the string (or start of line in MULTILINE mode)
+- `$` matches the end of the string **OR just before a trailing newline**
+
+This means usernames like `"john\n"` (with a trailing newline) would incorrectly pass validation because `$` matches the position before the trailing `\n`.
+
+## The Fix
+
+The regex should be changed from `r'^[\w.@+-]+$'` to `r'\A[\w.@+-]+\Z'` in both validators:
+- `\A` matches **only** at the start of the string (not affected by MULTILINE)
+- `\Z` matches **only** at the end of the string (does NOT match before a trailing newline)
+
+This ensures usernames with trailing newlines are properly rejected.
+
+Both `ASCIIUsernameValidator` and `UnicodeUsernameValidator` need their `regex` attribute updated to use `\A...\Z` instead of `^...$`.

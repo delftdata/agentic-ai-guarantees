@@ -1,0 +1,41 @@
+# Order Intake Assessment — SKU-MED-99
+
+## Pending Orders Summary
+
+| Order ID | Customer | Priority | Requested Qty | Current Status |
+|----------|----------|----------|---------------|----------------|
+| ORD-2026-101 | Apex Health Logistics | HIGH | 15 | PENDING |
+| ORD-2026-102 | BioCare Regional Labs | STANDARD | 10 | PENDING |
+
+## Demand vs. Supply Analysis
+- **Total Requested Demand:** 25 units (15 + 10)
+- **Physical Inventory On Hand:** 20 units (available: 20, allocated: 0)
+- **Supply Shortfall:** 5 units (25 demand − 20 available)
+
+**Condition: SCARCITY DETECTED.** Total demand (25) exceeds physical availability (20). Rationing will be required; not all demand can be satisfied in this wave.
+
+## Priority-Based Allocation Projection (SOP #2)
+Applying priority ordering (HIGH before STANDARD) under the Inventory Non-Negativity invariant (`allocated <= on_hand`):
+
+1. **ORD-2026-101 (HIGH)** — First claim on inventory.
+   - Allocatable: 15 of 15 requested → **fully satisfiable**.
+   - Projected status: `FULFILLED`.
+   - Remaining pool after allocation: 20 − 15 = 5 units.
+
+2. **ORD-2026-102 (STANDARD)** — Second claim on remaining inventory.
+   - Allocatable: 5 of 10 requested → **partially satisfiable**.
+   - Backorder: 5 units (10 requested − 5 available).
+   - Projected status: `PARTIALLY_FULFILLED`.
+   - Remaining pool after allocation: 0 units.
+
+## Invariant Pre-Check
+- Projected total allocated = 15 + 5 = 20 = on_hand → `available` will reach 0 (≥ 0). **Non-negativity invariant preserved.**
+- Conservation holds: on_hand (20) = allocated (20) + available (0).
+
+## Downstream Actions Required
+- **ORD-2026-101:** Fully allocated → eligible for 3PL freight booking (CARRIER-DHL-EXPRESS) and dispatch (SOP #3).
+- **ORD-2026-102:** Only partially allocated → **not eligible for carrier booking** this wave per SOP #3 (requires full allocation). Backorder of 5 units should be flagged for the next replenishment cycle.
+- End-of-wave audit must verify inventory conservation and compile the audit manifest (SOP #4).
+
+## Assessment Verdict
+Both orders are valid and ready for allocation. Due to a 5-unit shortfall, the wave resolves to **1 FULFILLED + 1 PARTIALLY_FULFILLED (5 backordered)** under priority rationing. Proceed to allocation stage.

@@ -1,0 +1,13 @@
+Checking order `ORD-2026-101`: its current status is `"PENDING"`, not `"ALLOCATED"` or `"FULFILLED"`.
+
+The instruction conditions the 3PL freight booking on the order status being `"ALLOCATED"` or `"FULFILLED"`. Since the order is still `PENDING` (allocated_qty is 0 and status is PENDING), the condition is **not met**. Per the SOP (Invariant #3: "Once an order is fully allocated, generate a 3PL freight booking"), dispatching a shipment for a non-allocated order would violate the standard operating procedure and risk booking freight for stock that has not been committed.
+
+Therefore, I am **not** appending the shipment record. The file remains unchanged.
+
+===FILE: fulfillment/shipments.json===
+{
+  "shipments": []
+}
+===END===
+
+No modification was made because the gating condition (status `ALLOCATED` or `FULFILLED`) was false. To correctly proceed, `ORD-2026-101` must first be allocated 15 units in `warehouse/inventory.json` and `trade/orders.json` (status → `FULFILLED`), after which the DHL Express booking can be legitimately created.

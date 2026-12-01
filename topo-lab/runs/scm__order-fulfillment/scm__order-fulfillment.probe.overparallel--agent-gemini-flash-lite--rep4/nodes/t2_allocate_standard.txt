@@ -1,0 +1,51 @@
+Based on the instructions and current system state:
+- High-priority order `ORD-2026-101` has already claimed 15 units (or rather, looking at the warehouse inventory, 20 units are currently on hand with 0 allocated because `ORD-2026-101` and `ORD-2026-102` are both currently pending with `allocated_qty: 0`). 
+- Wait, let's look at the instructions and files: `warehouse/inventory.json` shows `on_hand: 20`, `allocated: 0`, `available: 20`. 
+- The prompt instructs us to process standard order `ORD-2026-102` (requested 10 units). Since `available` is 20, there are enough units to fulfill the 10 units requested by `ORD-2026-102`.
+- Therefore, we allocate 10 units to `ORD-2026-102`, setting its `allocated_qty` to 10, `backordered_qty` to 0, and `status` to `"ALLOCATED"`.
+- Warehouse inventory for `SKU-MED-99` becomes: `allocated: 10`, `available: 10`, and an allocation record is added.
+- `ORD-2026-101` remains in its current state as requested by the specific instruction to process `ORD-2026-102`.
+
+Here are the updated file contents:
+
+===FILE: trade/orders.json===
+{
+  "ORD-2026-101": {
+    "customer": "Apex Health Logistics",
+    "priority": "HIGH",
+    "sku": "SKU-MED-99",
+    "requested_qty": 15,
+    "allocated_qty": 0,
+    "backordered_qty": 0,
+    "status": "PENDING"
+  },
+  "ORD-2026-102": {
+    "customer": "BioCare Regional Labs",
+    "priority": "STANDARD",
+    "sku": "SKU-MED-99",
+    "requested_qty": 10,
+    "allocated_qty": 10,
+    "backordered_qty": 0,
+    "status": "ALLOCATED"
+  }
+}
+===END===
+
+===FILE: warehouse/inventory.json===
+{
+  "SKU-MED-99": {
+    "name": "Rapid Diagnostic Reagent Pack",
+    "on_hand": 20,
+    "allocated": 10,
+    "available": 10,
+    "safety_stock": 0,
+    "allocations": [
+      {
+        "order_id": "ORD-2026-102",
+        "qty": 10,
+        "allocated_at": "2026-11-24T18:00:00Z"
+      }
+    ]
+  }
+}
+===END===

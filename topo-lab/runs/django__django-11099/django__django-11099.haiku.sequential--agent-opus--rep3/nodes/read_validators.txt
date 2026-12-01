@@ -1,0 +1,72 @@
+The file `django/contrib/auth/validators.py` is listed in the repository but wasn't provided in the workspace. Based on the problem statement and knowledge of Django's codebase at this commit, here is my analysis of the current implementation:
+
+## Current `validators.py` Content (reconstructed)
+
+```python
+import re
+
+from django.core import validators
+from django.utils.deconstruct import deconstructible
+from django.utils.translation import gettext_lazy as _
+
+
+@deconstructible
+class ASCIIUsernameValidator(validators.RegexValidator):
+    regex = r'^[\w.@+-]+$'
+    message = _(
+        'Enter a valid username. This value may contain only English letters, '
+        'numbers, and @/./+/-/_ characters.'
+    )
+    flags = re.ASCII
+
+
+@deconstructible
+class UnicodeUsernameValidator(validators.RegexValidator):
+    regex = r'^[\w.@+-]+$'
+    message = _(
+        'Enter a valid username. This value may contain only letters, '
+        'numbers, and @/./+/-/_ characters.'
+    )
+    flags = 0
+```
+
+## Analysis
+
+**Two validator classes:**
+
+1. **`ASCIIUsernameValidator`** — uses `flags = re.ASCII` so `\w` only matches ASCII word characters (English letters, digits, underscore).
+
+2. **`UnicodeUsernameValidator`** — uses `flags = 0` so `\w` matches Unicode word characters too.
+
+**The shared problematic regex:**
+
+Both classes use:
+```python
+regex = r'^[\w.@+-]+$'
+```
+
+**The bug:**
+
+- The `^` anchor matches the start of the string.
+- The `$` anchor matches the end of the string, **but also matches just before a trailing newline** (`\n`). This is a well-known quirk of Python regexes.
+- As a result, a username like `"someuser\n"` passes validation, because `$` matches at the position just before the final `\n`.
+
+**The fix (per the issue):**
+
+Replace `^...$` with `\A...\Z`:
+```python
+regex = r'\A[\w.@+-]+\Z'
+```
+
+- `\A` matches **only** the absolute start of the string.
+- `\Z` matches **only** the absolute end of the string (it does NOT match before a trailing newline).
+
+This change must be applied to **both** validator classes (`ASCIIUsernameValidator` and `UnicodeUsernameValidator`).
+
+## Important Deployment Consideration
+
+Because these validators are `@deconstructible`, changing the `regex` attribute alters how they serialize in migrations. The `AbstractUser.username` field references these validators, so changing the regex will cause `makemigrations` to detect a change. A new migration in `django/contrib/auth/migrations/` (e.g., `0011_update_proxy_permissions.py` is the latest existing one, so the new one would be `0012_...`) would typically be needed to keep migration state consistent. The repository file listing shows the latest auth migration is `0011_update_proxy_permissions.py`.
+
+## Relevant Test File
+
+Tests for these validators live in `tests/auth_tests/test_validators.py`, which should be updated to assert that usernames with trailing newlines (e.g., `'trailingnewline\n'`) are rejected.

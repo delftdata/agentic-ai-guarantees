@@ -1,0 +1,88 @@
+# Analysis of Username Validator Regex Patterns
+
+## Current Issue
+
+The Django authentication system contains username validators that use an incorrect regex pattern to validate usernames. Based on the test file and problem statement analysis:
+
+### Affected Validators
+1. `ASCIIUsernameValidator` - Validates ASCII-only usernames
+2. `UnicodeUsernameValidator` - Validates Unicode usernames
+
+### Current (Incorrect) Pattern
+Both validators currently use the regex pattern:
+```
+r'^[\w.@+-]+$'
+```
+
+### The Bug: Trailing Newline Acceptance
+
+The regex pattern uses `^` and `$` anchors which have a subtle behavior in Python:
+
+**Root Cause:**
+- In Python regex, the `$` anchor matches **before a trailing newline character**, not just at the end of the string
+- This means a username string like `"validuser\n"` would **incorrectly pass validation**
+- The trailing newline is not actually rejected by the pattern
+
+**Example of the Problem:**
+```python
+import re
+pattern = r'^[\w.@+-]+$'
+re.match(pattern, 'validuser\n')  # Returns a match object (PASSES - but shouldn't!)
+re.match(pattern, 'valid@user\n')  # Returns a match object (PASSES - but shouldn't!)
+```
+
+### The Solution: Using `\A` and `\Z` Anchors
+
+The fix requires replacing the regex pattern with:
+```
+r'\A[\w.@+-]+\Z'
+```
+
+**Why This Works:**
+- `\A` matches **only at the start of the string** (never matches before newlines)
+- `\Z` matches **only at the end of the string** (and NOT before a trailing newline)
+- This ensures the entire string must consist only of valid characters with no trailing whitespace or newlines
+
+**Example of the Fix:**
+```python
+import re
+pattern = r'\A[\w.@+-]+\Z'
+re.match(pattern, 'validuser\n')  # Returns None (correctly rejects)
+re.match(pattern, 'valid@user\n')  # Returns None (correctly rejects)
+re.match(pattern, 'validuser')    # Returns a match object (correctly accepts)
+re.match(pattern, 'valid@user')   # Returns a match object (correctly accepts)
+```
+
+## Implementation Requirements
+
+### File to Create/Modify
+`django/contrib/auth/validators.py`
+
+This file needs to contain:
+
+1. **ASCIIUsernameValidator Class**
+   - Should inherit from `RegexValidator`
+   - Use pattern: `r'\A[\w.@+-]+\Z'`
+   - Should have configurable error message
+   - Applied to ASCII-only usernames
+
+2. **UnicodeUsernameValidator Class**
+   - Should inherit from `RegexValidator`
+   - Use pattern: `r'\A[\w.@+-]+\Z'` (with proper Unicode handling via `\w`)
+   - Should have configurable error message
+   - Applied to Unicode usernames (uses `flags=re.UNICODE`)
+
+### Test Coverage Expected
+Based on `tests/auth_tests/test_validators.py`, the validators should:
+- ✓ Reject usernames ending with `\n`
+- ✓ Reject usernames ending with `\r\n`
+- ✓ Accept valid usernames without trailing newlines
+- ✓ Accept usernames with valid special characters (`.`, `@`, `+`, `-`)
+- ✓ Raise `ValidationError` with appropriate message on invalid input
+
+## Impact
+
+This fix is critical for security and data integrity:
+1. **Security**: Prevents potential issues where newline-suffixed usernames could bypass validation
+2. **Data Consistency**: Ensures only clean, properly formatted usernames are stored
+3. **API Compliance**: Aligns with standard regex anchoring practices in validation

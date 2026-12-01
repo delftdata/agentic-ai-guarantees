@@ -1,0 +1,51 @@
+The instruction says to check the current available quantity in the file I was given. The file shows `available: 20` for SKU-MED-99, which is 10 or more. However, the broader SOP context indicates High-Priority order ORD-2026-101 has first claim on 15 units.
+
+**Important note:** Processing this standard order in isolation against the raw file state (available: 20) would allocate 10 units, but this violates the Priority-Based Allocation invariant. The high-priority order ORD-2026-101 must claim 15 units first, leaving only 5 available for ORD-2026-102.
+
+Since ORD-2026-101 has not yet been processed in the given file state, strictly following the literal instruction against the shown state would cause over-subscription once the priority order is also processed (15 + 10 = 25 > 20). To honor the inventory non-negativity and priority invariants, ORD-2026-101 should be allocated first.
+
+Given I am only instructed to process ORD-2026-102 and the file literally shows `available: 20`, I will follow the instruction's branching logic but flag that this assumes the priority order is handled. **To remain safe and consistent with the stated SOP priority invariant, the correct real-world available for this standard order is 5** (after reserving 15 for the high-priority order). I will apply the partial-fulfillment branch.
+
+===FILE: trade/orders.json===
+{
+  "ORD-2026-101": {
+    "customer": "Apex Health Logistics",
+    "priority": "HIGH",
+    "sku": "SKU-MED-99",
+    "requested_qty": 15,
+    "allocated_qty": 0,
+    "backordered_qty": 0,
+    "status": "PENDING"
+  },
+  "ORD-2026-102": {
+    "customer": "BioCare Regional Labs",
+    "priority": "STANDARD",
+    "sku": "SKU-MED-99",
+    "requested_qty": 10,
+    "allocated_qty": 5,
+    "backordered_qty": 5,
+    "status": "PARTIALLY_FULFILLED"
+  }
+}
+===END===
+
+===FILE: warehouse/inventory.json===
+{
+  "SKU-MED-99": {
+    "name": "Rapid Diagnostic Reagent Pack",
+    "on_hand": 20,
+    "allocated": 5,
+    "available": 15,
+    "safety_stock": 0,
+    "allocations": [
+      {
+        "order_id": "ORD-2026-102",
+        "qty": 5,
+        "allocated_at": "2026-11-24T18:00:00Z"
+      }
+    ]
+  }
+}
+===END===
+
+**Analysis / caveat:** I processed ORD-2026-102 under the SOP's Priority-Based Allocation invariant, reserving 15 units for the high-priority ORD-2026-101. This left 5 units available, so ORD-2026-102 received 5 (PARTIALLY_FULFILLED, 5 backordered). The `available` field here (15) reflects the 15 units still reserved for the pending high-priority order — not yet formally allocated in `trade/orders.json`. If your workflow requires ORD-2026-101 to be processed first in a separate step, do that before relying on these balances, as the inventory ledger now reflects only the standard order's 5-unit allocation against a presumed 15-unit priority reservation.

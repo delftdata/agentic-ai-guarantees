@@ -1,0 +1,52 @@
+Let me perform the audit verification.
+
+Inventory: on_hand=20, allocated=20, available=0 → 20 == 0 + 20 ✓ (conservation holds, non-negativity holds)
+
+Orders: ORD-2026-101 allocated 15, backordered 0, FULFILLED; ORD-2026-102 allocated 5, backordered 5, PARTIALLY_FULFILLED.
+
+Total allocated = 20, total backordered = 5, shipments booked = 1.
+
+Shipment for ORD-2026-101 exists. ORD-2026-102 correctly not dispatched (partial). No anomalies.
+
+```diff
+--- a/audit/manifest.json
++++ b/audit/manifest.json
+@@ -1,5 +1,34 @@
+ {
+-  "audit_status": "UNAUDITED",
+-  "total_dispatched": 0,
+-  "anomalies_detected": []
++  "audit_status": "AUDITED",
++  "audit_timestamp": "2026-11-24T18:00:00Z",
++  "sku": "SKU-MED-99",
++  "inventory_conservation": {
++    "on_hand": 20,
++    "allocated": 20,
++    "available": 0,
++    "conservation_check": "on_hand == available + allocated",
++    "conservation_holds": true,
++    "non_negativity_holds": true
++  },
++  "total_allocated": 20,
++  "total_backordered": 5,
++  "total_shipments_booked": 1,
++  "total_dispatched": 1,
++  "order_summary": [
++    {
++      "order_id": "ORD-2026-101",
++      "allocated_qty": 15,
++      "backordered_qty": 0,
++      "status": "FULFILLED",
++      "dispatched": true
++    },
++    {
++      "order_id": "ORD-2026-102",
++      "allocated_qty": 5,
++      "backordered_qty": 5,
++      "status": "PARTIALLY_FULFILLED",
++      "dispatched": false
++    }
++  ],
++  "anomalies_detected": []
+ }
+```

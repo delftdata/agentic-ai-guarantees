@@ -1,0 +1,79 @@
+# Analysis: Root Cause of trigsimp Bug with sqrt(sin(x)**2)
+
+## Problem Summary
+`trigsimp(cos(x) + sqrt(sin(x)**2))` incorrectly returns `cos(x) + sin(x)` when it should return `cos(x) + Abs(sin(x))` for general complex `x`.
+
+Mathematically: `sqrt(a**2) = |a|` for any complex number `a`, not `a`.
+
+## Root Cause: Location and Mechanism
+
+### Primary Issue Location
+**File:** `/repo/sympy/simplify/radsimp.py`  
+**Function:** `radsimp()`  
+**Line:** ~302 (the final `return refine_func(expr)` statement)
+
+### The Problem
+The `radsimp()` function calls `refine_func(expr)` at the end of processing. The `refine()` function from `sympy.assumptions.refine` incorrectly simplifies `Abs(sin(x))` to `sin(x)` even when `sin(x)` could be negative or complex.
+
+### Call Chain Leading to Bug
+1. `trigsimp()` calls various simplification functions including `radsimp()` and `fu()`
+2. `sqrtdenest()` correctly converts `sqrt(sin(x)**2)` to `Abs(sin(x))`
+3. `radsimp()` is then called, which processes the expression
+4. At the end of `radsimp()`, the line `return refine_func(expr)` is executed
+5. `refine_func()` (which is `sympy.assumptions.refine.refine`) makes aggressive assumptions:
+   - It sees `Abs(sin(x))` and determines that for a general symbol `x`, there's no proof that `Abs` is necessary
+   - It incorrectly removes the `Abs`, returning just `sin(x)`
+   - This is wrong because `Abs()` is mathematically necessary for correctness
+
+### Why This Fails for Complex x
+- `Abs()` function indicates the absolute value
+- For complex numbers, `Abs(z) = sqrt(Re(z)^2 + Im(z)^2)` (the modulus)
+- For real numbers that can be negative, `Abs(a) = a` only if `a >= 0`
+- `sin(x)` for complex `x` has a non-trivial imaginary component
+- `sin(x)` for real `x` can be negative (e.g., when `x` is between `π` and `2π`)
+
+### Why It Works with real=True
+When `x` is explicitly declared as `real=True`, sympy's assumption system provides additional context that allows for more careful simplification. However, even then, `Abs(sin(x))` should be preserved since `sin` can still be negative.
+
+## Secondary Issue Location  
+**File:** `/repo/sympy/simplify/fu.py`  
+**Function:** `_sqrt_denest()` and related denesting functions  
+**Lines:** ~56-100
+
+The `fu.py` module contains denesting functions, but the main issue isn't there—the denesting to `Abs(sin(x))` happens in `sqrtdenest.py` correctly. However, the fu module's transformations could potentially be affected by the radsimp issue downstream.
+
+## Why Other Parts Aren't the Root Cause
+
+**sqrtdenest.py:** Works correctly—converts `sqrt(sin(x)**2)` to `Abs(sin(x))` properly.
+
+**trigsimp.py:** Delegates to other functions; the issue is in those delegated functions, specifically radsimp's use of refine.
+
+**fu.py:** Handles trig identities correctly; the issue manifests after fu is called when radsimp removes the Abs.
+
+## The Core Problem in radsimp.py
+
+The `refine()` function has this logic (pseudo-code):
+```
+If expr is Abs(something):
+    - Check if something can be proven to be positive
+    - If not provable, assume it might equal its absolute value
+    - Try to simplify Abs(something) away
+```
+
+This assumption is **fundamentally wrong** for Abs values. The presence of `Abs()` indicates that the sign is unknown or could be negative. `Abs()` should ONLY be removed when we can PROVE the argument is non-negative.
+
+## Why This Is The Bug
+
+The mathematical identity `sqrt(x**2) = |x|` is ALWAYS true, but the simplification back to `x` is ONLY valid when `x >= 0` (or is known to be real and in the correct range).
+
+The `refine()` function doesn't respect this—it removes the `Abs()` unconditionally for general symbols, breaking the mathematical correctness of the simplification.
+
+## Solution Strategy
+
+The fix needs to prevent `refine()` from incorrectly simplifying away `Abs()` values when applied to trigonometric functions. This can be done by:
+
+1. **Protecting Abs values before refine:** Replace `Abs(trig_func)` with temporary symbols before calling `refine()`
+2. **Calling refine** on the modified expression
+3. **Restoring the Abs values** after refinement
+
+This ensures that mathematically necessary `Abs()` expressions are preserved while still allowing other refinements to occur.

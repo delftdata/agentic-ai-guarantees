@@ -320,7 +320,7 @@ def main():
     run_name = (f"{args.graph.stem}--agent-{args.agent}"
                 + ("--mock" if args.mock else "")
                 + (f"--{args.tag}" if args.tag else ""))
-    run_dir = ROOT / "runs" / run_name
+    run_dir = ROOT / "runs" / task / run_name
     run_dir.mkdir(parents=True, exist_ok=True)
 
     # seed workspace with every file any node reads or writes

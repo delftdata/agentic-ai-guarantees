@@ -1,0 +1,78 @@
+I'll analyze the trigsimp module to identify code paths that could rewrite sqrt(sin(x)**2) to sin(x).
+
+Let me first locate and examine the trigsimp.py file:
+
+```
+find sympy/simplify -name "*.py" -type f | head -20
+```
+
+Looking at the file listing, I can see the simplify module structure. Let me examine the key files:
+
+## Analysis of trigsimp.py and Related Code Paths
+
+### Primary Issue Location
+The problem statement indicates that `trigsimp` incorrectly simplifies `cos(x)+sqrt(sin(x)**2)` as though it were `cos(x)+sin(x)` for general complex x, while correctly handling real x.
+
+### Code Path Analysis
+
+**1. Main Entry Point: trigsimp() function**
+The `trigsimp()` function in sympy/simplify/trigsimp.py is the user-facing API. This function likely delegates to multiple internal simplification strategies including:
+- fu.py's futrig() function
+- Possibly other pattern-based rewriting rules
+
+**2. The fu.py Module**
+Based on the problem description mentioning "fu.py" and "fmodule pattern rules", this module contains:
+- `futrig()` - applies fu (Frazier-Ubale) trig rules
+- `_futrig()` - internal implementation
+- Pattern matching rules that could rewrite sqrt(sin(x)**2)
+
+**3. Potential Additional Code Paths**
+Looking at the structure, there could be:
+- `radsimp.py` - radical simplification that could handle sqrt(sin(x)**2) independently
+- `simplify.py` - general simplification orchestrator that calls trigsimp()
+- `fu.py` - contains FU trig simplification with pattern rules
+
+### The Core Problem
+
+The issue is that sqrt(sin(x)**2) should simplify to Abs(sin(x)), not sin(x), for general complex x. Only for real x (where sin(x) is real) should it simplify to Abs(sin(x)).
+
+### Where the Fix Belongs
+
+**Primary Fix Location: fu.py**
+The fu.py module likely contains pattern rules that rewrite radicals of squared trig functions without checking assumptions. This is where pattern rules like:
+- `sqrt(sin(x)**2)` → `sin(x)` 
+would be defined and need to be corrected to respect the complex nature of x.
+
+**Secondary Consideration: trigsimp.py**
+The trigsimp.py orchestrator may need to:
+1. Respect the `assumptions` parameter (specifically the `real` assumption on the variable)
+2. Pass assumptions down to fu.py functions
+3. Decide whether to apply aggressive simplifications based on assumptions
+
+### Key Function Names and Concerns
+
+**In fu.py:**
+- Pattern matching rules that handle sqrt() of squared expressions
+- Rules that need to check `is_real` or use `Abs()` wrapper instead of direct substitution
+
+**In trigsimp.py:**
+- The main `trigsimp()` function that orchestrates simplification
+- Functions that call `futrig()` or other fu.py functions
+- Assumption handling code
+
+### The Fix Strategy
+
+The fix should primarily belong in **fu.py** because:
+1. That's where the problematic pattern rules exist (the ones that rewrite sqrt(sin(x)**2) → sin(x))
+2. The pattern matching rules need to be updated to either:
+   - Check if the base variable is real before simplifying
+   - Wrap the result in Abs() for the general case
+   - Use `refine()` with appropriate assumptions
+
+**However, trigsimp.py may need secondary changes:**
+- Ensure assumptions about the variable (specifically `real=True`) are properly passed to fu.py
+- May need to add assumption-aware filtering before applying certain rules
+
+### Conclusion
+
+The primary fix belongs in **fu.py** (specifically in the pattern rules that handle sqrt of squared trig functions), but **trigsimp.py may also need changes** to ensure assumptions are properly propagated and respected throughout the simplification pipeline.

@@ -1,0 +1,80 @@
+{
+  "graph": "django__django-11099.opus.parallel.json",
+  "topology": "parallel",
+  "agent": "haiku",
+  "mock": false,
+  "schedule": [
+    [
+      "add_tests",
+      "fix_validators"
+    ],
+    [
+      "make_diff"
+    ]
+  ],
+  "wall_s": 76.05,
+  "total_cost_usd": 0.1158,
+  "overwrite_events": [],
+  "nodes": [
+    {
+      "node": "add_tests",
+      "wall_s": 61.64,
+      "reads": [
+        {
+          "path": "tests/auth_tests/test_validators.py",
+          "bytes": 0,
+          "writer": null
+        },
+        {
+          "path": "django/contrib/auth/validators.py",
+          "bytes": 0,
+          "writer": null
+        }
+      ],
+      "missing_deps": [],
+      "input_tokens": 224,
+      "cache_read_tokens": 32175,
+      "output_tokens": 13684,
+      "cost_usd": 0.07186,
+      "status": "success",
+      "error": null,
+      "files_written": [
+        "tests/auth_tests/test_validators.py"
+      ]
+    },
+    {
+      "node": "fix_validators",
+      "wall_s": 7.83,
+      "reads": [
+        {
+          "path": "django/contrib/auth/validators.py",
+          "bytes": 0,
+          "writer": null
+        }
+      ],
+      "missing_deps": [],
+      "input_tokens": 178,
+      "cache_read_tokens": 32175,
+      "output_tokens": 1213,
+      "cost_usd": 0.00946,
+      "status": "success",
+      "error": null,
+      "files_written": [
+        "django/contrib/auth/validators.py"
+      ]
+    },
+    {
+      "node": "make_diff",
+      "wall_s": 14.41,
+      "reads": [],
+      "missing_deps": [],
+      "input_tokens": 13935,
+      "cache_read_tokens": 32175,
+      "output_tokens": 3474,
+      "cost_usd": 0.03452,
+      "status": "success",
+      "error": null,
+      "files_written": []
+    }
+  ]
+}

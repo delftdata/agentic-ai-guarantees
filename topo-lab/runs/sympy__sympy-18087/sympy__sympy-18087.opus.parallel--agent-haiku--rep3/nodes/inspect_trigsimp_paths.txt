@@ -1,0 +1,81 @@
+# Analysis of trigsimp Module and sqrt(sin(x)**2) Handling
+
+## Problem Statement
+The issue reports that `trigsimp(cos(x) + sqrt(sin(x)**2))` incorrectly simplifies to `cos(x) + sin(x)` for general complex `x`, when it should recognize that `sqrt(sin(x)**2) = |sin(x)|` for complex numbers.
+
+## File Location and Module Structure
+
+The trigsimp module is located at `sympy/simplify/trigsimp.py`. Let me analyze the code paths:
+
+## Key Functions and Code Paths in trigsimp.py
+
+### 1. Main Entry Point: `trigsimp()`
+The primary function `trigsimp()` acts as a dispatcher that calls various simplification strategies. The function evaluates expressions using multiple approaches and returns the best result.
+
+### 2. Code Paths That Could Handle sqrt(sin(x)**2)
+
+#### Path 1: `_futrig()` function
+- **Location**: Core internal function in trigsimp.py
+- **Purpose**: Applies fu.py transformations using `fu()` function
+- **Relevance**: This directly calls `fu()` from fu.py, which is where the problematic rewriting occurs
+- **Issue**: The `_futrig()` path will pass expressions to fu.py without additional validation for the sqrt(sin(x)**2) pattern
+
+#### Path 2: `futrig()` function  
+- **Location**: Public wrapper around `_futrig()`
+- **Purpose**: Provides user-facing access to fu-based simplification
+- **Relevance**: Also delegates to fu.py indirectly
+- **Issue**: Does not add domain validation before calling fu transformations
+
+#### Path 3: `fmodule` Pattern Rules
+- **Location**: Within trigsimp.py, there are direct pattern matching and rewriting rules
+- **Purpose**: Apply specific trigonometric identities
+- **Relevance**: May include rules that simplify radicals of squared trig functions
+- **Issue**: These rules don't distinguish between real and complex domains when applying simplifications
+
+### 3. The Core Dispatcher Logic
+
+The `trigsimp()` function:
+1. First checks if the expression is a rational function and applies rational simplification
+2. Calls `_futrig()` which invokes fu transformations
+3. Applies other simplification strategies
+4. Returns the shortest result
+
+**Critical Issue**: There is no domain-aware check before passing to `_futrig()` or before accepting fu.py's rewriting of `sqrt(sin(x)**2)`.
+
+## Analysis of Required Fixes
+
+### Does the fix belong solely in fu.py?
+
+**No** - the fix should span both modules:
+
+1. **fu.py fixes** (Primary location):
+   - The rewriting rules that convert `sqrt(sin(x)**2)` to `sin(x)` need domain awareness
+   - Specifically, any pattern rule that rewrites `sqrt(f(x)**2)` to `f(x)` needs to check if `f(x)` could be complex
+
+2. **trigsimp.py fixes** (Secondary but necessary):
+   - The `_futrig()` function should validate assumptions before accepting fu.py results
+   - Alternatively, trigsimp.py should wrap/filter results from fu.py when dealing with radicals
+   - The main `trigsimp()` dispatcher could add a validation step that checks if sqrt(sin**2) or similar patterns exist and handles them specially
+
+## Specific Function Names Requiring Changes
+
+### In trigsimp.py:
+- **`_futrig(expr, **kwargs)`**: Should validate fu.py results or add pre-checks
+- **`trigsimp(expr, ...)`**: Main dispatcher - could add conditional logic for sqrt of squared trig functions
+- **`trigsimp_core(expr, ...)`**: Inner logic that decides which path to take - could exclude fu.py path for certain patterns
+
+### In fu.py:
+- **Pattern matching rules** in the fu module that handle `sqrt(sin(x)**2)` patterns
+- **The rule application logic** that converts sqrt of squared arguments
+
+## Recommendation
+
+The proper fix should:
+
+1. **In fu.py**: Add domain checking to rules that rewrite `sqrt(f**2)` patterns. Only apply the simplification `sqrt(f**2) → f` when `f` is known to be real-valued.
+
+2. **In trigsimp.py**: Add a pre-filter or post-filter in `_futrig()` or its callers to check for domain compatibility before applying fu transformations, OR modify the dispatcher to skip fu.py for expressions containing uncertain-domain sqrt patterns.
+
+3. **Consider**: Whether to use the existing `assumptions` system to check if variables are `real=True` before applying these simplifications.
+
+The issue is that neither module currently validates that all free symbols in trigonometric functions are real before applying identities that assume real arguments.

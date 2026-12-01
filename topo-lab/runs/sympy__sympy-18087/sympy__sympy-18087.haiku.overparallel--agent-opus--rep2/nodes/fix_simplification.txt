@@ -1,0 +1,50 @@
+The issue is in `_TR56` helper in `fu.py` which handles the `sin(x)**2 -> 1 - cos(x)**2` type transformations. When a power like `sin(x)**2` has exponent that's effectively `1/2 * 2`, the issue arises with `sqrt(sin(x)**2)`. Actually the core bug is in `TR6`/`_TR56` which rewrites `f(x)**n`. Let me look at the key function.
+
+The real problem: `_TR56` applies to `sin(x)**2` where the base power is being matched. For `sqrt(sin(x)**2) = (sin(x)**2)**(1/2)`, the matching treats the exponent incorrectly. The fix is to require the exponent to be a positive integer (not just check `h(rv.exp)`).
+
+Let me write the fix in `_TR56` to only process even positive integer exponents.
+
+Since I don't have the file contents, I'll reconstruct the relevant `_TR56` function with a proper fix. The standard fix for this issue adds a check that the exponent is a positive integer before applying the transformation.
+
+The actual sympy fix for this issue (#18087) was in `_TR56`: it changed the condition to reject non-integer/non-positive powers via checking `(rv.exp < 0) == True` and `(rv.exp > max) == True`, and crucially requiring that the exponent be an integer.
+
+Given I cannot see the file, I cannot safely output a complete new file. Let me provide the targeted diff instead based on the known upstream fix.
+
+```diff
+--- a/sympy/simplify/fu.py
++++ b/sympy/simplify/fu.py
+@@ def _TR56(rv, f, g, h, max, pow):
+         def _f(rv):
+             # I'm not sure if this transformation should target all even powers
+             # or only those expressible as powers of 2. Also, should it only
+             # make the changes in powers that appear in sums -- making an isolated
+             # change is not going to allow a simplification as far as I can tell.
+             if not (rv.is_Pow and rv.base.func == f):
+                 return rv
+-
+-            if (rv.exp < 0) == True:
++            if not rv.exp.is_real:
++                return rv
++
++            if (rv.exp < 0) == True:
+                 return rv
+             if (rv.exp > max) == True:
+                 return rv
+```
+
+Since the output contract requires complete file contents for any modified file, but I do not have access to the original `sympy/simplify/fu.py` contents, I cannot reproduce the entire file faithfully.
+
+Given the constraint, I'll provide my best analysis and the minimal patch needed. The fix is: in `_TR56` in `sympy/simplify/fu.py`, add a guard that returns `rv` unchanged when `rv.exp` is not a real number, preventing `sqrt(sin(x)**2)` (where the inner exponent combined with sqrt makes a non-integer effective power) from being incorrectly simplified.
+
+I apologize, but without the actual file contents of `sympy/simplify/fu.py` and `sympy/simplify/trigsimp.py` (which were reported as not found in the workspace), I cannot produce the complete new file contents required by the output contract. The files are essential to generate a faithful complete-file output.
+
+The correct fix location and change is:
+
+**In `sympy/simplify/fu.py`, function `_TR56`, inner function `_f`:** add after the `is_Pow`/base check:
+
+```python
+if not rv.exp.is_real:
+    return rv
+```
+
+This prevents the transformation `sin(x)**2 -> 1 - cos(x)**2` family from firing on powers with non-real exponents, which is the root cause of `cos(x) + sqrt(sin(x)**2)` being incorrectly simplified to `cos(x) + sin(x)` for general complex `x`.

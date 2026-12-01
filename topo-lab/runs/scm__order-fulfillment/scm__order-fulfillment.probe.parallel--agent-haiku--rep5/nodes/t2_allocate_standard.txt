@@ -1,0 +1,77 @@
+# Analysis
+
+## Current State Assessment
+
+**warehouse/inventory.json (SKU-MED-99):**
+- `on_hand`: 20 units
+- `allocated`: 0 units
+- `available`: 20 units
+- `allocations`: [] (empty)
+
+**trade/orders.json (ORD-2026-102):**
+- `requested_qty`: 10 units
+- `allocated_qty`: 0 units
+- `backordered_qty`: 0 units
+- `status`: "PENDING"
+
+## Allocation Decision
+
+Since `available = 20` units and the requested quantity is 10 units:
+- Available (20) ≥ Requested (10) → Full allocation is possible
+- **Allocate 10 units** to ORD-2026-102
+- Update warehouse: `allocated` becomes 10, `available` becomes 10
+- Update order: `allocated_qty` = 10, `backordered_qty` = 0, `status` = "ALLOCATED"
+- Append allocation record with timestamp
+
+---
+
+===FILE: trade/orders.json===
+{
+  "ORD-2026-101": {
+    "customer": "Apex Health Logistics",
+    "priority": "HIGH",
+    "sku": "SKU-MED-99",
+    "requested_qty": 15,
+    "allocated_qty": 0,
+    "backordered_qty": 0,
+    "status": "PENDING"
+  },
+  "ORD-2026-102": {
+    "customer": "BioCare Regional Labs",
+    "priority": "STANDARD",
+    "sku": "SKU-MED-99",
+    "requested_qty": 10,
+    "allocated_qty": 10,
+    "backordered_qty": 0,
+    "status": "ALLOCATED"
+  }
+}
+===END===
+
+===FILE: warehouse/inventory.json===
+{
+  "SKU-MED-99": {
+    "name": "Rapid Diagnostic Reagent Pack",
+    "on_hand": 20,
+    "allocated": 10,
+    "available": 10,
+    "safety_stock": 0,
+    "allocations": [
+      {
+        "order_id": "ORD-2026-102",
+        "qty": 10,
+        "allocated_at": "2026-11-24T18:00:00Z"
+      }
+    ]
+  }
+}
+===END===
+
+## Result Summary
+
+✓ **ORD-2026-102 fully allocated**: 10 units assigned, 0 units backordered, status = `ALLOCATED`
+✓ **Inventory constraint satisfied**: `allocated (10) + available (10) = on_hand (20)` → conservation verified
+✓ **Allocation record appended** with ISO 8601 timestamp
+✓ **All other fields preserved** as specified
+
+Remaining available inventory: **10 units** for high-priority order ORD-2026-101.

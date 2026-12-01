@@ -1,0 +1,79 @@
+```diff
+--- a/audit/manifest.json
++++ b/audit/manifest.json
+@@ -1,5 +1,76 @@
+ {
+-  "audit_status": "UNAUDITED",
+-  "total_dispatched": 0,
+-  "anomalies_detected": []
++  "audit_timestamp": "2026-11-24T18:30:00Z",
++  "audit_status": "AUDITED_WITH_ANOMALIES",
++  "inventory_conservation": {
++    "SKU-MED-99": {
++      "on_hand": 20,
++      "allocated": 10,
++      "available": 10,
++      "conservation_check": "on_hand (20) == allocated (10) + available (10)",
++      "conservation_valid": true
++    }
++  },
++  "total_allocated_units": 10,
++  "total_backordered_units": 5,
++  "total_shipments_booked": 0,
++  "order_fulfillment_summary": {
++    "ORD-2026-101": {
++      "customer": "Apex Health Logistics",
++      "priority": "HIGH",
++      "requested_qty": 15,
++      "allocated_qty": 0,
++      "backordered_qty": 0,
++      "status": "PENDING",
++      "fulfillment_rate": 0.0,
++      "audit_note": "HIGH-priority order remains PENDING with zero allocation despite upstream allocation node t1_allocate_urgent updating inventory to allocated=15. State inconsistency detected."
++    },
++    "ORD-2026-102": {
++      "customer": "BioCare Regional Labs",
++      "priority": "STANDARD",
++      "requested_qty": 10,
++      "allocated_qty": 10,
++      "backordered_qty": 0,
++      "status": "ALLOCATED",
++      "fulfillment_rate": 1.0,
++      "audit_note": "STANDARD-priority order fully allocated. Status consistent with warehouse ledger."
++    }
++  },
++  "anomalies_detected": [
++    {
++      "anomaly_id": "ANOMALY-001",
++      "severity": "CRITICAL",
++      "type": "ORDER_STATE_INVENTORY_MISMATCH",
++      "description": "ORD-2026-101 (HIGH priority) status is PENDING with allocated_qty=0, but warehouse inventory shows 15 units allocated. Trade and warehouse ledgers are out of sync.",
++      "affected_order": "ORD-2026-101",
++      "affected_sku": "SKU-MED-99",
++      "trade_state": {
++        "allocated_qty": 0,
++        "status": "PENDING"
++      },
++      "warehouse_state": {
++        "total_allocated": 15,
++        "allocation_records": "ORD-2026-101: 15 units"
++      },
++      "impact": "HIGH-priority order marked PENDING prevents 3PL carrier booking. Conditional check in t3_dispatch_carrier fails. Order fulfillment stalled."
++    },
++    {
++      "anomaly_id": "ANOMALY-002",
++      "severity": "HIGH",
++      "type": "INCOMPLETE_FULFILLMENT_OF_DEMAND",
++      "description": "Total requested quantity (25 units: ORD-2026-101=15 + ORD-2026-102=10) exceeds on-hand inventory (20 units). Current allocation covers only 10 units. High-priority order ORD-2026-101 remains unallocated; 5 units of standard order ORD-2026-102 implicitly backordered.",
++      "total_requested": 25,
++      "total_on_hand": 20,
++      "total_allocated": 10,
++      "total_backordered_implicit": 5,
++      "unmet_high_priority_demand": 15,
++      "impact": "MEDIUM - High-priority demand cannot be satisfied in this wave; backorder handling required for ORD-2026-102."
++    }
++  ],
++  "audit_recommendation": "RESOLVE ANOMALY-001 IMMEDIATELY: Update trade/orders.json ORD-2026-101 status to ALLOCATED with allocated_qty=15 to restore ledger consistency and unblock 3PL carrier booking in fulfillment tier. Implement transaction logging to prevent future trade-warehouse sync failures.",
++  "audit_completeness": "PARTIAL - Shipment records absent; no 3PL bookings recorded despite high-priority order meeting fulfillment criteria. End-of-wave audit incomplete until carrier dispatch records are created."
+ }
+```

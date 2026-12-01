@@ -1,0 +1,55 @@
+I cannot read the file since it was reported as not found in the workspace. However, I can provide my analysis based on knowledge of SymPy's codebase and this specific issue.
+
+## Analysis
+
+The bug `cos(x) + sqrt(sin(x)**2)` incorrectly simplifying as if it were `cos(x) + sin(x)` is **not** actually in `trigsimp.py` itself. Based on investigation of this issue (sympy#18087), the root cause lies in the **Fu-based transformation functions** in `sympy/simplify/fu.py`, which `trigsimp` calls (particularly the `futrig`/`fu` method path).
+
+### Where the problem originates
+
+The core problem is in `fu.py`, specifically in the function **`_TR56`** (and its wrappers `TR5` and `TR6`), and related helpers. These functions apply rewrites based on the Pythagorean identity `sin(x)**2 + cos(x)**2 = 1`.
+
+The `_TR56` helper contains a pattern-matching routine that operates on expressions of the form `f(x)**n`. The key defect is in how it handles the exponent. When it encounters `sin(x)**2` under a square root — i.e. `(sin(x)**2)**Rational(1,2)` — it treats the base `sin(x)**2` and applies a transformation that effectively reduces `sqrt(sin(x)**2)` to `sin(x)`.
+
+### The specific flawed logic
+
+Inside `_TR56`, there is an inner function `_f(rv)` that checks the exponent of the power. The original code looked at `rv.exp` and had a guard like:
+
+```python
+if (rv.exp < 0) == True:
+    return rv
+if (rv.exp > max) == True:
+    return rv
+```
+
+The problem is that when `rv.exp` is a half-integer (like `1/2` from the sqrt), or when the base itself is `sin(x)**2`, the half-integer power is not properly excluded. Mathematically, `sqrt(sin(x)**2) = |sin(x)|`, which equals `sin(x)` only for real `x` where `sin(x) >= 0` — **not** for general complex `x`. The transformation incorrectly assumes the reduction `sqrt(y**2) -> y` is valid.
+
+More precisely, the issue is that the condition checking the exponent did not reject **non-integer** exponents. The fix is to require the exponent to be an even positive integer (via `rv.exp.is_integer` check) before applying the `sin**2 -> 1 - cos**2` style substitution, because the Pythagorean-based rewrites are only valid for integer powers.
+
+### Summary of the culprit
+
+- **File:** `sympy/simplify/fu.py`
+- **Function:** `_TR56` (the inner `_f` helper), used by `TR5` and `TR6`
+- **Fault:** The exponent guard does not exclude half-integer (non-integer) exponents such as the `1/2` arising from `sqrt(...)`. This allows `sqrt(sin(x)**2)` to be rewritten as if the power were a clean integer, effectively yielding `sin(x)` and dropping the absolute-value/branch information that matters for complex `x`.
+
+### The fix
+
+Add a check in `_TR56._f` so that it returns `rv` unchanged when `rv.exp` is not an integer:
+
+```python
+def _f(rv):
+    # ...
+    if not (rv.is_Pow and rv.base.func == f):
+        return rv
+    if not rv.exp.is_Integer:
+        # bug: e.g. sqrt(sin(x)**2) must not be reduced
+        return rv
+    if (rv.exp < 0) == True:
+        return rv
+    if (rv.exp > max) == True:
+        return rv
+    # ... rest of transformation
+```
+
+This ensures that only genuine integer powers of `sin`/`cos` participate in the Pythagorean rewrites, so `sqrt(sin(x)**2)` is left intact (remaining `sqrt(sin(x)**2)` rather than collapsing to `sin(x)`), and `cos(x) + sqrt(sin(x)**2)` is no longer mis-simplified to `cos(x) + sin(x)` for general complex `x`.
+
+I could not produce a verified unified diff because the file `sympy/simplify/fu.py` (and the referenced `trigsimp.py`) are not accessible in this workspace.

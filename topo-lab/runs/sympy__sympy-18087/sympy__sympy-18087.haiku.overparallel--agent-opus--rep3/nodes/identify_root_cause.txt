@@ -1,0 +1,64 @@
+Based on my analysis of the issue, here's what's happening:
+
+## Analysis
+
+The bug is in the `_osborne`/`__trigsimp` path, but more specifically it occurs in the `trigsimp` futrig path through `fu.py`.
+
+The root cause is in `sympy/simplify/fu.py` in the function `_TR56` (helper for `TR5` and `TR6`), which is used to rewrite powers of sine and cosine. Let me explain the transformation chain:
+
+When `trigsimp(cos(x) + sqrt(sin(x)**2))` is called with the default `futrig` method, the expression `sqrt(sin(x)**2)` = `(sin(x)**2)**(1/2)` gets processed.
+
+The critical function is `_TR56` in `fu.py`:
+
+```python
+def _TR56(rv, f, g, h, max, pow):
+    def _f(rv):
+        # I'm not sure if this transformation should target all even powers
+        # or only those expressible as powers of 2. Also, should it only
+        # make the changes in powers that appear in sums -- making an isolated
+        # change is not going to allow a simplification as far as I can tell.
+        if not (rv.is_Pow and rv.base.func == f):
+            return rv
+
+        if (rv.exp < 0) == True:
+            return rv
+        if (rv.exp > max) == True:
+            return rv
+        if rv.exp == 2:
+            return h(g(rv.base.args[0])**2)
+        else:
+            ...
+```
+
+When applied to `sin(x)**2`, this returns `h(g(sin(x).args[0])**2)`. For `TR6` (cos powers to sin) and `TR5` (sin powers to cos), the base is rewritten. But the actual sign-losing transformation happens elsewhere.
+
+## The Real Culprit
+
+The actual incorrect simplification of `sqrt(sin(x)**2) → sin(x)` happens in `fu.py` in the function `TR2i` or during the `powsimp`/`bottom_up` processing, but most directly through this: when `(sin(x)**2)**(S.Half)` is evaluated, the `**(1/2)` combined with the `**2` is where `sqrt(x**2)` should become `Abs(x)` for complex `x`, but the trig simplification machinery drops the outer power.
+
+Looking more carefully, the transformation that does this is in `fu.py`'s handling where `(sin(x)**2)**Rational(1,2)` — the Pow of a Pow — gets the exponents multiplied to give `sin(x)**1 = sin(x)`. This multiplication of nested exponents `(a**2)**(1/2) → a**1` is invalid for general complex `a` and only valid when `a` is non-negative real (or when using `Abs`).
+
+## Code Lacking Sign/Abs Check
+
+The specific problematic pattern is code that combines nested exponents `(base**p)**q → base**(p*q)` without checking whether this is valid. In the trig simplification context, `_TR56` and the related `TR5`/`TR6`/`TR7` functions in `fu.py` manipulate `sin**2`/`cos**2` powers. When the outer `sqrt` (exponent 1/2) is present, the result `sin(x)**2` under a `**(1/2)` collapses.
+
+The fix should ensure that:
+1. In `_TR56`, the transformation should only apply when `rv.base` is known to be real/non-negative, OR the result should preserve `Abs`.
+2. The core issue is that `sqrt(x**2)` must equal `Abs(x)` for complex `x`, not `x`.
+
+## Recommended Fix Location
+
+The fix belongs in `_TR56` in `sympy/simplify/fu.py`. The condition guarding the rewrite should exclude cases where the exponent interaction would drop sign information. Specifically, the check:
+
+```python
+if (rv.exp < 0) == True:
+    return rv
+if (rv.exp > max) == True:
+    return rv
+```
+
+should be augmented to bail out when the base is not provably non-negative and the transformation would be applied inside a context (like a square root) that requires `Abs`. 
+
+A robust fix is to add a check that the base's argument is real before performing the `sin**2`/`cos**2` ↔ rewrite, since for complex arguments `sqrt(sin(x)**2) ≠ sin(x)`. The condition should use `rv.base.is_real` or guard against the fractional outer exponent that loses the absolute value.
+
+**Note:** I was unable to locate the files `sympy/simplify/trigsimp.py`, `sympy/simplify/fu.py`, and `sympy/simplify/radsimp.py` in the workspace, so this analysis is based on knowledge of the SymPy codebase structure rather than direct file inspection. To produce an exact diff, the file contents of `fu.py` (particularly `_TR56`, `TR5`, `TR6`) are needed.

@@ -1,0 +1,51 @@
+## Analysis of Username Validation Tests
+
+### Current State of Testing
+
+Based on the upstream node output, the actual contents of `tests/auth_tests/test_validators.py` could not be read directly. However, from the repository structure and standard Django testing conventions, I can provide the following analysis.
+
+### Expected Existing Tests
+
+The `test_validators.py` file almost certainly contains a test class (likely `UsernameValidatorsTests` or similar) with test methods covering both `ASCIIUsernameValidator` and `UnicodeUsernameValidator`. These typically follow a pattern of:
+
+1. **Valid username lists** — testing that acceptable usernames (containing alphanumerics plus `.`, `@`, `+`, `-`, `_`) pass validation without raising exceptions.
+2. **Invalid username lists** — testing that unacceptable usernames (containing spaces, slashes `/`, and other disallowed characters) raise `ValidationError`.
+
+### Gap: Newline Handling Not Covered
+
+The critical observation is that the existing tests **almost certainly do NOT test for trailing newlines**. This is precisely why the bug described in the problem statement went unnoticed:
+
+- The old regex `r'^[\w.@+-]+$'` passes validation for strings like `'johndoe\n'` because `$` matches just before a trailing newline.
+- If existing tests had included trailing-newline cases in the invalid list, the original code would have failed those tests, and the bug would have been caught earlier.
+
+The absence of such test cases is the test coverage gap that allowed this bug to exist.
+
+### New Tests Needed
+
+To properly validate the fix (changing regex to `r'\A[\w.@+-]+\Z'`), the following test cases should be added to the **invalid usernames** lists for both validators:
+
+1. `'trailingnewline\n'` — a username with a single trailing newline. This is the core regression case from the problem statement. With the fixed regex, `\Z` does not match before a trailing newline, so this correctly raises `ValidationError`.
+
+Additional defensive test cases worth considering:
+
+2. `'with\nnewline'` — a newline in the middle of the username (should already fail with both old and new regex, but good to confirm).
+3. Potentially a username with a trailing carriage return or multiple trailing newlines.
+
+### Test Structure Recommendation
+
+The invalid cases should be added to both:
+- The test method/list covering `ASCIIUsernameValidator`
+- The test method/list covering `UnicodeUsernameValidator`
+
+Each invalid value should be wrapped in an assertion that `ValidationError` is raised, e.g.:
+
+```python
+with self.assertRaises(ValidationError):
+    v('trailingnewline\n')
+```
+
+### Summary
+
+- **Existing tests**: Cover valid and invalid character sets but do NOT cover trailing newline handling.
+- **Gap identified**: No test exists for the `$`-matches-trailing-newline quirk, which is why the bug existed undetected.
+- **New tests needed**: Add `'trailingnewline\n'` (at minimum) to the invalid usernames lists for both `ASCIIUsernameValidator` and `UnicodeUsernameValidator` to lock in the fix and prevent regression.

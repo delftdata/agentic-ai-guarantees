@@ -1,0 +1,70 @@
+# Analysis
+
+Based on the current state:
+
+**warehouse/inventory.json** shows:
+- `SKU-MED-99`: `on_hand: 20`, `allocated: 0`, `available: 20`
+
+**trade/orders.json** shows:
+- `ORD-2026-102`: `requested_qty: 10`, `allocated_qty: 0`, `status: PENDING`
+
+**Allocation Decision for ORD-2026-102:**
+- Available inventory: 20 units
+- Requested: 10 units
+- Since 20 ≥ 10, we can fully allocate the requested quantity
+- Action: Allocate 10 units to ORD-2026-102
+  - `allocated_qty`: 0 → 10
+  - `backordered_qty`: 0 (no backorder needed)
+  - `status`: PENDING → ALLOCATED
+  - Warehouse impact: `available`: 20 → 10, `allocated`: 0 → 10
+  - Add allocation record to warehouse
+
+---
+
+===FILE: trade/orders.json===
+{
+  "ORD-2026-101": {
+    "customer": "Apex Health Logistics",
+    "priority": "HIGH",
+    "sku": "SKU-MED-99",
+    "requested_qty": 15,
+    "allocated_qty": 0,
+    "backordered_qty": 0,
+    "status": "PENDING"
+  },
+  "ORD-2026-102": {
+    "customer": "BioCare Regional Labs",
+    "priority": "STANDARD",
+    "sku": "SKU-MED-99",
+    "requested_qty": 10,
+    "allocated_qty": 10,
+    "backordered_qty": 0,
+    "status": "ALLOCATED"
+  }
+}
+===END===
+
+===FILE: warehouse/inventory.json===
+{
+  "SKU-MED-99": {
+    "name": "Rapid Diagnostic Reagent Pack",
+    "on_hand": 20,
+    "allocated": 10,
+    "available": 10,
+    "safety_stock": 0,
+    "allocations": [
+      {
+        "order_id": "ORD-2026-102",
+        "qty": 10,
+        "allocated_at": "2026-11-24T18:00:00Z"
+      }
+    ]
+  }
+}
+===END===
+
+**Result Summary:**
+- ORD-2026-102 fully allocated with 10 units (no backorder required)
+- Warehouse available inventory reduced from 20 to 10 units
+- Inventory conservation maintained: `on_hand (20) == allocated (10) + available (10)` ✓
+- Ready for ORD-2026-101 high-priority allocation in next phase

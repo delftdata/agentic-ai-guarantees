@@ -1,0 +1,60 @@
+# Analysis
+
+Let me work through this step by step:
+
+**Current State:**
+- `ORD-2026-102` (BioCare Regional Labs): requested 10 units of SKU-MED-99, currently allocated 0
+- `SKU-MED-99` inventory: on_hand=20, allocated=0, available=20
+
+**Processing ORD-2026-102:**
+Since available inventory (20 units) >= requested quantity (10 units), I will:
+1. Allocate the full 10 units requested
+2. Update warehouse/inventory.json: allocated increases from 0 to 10, available decreases from 20 to 10
+3. Update trade/orders.json: set allocated_qty=10, backordered_qty=0, status="ALLOCATED"
+4. Record the allocation in the allocations array
+
+**Key Invariant Check:**
+- After allocation: allocated (10) + available (10) = 20 = on_hand ✓
+- Inventory conservation maintained: `on_hand == available + allocated`
+
+===FILE: trade/orders.json===
+{
+  "ORD-2026-101": {
+    "customer": "Apex Health Logistics",
+    "priority": "HIGH",
+    "sku": "SKU-MED-99",
+    "requested_qty": 15,
+    "allocated_qty": 0,
+    "backordered_qty": 0,
+    "status": "PENDING"
+  },
+  "ORD-2026-102": {
+    "customer": "BioCare Regional Labs",
+    "priority": "STANDARD",
+    "sku": "SKU-MED-99",
+    "requested_qty": 10,
+    "allocated_qty": 10,
+    "backordered_qty": 0,
+    "status": "ALLOCATED"
+  }
+}
+===END===
+
+===FILE: warehouse/inventory.json===
+{
+  "SKU-MED-99": {
+    "name": "Rapid Diagnostic Reagent Pack",
+    "on_hand": 20,
+    "allocated": 10,
+    "available": 10,
+    "safety_stock": 0,
+    "allocations": [
+      {
+        "order_id": "ORD-2026-102",
+        "qty": 10,
+        "allocated_at": "2026-11-24T18:00:00Z"
+      }
+    ]
+  }
+}
+===END===

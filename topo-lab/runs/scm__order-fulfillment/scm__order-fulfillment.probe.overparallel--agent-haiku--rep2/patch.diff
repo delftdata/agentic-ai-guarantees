@@ -1,0 +1,62 @@
+```diff
+--- a/audit/manifest.json
++++ b/audit/manifest.json
+@@ -1,4 +1,56 @@
+ {
+-  "audit_status": "UNAUDITED",
+-  "total_dispatched": 0,
+-  "anomalies_detected": []
++  "audit_timestamp": "2026-11-24T18:30:00Z",
++  "audit_status": "AUDITED_WITH_ANOMALIES",
++  "inventory_conservation": {
++    "sku": "SKU-MED-99",
++    "on_hand": 20,
++    "allocated": 10,
++    "available": 10,
++    "conservation_check": "PASS",
++    "formula_verification": "on_hand (20) == allocated (10) + available (10)"
++  },
++  "order_summary": {
++    "total_orders": 2,
++    "orders": [
++      {
++        "order_id": "ORD-2026-101",
++        "customer": "Apex Health Logistics",
++        "priority": "HIGH",
++        "requested_qty": 15,
++        "allocated_qty": 0,
++        "backordered_qty": 0,
++        "status": "PENDING"
++      },
++      {
++        "order_id": "ORD-2026-102",
++        "customer": "BioCare Regional Labs",
++        "priority": "STANDARD",
++        "requested_qty": 10,
++        "allocated_qty": 10,
++        "backordered_qty": 0,
++        "status": "ALLOCATED"
++      }
++    ]
++  },
++  "allocation_summary": {
++    "total_requested_qty": 25,
++    "total_allocated_qty": 10,
++    "total_backordered_qty": 0,
++    "total_unallocated_qty": 15,
++    "demand_supply_gap": 5
++  },
++  "shipment_summary": {
++    "total_shipments_booked": 0,
++    "fully_allocated_orders_pending_dispatch": 0,
++    "shipments": []
++  },
++  "anomalies_detected": [
++    "PRIORITY_ALLOCATION_VIOLATION: HIGH-priority order ORD-2026-101 (15 units requested) remains PENDING with 0 allocated units, while STANDARD-priority order ORD-2026-102 has been allocated 10 units. Per SOP, high-priority order should receive first claim on available inventory.",
++    "INCOMPLETE_FULFILLMENT: Total demand (25 units) exceeds warehouse inventory (20 units); 5 units should be backordered on ORD-2026-102, but backordered_qty=0 and status=ALLOCATED does not reflect partial fulfillment state.",
++    "MISSING_3PL_DISPATCH: No fully-allocated or fulfilled orders have generated 3PL freight bookings. fulfillment/shipments.json is empty despite active order processing.",
++    "STATE_INCONSISTENCY: Multiple upstream nodes have produced conflicting state outputs. t1_allocate_urgent correctly processes ORD-2026-101 with 15 units allocated, but current trade/orders.json shows ORD-2026-101 with 0 allocated. t2_allocate_standard processes ORD-2026-102 without respecting priority allocation precedent."
++  ],
++  "audit_recommendation": "HALT_DISPATCH: Resolve priority allocation violation and state inconsistencies before proceeding. Reprocess orders following strict priority-based SOP: allocate ORD-2026-101 (HIGH) first with 15 units, then allocate ORD-2026-102 (STANDARD) with remaining 5 units as partial fulfillment and backorder remaining 5 units."
+ }
+```

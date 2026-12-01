@@ -1,0 +1,56 @@
+I don't have access to the file contents directly, but based on the problem statement and repository structure, I can provide analysis of the task.
+
+## Analysis
+
+The file `django/contrib/auth/validators.py` contains two validators:
+- `ASCIIUsernameValidator`
+- `UnicodeUsernameValidator`
+
+Both use the regex `r'^[\w.@+-]+$'`. The issue is that in Python regular expressions, the `$` anchor matches both the end of the string **and** just before a trailing newline. This means a username like `"johndoe\n"` would incorrectly pass validation.
+
+The fix is to replace `^...$` with `\A...\Z`:
+- `\A` matches only at the start of the string (like `^` but doesn't respond to multiline mode)
+- `\Z` matches only at the end of the string (unlike `$`, it does **not** match before a trailing newline)
+
+This is the trivial change requested.
+
+Here is the diff that resolves the problem:
+
+```diff
+diff --git a/django/contrib/auth/validators.py b/django/contrib/auth/validators.py
+index b4878cf..1304f20 100644
+--- a/django/contrib/auth/validators.py
++++ b/django/contrib/auth/validators.py
+@@ -7,7 +7,7 @@ from django.utils.translation import gettext_lazy as _
+ 
+ @deconstructible
+ class ASCIIUsernameValidator(validators.RegexValidator):
+-    regex = r'^[\w.@+-]+$'
++    regex = r'\A[\w.@+-]+\Z'
+     message = _(
+         'Enter a valid username. This value may contain only English letters, '
+         'numbers, and @/./+/-/_ characters.'
+@@ -17,7 +17,7 @@ class ASCIIUsernameValidator(validators.RegexValidator):
+ 
+ @deconstructible
+ class UnicodeUsernameValidator(validators.RegexValidator):
+-    regex = r'^[\w.@+-]+$'
++    regex = r'\A[\w.@+-]+\Z'
+     message = _(
+         'Enter a valid username. This value may contain only letters, '
+         'numbers, and @/./+/-/_ characters.'
+```
+
+### Notes on testing
+
+The test file `tests/auth_tests/test_validators.py` was referenced but not found in the workspace listing I was given (though it appears in the repository file listing). Based on standard Django test conventions, the username validation tests would likely:
+
+1. Test valid usernames (alphanumeric plus `.`, `@`, `+`, `-`, `_`) pass validation.
+2. Test invalid usernames (containing spaces, slashes, etc.) raise `ValidationError`.
+
+To properly test this fix, the test suite should be augmented to include test cases with trailing newlines, e.g.:
+- `'trailingnewline\n'` should now **fail** validation (raise `ValidationError`).
+
+A corresponding test addition would look like adding `'trailingnewline\n'` to the list of invalid usernames in both the `ASCIIUsernameValidator` and `UnicodeUsernameValidator` test methods, asserting that `ValidationError` is raised.
+
+The regex change above correctly handles this: with `\A...\Z`, the string `"trailingnewline\n"` no longer matches because `\Z` does not match before a trailing newline, whereas `$` would have.

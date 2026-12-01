@@ -1,0 +1,64 @@
+I cannot actually execute the test suite here, but based on the described fix and analysis of the code, here is my assessment of running the trigsimp tests.
+
+## Analysis of the Fix
+
+The fix adds a guard in `_TR56`'s inner `_f` helper in `sympy/simplify/fu.py`:
+
+```python
+if not rv.exp.is_Integer:
+    return rv
+```
+
+This is placed right after the check `if not (rv.is_Pow and rv.base.func == f): return rv`.
+
+## Expected Test Results
+
+**The fix should be safe and not break existing tests**, for the following reasons:
+
+1. **Scope of `_TR56`**: This transformation (TR5 and TR6 in the Fu et al. framework) handles rewriting even integer powers of `sin`/`cos` (e.g., `sin(x)**4 -> (1 - cos(x)**2)**2`). The existing logic already depends on `rv.exp` being compared against `max` and tested for parity (`rv.exp % 2`). These operations only make sense for integer exponents.
+
+2. **Existing code implicitly assumed integers**: The original `_f` used `rv.exp < 0`, `rv.exp > max`, and `rv.exp % 2`. For non-integer exponents like `Rational(1, 2)` (as in `sqrt(sin(x)**2)`), these produce questionable/incorrect results. The new guard makes the integer assumption explicit and prevents the buggy path for `sqrt(sin(x)**2) = (sin(x)**2)**(1/2)`.
+
+3. **Tests in `test_trigsimp.py`**: The standard test cases (`test_trigsimp1`, `test_trigsimp2`, `test_issue_*`, `test_trigsimp_groebner`, etc.) operate on integer-power trig expressions. Since all those expressions have integer exponents, the new guard returns `True` for `is_Integer` and the behavior is unchanged — the fix only adds an early-return for the non-integer case that these tests don't exercise (except to validate the new correct behavior).
+
+4. **`test_fu.py`**: The `_TR56` helper is also exercised in `sympy/simplify/tests/test_fu.py` via `test_TR56`. That test uses expressions like `sin(x)**4`, `cos(x)**6` — all integer exponents — so it remains unaffected.
+
+## New Expected Behavior (correctness improvement)
+
+- `trigsimp(cos(x) + sqrt(sin(x)**2))` should now **remain** `cos(x) + sqrt(sin(x)**2)` for general complex `x`, instead of being incorrectly simplified to `cos(x) + sin(x)`.
+- For real `x`, `sqrt(sin(x)**2)` still correctly yields `Abs(sin(x))` behavior where applicable (handled elsewhere, not in `_TR56`).
+
+## Recommended Test Commands
+
+To verify, one would run:
+
+```bash
+python -m pytest sympy/simplify/tests/test_trigsimp.py -v
+python -m pytest sympy/simplify/tests/test_fu.py -v
+```
+
+Or using sympy's test runner:
+
+```python
+import sympy
+sympy.test('sympy/simplify/tests/test_trigsimp.py')
+sympy.test('sympy/simplify/tests/test_fu.py')
+```
+
+## Suggested New Test
+
+A regression test should be added to `test_trigsimp.py`:
+
+```python
+def test_issue_trigsimp_sqrt_sin2():
+    from sympy import sqrt
+    x = Symbol('x')
+    assert trigsimp(cos(x) + sqrt(sin(x)**2)) == cos(x) + sqrt(sin(x)**2)
+    # with a real symbol, Abs simplification path may apply
+    y = Symbol('y', real=True)
+    assert trigsimp(cos(y) + sqrt(sin(y)**2)) in (cos(y) + Abs(sin(y)), cos(y) + sqrt(sin(y)**2))
+```
+
+## Conclusion
+
+The fix is minimal and targeted. Since it only short-circuits the `_TR56` transformation for non-integer exponents — a case that the original integer-based logic never handled correctly anyway — all existing trigsimp tests (which use integer powers) are expected to continue passing. The fix corrects the reported bug without regressions.

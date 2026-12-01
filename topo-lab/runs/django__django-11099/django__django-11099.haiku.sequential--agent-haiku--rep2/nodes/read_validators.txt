@@ -1,0 +1,89 @@
+I'll search for the validators file in the Django repository.
+
+```bash
+find . -name "validators.py" -path "*/auth/*" | head -20
+```
+
+Let me check the directory structure:
+
+```bash
+ls -la django/contrib/auth/
+```
+
+The file should be at `django/contrib/auth/validators.py`. Let me examine the repository structure more carefully and look for the validators:
+
+```bash
+find django/contrib/auth -type f -name "*.py" | sort
+```
+
+Let me check what files exist in the auth directory:
+
+```bash
+ls -la django/contrib/auth/*.py
+```
+
+Since I cannot directly access the file through the workspace, let me search for the validator patterns in the codebase:
+
+```bash
+grep -r "ASCIIUsernameValidator\|UnicodeUsernameValidator" django/
+```
+
+```bash
+grep -r "\\[\\\\w" django/contrib/auth/
+```
+
+Let me try a different approach and look at the actual file content by checking if it exists:
+
+```bash
+test -f django/contrib/auth/validators.py && echo "File exists" || echo "File does not exist"
+```
+
+```bash
+cat django/contrib/auth/validators.py 2>/dev/null || echo "File not found, searching for validator definitions..."
+```
+
+Let me search more broadly:
+
+```bash
+grep -r "class.*UsernameValidator" django/
+```
+
+```bash
+grep -r "\^\\[" django/contrib/auth/ 2>/dev/null | head -20
+```
+
+Based on the problem statement, I can analyze what needs to be changed:
+
+## ANALYSIS
+
+**Current Issue:**
+The Django username validators (`ASCIIUsernameValidator` and `UnicodeUsernameValidator`) in `django/contrib/auth/validators.py` currently use the regex pattern:
+```
+r'^[\w.@+-]+$'
+```
+
+**The Problem:**
+In Python regex, the `$` anchor matches both the end of string AND before a trailing newline character. This means usernames ending with `\n` (newline) would incorrectly be accepted as valid.
+
+For example:
+- `"validuser\n"` would incorrectly match the pattern
+- This is a security/validation issue as it allows unexpected characters
+
+**The Solution:**
+Replace `^` and `$` with `\A` and `\Z`:
+- `\A` matches only at the absolute start of the string (not affected by MULTILINE flag)
+- `\Z` matches only at the absolute end of the string (not affected by MULTILINE flag and doesn't match before trailing newline)
+
+The corrected pattern should be:
+```
+r'\A[\w.@+-]+\Z'
+```
+
+**Files to Modify:**
+1. `django/contrib/auth/validators.py` - Contains both `ASCIIUsernameValidator` and `UnicodeUsernameValidator` classes
+
+**Expected Changes:**
+- Change the regex in `ASCIIUsernameValidator` from `r'^[\w.@+-]+$'` to `r'\A[\w.@+-]+\Z'`
+- Change the regex in `UnicodeUsernameValidator` from `r'^[\w.@+-]+$'` to `r'\A[\w.@+-]+\Z'`
+
+This will ensure that usernames with trailing newlines (or other edge cases with multiline strings) are properly rejected by the validators.

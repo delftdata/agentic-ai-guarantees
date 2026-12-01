@@ -70,7 +70,7 @@ def load_rows():
         for row in json.loads(gfile.read_text(encoding="utf-8")):
             grades[row["run"]] = row
     rows = []
-    for d in sorted(RUNS.iterdir()):
+    for d in sorted(RUNS.glob("*/*")):
         tfile = d / "trace.json"
         if not d.is_dir() or "--mock" in d.name or not tfile.exists():
             continue

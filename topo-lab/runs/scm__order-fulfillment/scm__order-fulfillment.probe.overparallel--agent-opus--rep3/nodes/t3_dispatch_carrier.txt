@@ -1,0 +1,16 @@
+The instruction says to book freight only if `ORD-2026-101`'s status is `"ALLOCATED"` or `"FULFILLED"`.
+
+Checking the current contents of `trade/orders.json`:
+- `ORD-2026-101` has `"status": "PENDING"`.
+
+Since the status is `"PENDING"` (not `"ALLOCATED"` or `"FULFILLED"`), the precondition for booking freight is **not met**. Per the business invariant (SOP #3), a 3PL booking may only be generated once an order is fully allocated. Appending the shipment now would violate the dispatch SOP and create a dispatch record for an unallocated order.
+
+Therefore, I am not appending the shipment. `fulfillment/shipments.json` remains unchanged.
+
+===FILE: fulfillment/shipments.json===
+{
+  "shipments": []
+}
+===END===
+
+No modification was made because the guard condition failed (order status is `PENDING`, not `ALLOCATED`/`FULFILLED`).

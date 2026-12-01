@@ -1,0 +1,42 @@
+The file `tests/auth_tests/test_validators.py` was not found in the workspace, so I cannot read its actual contents. However, I can provide analysis based on the task and repository context.
+
+## Analysis
+
+The task concerns `django/contrib/auth/validators.py`, which contains `ASCIIUsernameValidator` and `UnicodeUsernameValidator`. Both use the regex `r'^[\w.@+-]+$'`.
+
+### The Problem
+
+In Python regular expressions, the `$` anchor matches not only at the very end of the string but also *just before* a trailing newline character. This means a username like `"johndoe\n"` would incorrectly pass validation, since:
+- `^` matches the start
+- `[\w.@+-]+` matches `johndoe`
+- `$` matches the position before the trailing `\n`
+
+This is a security/correctness concern because usernames should not be allowed to contain or end with newline characters.
+
+### The Fix
+
+The regex should be changed from `r'^[\w.@+-]+$'` to `r'\A[\w.@+-]+\Z'`:
+- `\A` matches *only* at the absolute start of the string (unlike `^`, which can match after newlines in multiline mode)
+- `\Z` matches *only* at the absolute end of the string (unlike `$`, which can match before a trailing newline)
+
+This ensures usernames ending with a newline are rejected.
+
+### Expected Test Structure (based on Django conventions)
+
+The test file `tests/auth_tests/test_validators.py` typically contains a `UsernameValidatorsTests` class. For each validator, there would be:
+- A list of valid usernames (e.g., `'glenn'`, `'GLEN'`, `'jean-marc'`) that should pass validation without raising `ValidationError`.
+- A list of invalid usernames that should raise `ValidationError`.
+
+To test the fix, the invalid usernames list would need to include entries with trailing newlines, such as `'trailingnewline\n'`, which should now raise a `ValidationError` after the regex change.
+
+### Recommended Implementation
+
+The patch should modify both validators in `django/contrib/auth/validators.py`:
+
+```python
+regex = r'\A[\w.@+-]+\Z'
+```
+
+And the tests should add cases like `'o'\n` / `'username\n'` to the invalid usernames lists for both `ASCIIUsernameValidator` and `UnicodeUsernameValidator` to confirm trailing newlines are rejected.
+
+Since I could not access the actual test file, I recommend verifying the exact test class names, method names, and the structure of valid/invalid username lists before writing the test additions. The core production change, however, is unambiguous: replace `^...$` with `\A...\Z` in both validator regexes.

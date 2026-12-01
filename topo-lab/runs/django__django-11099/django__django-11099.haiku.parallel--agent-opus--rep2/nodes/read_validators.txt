@@ -1,0 +1,58 @@
+I don't have the file contents in my workspace, but based on the problem statement and Django's source at this commit, I can describe the current implementation.
+
+## Analysis
+
+The file `django/contrib/auth/validators.py` contains two username validator classes that validate usernames using regular expressions via the `@deconstructible` decorator (so they can be serialized in migrations).
+
+### Current contents
+
+```python
+import re
+
+from django.core import validators
+from django.utils.deconstruct import deconstructible
+from django.utils.translation import gettext_lazy as _
+
+
+@deconstructible
+class ASCIIUsernameValidator(validators.RegexValidator):
+    regex = r'^[\w.@+-]+$'
+    message = _(
+        'Enter a valid username. This value may contain only English letters, '
+        'numbers, and @/./+/-/_ characters.'
+    )
+    flags = re.ASCII
+
+
+@deconstructible
+class UnicodeUsernameValidator(validators.RegexValidator):
+    regex = r'^[\w.@+-]+$'
+    message = _(
+        'Enter a valid username. This value may contain only letters, '
+        'numbers, and @/./+/-/_ characters.'
+    )
+    flags = 0
+```
+
+### Key observations
+
+1. **Both validators use the regex `r'^[\w.@+-]+$'`**. This is the shared pattern of concern.
+
+2. **The `^` and `$` anchors are the problem.** In Python regular expressions, `$` matches at the end of the string *or* just before a trailing newline (`\n`) at the end of the string. This means a username like `"foobar\n"` passes validation because `$` matches the position before the trailing `\n`.
+
+3. **The character class `[\w.@+-]+`** is intended to permit only word characters (letters, digits, underscore), plus `.`, `@`, `+`, and `-`. The trailing-newline quirk undermines this intent.
+
+4. **The two validators differ only by:**
+   - `flags = re.ASCII` (ASCII variant restricts `\w` to ASCII letters/digits/underscore).
+   - `flags = 0` (Unicode variant allows `\w` to match Unicode word characters).
+   - Their user-facing `message` text ("English letters" vs. "letters").
+
+### The fix
+
+To reject trailing newlines, the regex should use `\A` (start of string) and `\Z` (end of string) anchors instead of `^` and `$`:
+
+```python
+regex = r'\A[\w.@+-]+\Z'
+```
+
+`\A` matches only at the very start of the string and `\Z` matches only at the very end of the string (with no trailing-newline exception), so `"foobar\n"` will correctly fail validation. This change needs to be applied to the `regex` attribute in **both** `ASCIIUsernameValidator` and `UnicodeUsernameValidator`.

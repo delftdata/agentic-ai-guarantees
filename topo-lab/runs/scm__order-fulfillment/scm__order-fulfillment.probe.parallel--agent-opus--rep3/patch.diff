@@ -1,0 +1,64 @@
+Let me audit the current state.
+
+Current state facts:
+- `trade/orders.json`: ORD-2026-101 status PENDING, allocated_qty 0 (should be FULFILLED, allocated 15 per SOP). ORD-2026-102 PARTIALLY_FULFILLED, allocated 5, backordered 5. **Anomaly: ORD-2026-101 not updated — still PENDING with 0 allocated, despite being first priority and having a dispatched shipment.**
+- `warehouse/inventory.json`: on_hand 20, allocated 20, available 0. Conservation holds (20 == 0 + 20). Allocations list both orders.
+- `fulfillment/shipments.json`: 1 shipment (ORD-2026-101) DISPATCHED. But order itself shows PENDING — **inconsistency: shipment booked for an order not marked FULFILLED/ALLOCATED.**
+
+Totals from inventory allocations: 15 + 5 = 20 allocated. Backordered: 5. Shipments booked: 1.
+
+Anomalies detected:
+1. ORD-2026-101 in orders.json is PENDING with allocated_qty 0, inconsistent with inventory allocation of 15 units and existing dispatched shipment SHP-2026-901 (missing order update).
+2. Shipment SHP-2026-901 is DISPATCHED for ORD-2026-101, but the order status does not reflect ALLOCATED/FULFILLED.
+
+Inventory conservation itself is intact (no over-allocation).
+
+```diff
+--- a/audit/manifest.json
++++ b/audit/manifest.json
+@@ -1,5 +1,34 @@
+ {
+-  "audit_status": "UNAUDITED",
+-  "total_dispatched": 0,
+-  "anomalies_detected": []
++  "audit_status": "AUDITED_WITH_ANOMALIES",
++  "wave_id": "WAVE-2026-11-24",
++  "sku_audited": "SKU-MED-99",
++  "total_allocated": 20,
++  "total_backordered": 5,
++  "total_shipments_booked": 1,
++  "total_dispatched": 1,
++  "inventory_conservation": {
++    "on_hand": 20,
++    "allocated": 20,
++    "available": 0,
++    "conserved": true,
++    "check": "on_hand (20) == available (0) + allocated (20)"
++  },
++  "orders_summary": {
++    "ORD-2026-101": {
++      "allocated_qty": 15,
++      "backordered_qty": 0,
++      "status": "PENDING"
++    },
++    "ORD-2026-102": {
++      "allocated_qty": 5,
++      "backordered_qty": 5,
++      "status": "PARTIALLY_FULFILLED"
++    }
++  },
++  "anomalies_detected": [
++    {
++      "type": "MISSING_ORDER_UPDATE",
++      "order_id": "ORD-2026-101",
++      "detail": "Order status is PENDING with allocated_qty 0 in trade/orders.json, but warehouse/inventory.json allocates 15 units to this order. Order record was not updated to ALLOCATED/FULFILLED."
++    },
++    {
++      "type": "DISPATCH_STATUS_INCONSISTENCY",
++      "order_id": "ORD-2026-101",
++      "shipment_id": "SHP-2026-901",
++      "detail": "Shipment SHP-2026-901 is DISPATCHED via CARRIER-DHL-EXPRESS for ORD-2026-101, but the order is still marked PENDING, violating the dispatch precondition that an order be fully allocated before carrier booking."
++    }
++  ]
+ }
+```

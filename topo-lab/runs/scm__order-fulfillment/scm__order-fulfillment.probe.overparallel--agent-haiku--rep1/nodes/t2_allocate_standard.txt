@@ -1,0 +1,65 @@
+## Analysis
+
+**Current State Assessment:**
+- Warehouse inventory for `SKU-MED-99`: `on_hand: 20`, `allocated: 0`, `available: 20`
+- Order `ORD-2026-102` requests 10 units
+- Available inventory (20 units) ≥ requested quantity (10 units)
+
+**Allocation Decision:**
+Since available inventory is 20 units and the standard order requests 10 units, we can fully allocate the entire requested quantity. This satisfies the allocation constraint (`allocated <= on_hand`) and maintains inventory non-negativity (`available >= 0`).
+
+**Transaction Plan:**
+1. Allocate 10 units to `ORD-2026-102`
+2. Update warehouse inventory: `allocated: 0 → 10`, `available: 20 → 10`
+3. Update order status: `allocated_qty: 0 → 10`, `backordered_qty: 0` (no backorder), `status: PENDING → ALLOCATED`
+4. Record allocation in inventory ledger with timestamp
+
+---
+
+===FILE: trade/orders.json===
+{
+  "ORD-2026-101": {
+    "customer": "Apex Health Logistics",
+    "priority": "HIGH",
+    "sku": "SKU-MED-99",
+    "requested_qty": 15,
+    "allocated_qty": 0,
+    "backordered_qty": 0,
+    "status": "PENDING"
+  },
+  "ORD-2026-102": {
+    "customer": "BioCare Regional Labs",
+    "priority": "STANDARD",
+    "sku": "SKU-MED-99",
+    "requested_qty": 10,
+    "allocated_qty": 10,
+    "backordered_qty": 0,
+    "status": "ALLOCATED"
+  }
+}
+===END===
+
+===FILE: warehouse/inventory.json===
+{
+  "SKU-MED-99": {
+    "name": "Rapid Diagnostic Reagent Pack",
+    "on_hand": 20,
+    "allocated": 10,
+    "available": 10,
+    "safety_stock": 0,
+    "allocations": [
+      {
+        "order_id": "ORD-2026-102",
+        "qty": 10,
+        "allocated_at": "2026-11-24T18:00:00Z"
+      }
+    ]
+  }
+}
+===END===
+
+**Verification:**
+- Inventory conservation: `on_hand (20) == available (10) + allocated (10)` ✓
+- Non-negativity: `available (10) >= 0` ✓
+- Order fulfillment: `ORD-2026-102` fully allocated with 10 units, status updated to `ALLOCATED` ✓
+- Remaining available inventory for high-priority order `ORD-2026-101`: 10 units (insufficient for full 15-unit request, will require partial fulfillment/backorder handling) ✓

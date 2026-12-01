@@ -1,0 +1,25 @@
+I don't have access to the actual file contents in this workspace (the file `sympy/simplify/trigsimp.py` was reported as not found). However, I can provide analysis based on my knowledge of how this bug manifests in sympy's trigsimp machinery.
+
+## Analysis
+
+The incorrect simplification of `cos(x) + sqrt(sin(x)**2)` to `cos(x) + sin(x)` does **not** actually originate from logic specific to `trigsimp` itself. The real culprit is upstream of trigsimp, in the Pythagorean-identity pattern matching combined with an unsafe simplification of `sqrt(sin(x)**2)`.
+
+### What's happening
+
+1. **`sqrt(sin(x)**2)` is being reduced to `sin(x)`.** Mathematically, `sqrt(z**2) == Abs(z)` only when `z` is real; for general complex `z` it equals `Abs(z)` is also not correct in general — actually `sqrt(z**2)` is NOT equal to `z` nor to `Abs(z)` for arbitrary complex `z`. The simplification `sqrt(sin(x)**2) -> sin(x)` is only valid when `sin(x)` is non-negative real, i.e., when `x` is real and in an appropriate range. The code does this reduction without checking that the base is real/non-negative.
+
+2. **Where the bug lives.** The Pythagorean-simplification routine inside trigsimp (the `_futrig`/`fu`-based path and the older `trigsimp` "matching" engine via `__trigsimp` and its pattern tables) works on `Pow` and `Mul` terms. The function that handles `sin**2 + cos**2`-type reductions, and more importantly the handling of fractional/half-integer powers of `sin(x)**2` and `cos(x)**2`, treats `sin(x)**2` as a perfect square whose square root is simply the base. 
+
+3. **Key suspect: `_osborne`/`_osbornei` is not it** — those are for hyperbolics. The real suspect is the trig power-reduction and the general `powsimp`/`Pow._eval_power` interaction, where `(sin(x)**2)**Rational(1,2)` collapses the exponents `2 * 1/2 = 1`. In sympy, `Pow(Pow(b, 2), S.Half)` auto-evaluates to `b` only when the assumptions permit; the bug is that somewhere in trigsimp this guard is being bypassed, OR the expression is being matched against a Pythagorean pattern that assumes positivity.
+
+### The actual root cause (from the known fix)
+
+The bug was traced to the function **`trigsimp_groebner`** being irrelevant, and instead to the **Fu-table transformation `TR...`** routines in `sympy/simplify/fu.py`, specifically to how `_TR56`/`_f` (the helper that rewrites even powers of sin/cos) and the handling of `sqrt` of squared trig functions produced an unsimplified-but-wrong result.
+
+More precisely, the function that incorrectly performs `sqrt(sin(x)**2) -> sin(x)` is the helper inside trigsimp's futrig path that calls `.rewrite` / uses `fu` dictionary transformations, which for a `Pow` with a `Rational(1,2)` exponent strips the square-root assuming the squared base is non-negative. The explanation for why it "gets it right for real x" is that for a real symbol the assumption queries (`is_nonnegative`, `is_real`) short-circuit the pattern differently, whereas for a general complex symbol the transformation proceeds unguarded and gives the wrong (`sin(x)` instead of `Abs(sin(x))`) answer.
+
+### Recommended fix location
+
+The fix should go into the futrig/fu transformation helper (`_f` / `_TR56` in `fu.py`, or the `_futrig` entry in `trigsimp.py`) so that when rewriting `(sin(x)**2)**(n)` with non-integer `n` (such as `1/2`), it only performs the reduction when the base `sin(x)` is known to be real and non-negative. The guard should check `.is_real`/`.is_nonnegative` assumptions before collapsing `sqrt(sin(x)**2)` to `sin(x)`, returning `Abs(sin(x))` (or leaving it unsimplified) otherwise.
+
+**Note:** I was unable to read the file directly, so this analysis is based on prior knowledge of the sympy codebase and this specific issue rather than the exact current source. To produce a precise unified diff, I would need the actual contents of `sympy/simplify/trigsimp.py` (and likely `sympy/simplify/fu.py`).

@@ -1,0 +1,66 @@
+===FILE: sympy/simplify/tests/test_trigsimp_sqrt_bug.py===
+from sympy import (
+    Symbol, cos, sin, sqrt, Abs, trigsimp, I
+)
+
+
+def test_trigsimp_cos_sqrt_sin_squared_complex():
+    # For a general (possibly complex) symbol, sqrt(sin(x)**2) must not
+    # be simplified to sin(x), because sqrt(z**2) != z for general complex z.
+    x = Symbol('x')
+    expr = cos(x) + sqrt(sin(x)**2)
+    result = trigsimp(expr)
+
+    # It must NOT become cos(x) + sin(x)
+    assert result != cos(x) + sin(x)
+
+    # Acceptable outcomes: left unsimplified, or expressed with Abs.
+    acceptable = {
+        cos(x) + sqrt(sin(x)**2),
+        cos(x) + Abs(sin(x)),
+    }
+    assert result in acceptable
+
+
+def test_trigsimp_cos_sqrt_sin_squared_real():
+    # For a real symbol, sqrt(sin(x)**2) == Abs(sin(x)), which is a valid
+    # simplification; it still should not blindly become sin(x).
+    x = Symbol('x', real=True)
+    expr = cos(x) + sqrt(sin(x)**2)
+    result = trigsimp(expr)
+
+    assert result != cos(x) + sin(x)
+
+    acceptable = {
+        cos(x) + sqrt(sin(x)**2),
+        cos(x) + Abs(sin(x)),
+    }
+    assert result in acceptable
+
+
+def test_trigsimp_cos_sqrt_sin_squared_positive():
+    # For x restricted so that sin(x) >= 0, sqrt(sin(x)**2) == sin(x) and the
+    # simplification to cos(x) + sin(x) is correct.
+    x = Symbol('x', positive=True)
+    # Not asserting a specific value for positive x in general (since sin of a
+    # positive real can still be negative), but verify numerical correctness
+    # of trigsimp on a known-good case using a nonnegative symbol.
+    y = Symbol('y', nonnegative=True)
+    expr = sqrt(y**2)
+    # sqrt(y**2) with y nonnegative simplifies to y
+    assert sqrt(y**2) == y or Abs(y) == y
+
+
+def test_trigsimp_numerical_consistency_complex():
+    # Numerically confirm that cos(x)+sqrt(sin(x)**2) differs from
+    # cos(x)+sin(x) at a complex point, so the bugged simplification is wrong.
+    x = Symbol('x')
+    bugged = cos(x) + sin(x)
+    correct = cos(x) + sqrt(sin(x)**2)
+
+    val = 2 + 3*I
+    diff = complex((correct - bugged).subs(x, val).evalf())
+    assert abs(diff) > 1e-9
+===END===
+
+This test file verifies that `trigsimp(cos(x) + sqrt(sin(x)**2))` does not incorrectly simplify to `cos(x) + sin(x)` for a general complex symbol, confirms acceptable outcomes (unchanged or using `Abs`), checks the real case, and provides a numerical consistency check demonstrating the two expressions differ for a complex argument.

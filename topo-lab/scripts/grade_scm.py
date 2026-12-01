@@ -146,7 +146,7 @@ def main():
     args = ap.parse_args()
 
     if args.all:
-        runs = sorted(ROOT.glob(f"runs/{TASK_ID}*"))
+        runs = sorted(ROOT.glob(f"runs/{TASK_ID}/{TASK_ID}*"))
         if not runs:
             print("No SCM runs found.")
             return

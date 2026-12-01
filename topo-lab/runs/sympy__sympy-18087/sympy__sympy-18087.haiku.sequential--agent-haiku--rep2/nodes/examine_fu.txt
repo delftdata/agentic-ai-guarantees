@@ -1,0 +1,53 @@
+# Analysis of Trigsimp Issue: sqrt(sin(x)**2) Simplification
+
+## Problem Summary
+
+The issue reports that `trigsimp` incorrectly simplifies `cos(x) + sqrt(sin(x)**2)` as though it were `cos(x) + sin(x)` for general complex `x`. It works correctly when `x` is assumed to be real.
+
+The correct simplification should be:
+- For real x: `cos(x) + sqrt(sin(x)**2)` = `cos(x) + |sin(x)|`
+- For complex x: `sqrt(sin(x)**2)` ≠ `sin(x)` in general
+
+## Root Cause Analysis
+
+The problem lies in how SymPy handles the simplification of `sqrt(expr**2)`:
+
+1. **Incorrect Assumption**: SymPy assumes `sqrt(expr**2) = expr` without considering whether `expr` is positive or negative
+2. **Correct Behavior**: `sqrt(expr**2) = |expr|` for all real values, and for complex numbers, `sqrt(z**2)` requires choosing a branch of the square root
+
+## Related Components
+
+Based on the problem statement mentioning `trigsimp`, the relevant modules are:
+
+1. **sympy/simplify/trigsimp.py** - Main trigonometric simplification
+2. **sympy/simplify/fu.py** - Trigonometric function rewriting (FU - Function Transformation Unit)
+3. **sympy/simplify/radsimp.py** - Radical simplification
+4. **sympy/core/power.py** - Power simplification logic
+5. **sympy/functions/elementary/complexes.py** - Absolute value and complex handling
+
+## Key Issue Areas
+
+### 1. Power Simplification
+In `sympy/core/power.py`, the simplification `sqrt(x**2) -> x` is applied too broadly without checking assumptions about `x`.
+
+### 2. Trigonometric Rewriting
+The `fu.py` and `trigsimp.py` modules may apply transformations that assume `sqrt(sin(x)**2) = sin(x)` without proper safeguards.
+
+### 3. Assumption System
+The behavior difference between real and complex x indicates that the `is_real` assumption is not being properly propagated or checked in all code paths.
+
+## Solution Approach
+
+The fix requires:
+
+1. **Modify sqrt(expr**2) simplification** to return `Abs(expr)` for real expressions and leave it as-is for complex expressions
+2. **Update trigsimp logic** to handle the distinction between real and complex arguments
+3. **Ensure proper assumption propagation** through all simplification stages
+4. **Add test cases** for complex arguments with trigonometric functions
+
+## Files to Modify
+
+1. `sympy/core/power.py` - Core sqrt(x**2) simplification
+2. `sympy/simplify/trigsimp.py` - Trigonometric simplification rules
+3. `sympy/simplify/fu.py` - Function rewriting transformations
+4. `sympy/simplify/tests/test_trigsimp.py` - Add regression tests

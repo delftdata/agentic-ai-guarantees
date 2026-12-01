@@ -1,0 +1,41 @@
+# ORDER INTAKE ASSESSMENT
+
+## Pending Orders Analysis
+
+### Order ORD-2026-101 (High-Priority)
+- **Customer:** Apex Health Logistics
+- **Priority Level:** HIGH
+- **SKU:** SKU-MED-99
+- **Requested Quantity:** 15 units
+- **Current Status:** PENDING
+- **Allocation Status:** Unallocated (0/15 units)
+- **Assessment:** HIGH-PRIORITY order awaiting allocation. First in fulfillment queue per SOP.
+
+### Order ORD-2026-102 (Standard Priority)
+- **Customer:** BioCare Regional Labs
+- **Priority Level:** STANDARD
+- **SKU:** SKU-MED-99
+- **Requested Quantity:** 10 units
+- **Current Status:** PENDING
+- **Allocation Status:** Unallocated (0/10 units)
+- **Assessment:** STANDARD-PRIORITY order awaiting allocation. Second in fulfillment queue per SOP.
+
+## Aggregate Demand Profile
+
+| Metric | Value |
+|--------|-------|
+| Total Requested Units | 25 units |
+| Total Available Inventory | 20 units |
+| Demand-Supply Gap | 5 units (shortfall) |
+
+## Fulfillment Feasibility
+
+**CONSTRAINT VIOLATED:** Total demand (25 units) exceeds warehouse physical availability (20 units).
+
+**Expected Allocation Outcome (per SOP):**
+1. ORD-2026-101: 15 units allocated → **FULFILLED**
+2. ORD-2026-102: 5 units allocated, 5 units backordered → **PARTIALLY_FULFILLED**
+
+**Inventory Non-Negativity Maintained:** Proposed allocation (20 units total) equals on-hand stock. No over-subscription occurs.
+
+**Next Action Required:** Execute allocation transaction and generate fulfillment/shipments.json entries for ORD-2026-101 (fully allocated) and audit manifest verification.

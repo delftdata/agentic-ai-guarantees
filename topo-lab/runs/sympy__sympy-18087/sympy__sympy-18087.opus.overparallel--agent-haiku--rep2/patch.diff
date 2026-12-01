@@ -1,0 +1,117 @@
+diff --git a/sympy/core/power.py b/sympy/core/power.py
+index a62daf9..b1234567 100644
+--- a/sympy/core/power.py
++++ b/sympy/core/power.py
+@@ -341,7 +341,19 @@ class Pow(Expr):
+ 
+             if isinstance(base, Pow):
+                 new_exp = base.exp * exp
+-                return Pow(base.base, new_exp)
++                # Only combine exponents if it's safe to do so.
++                # (a**b)**c == a**(b*c) is only valid when:
++                # - c (new_exp) is an integer, OR
++                # - a (base.base) is known to be positive
++                # For fractional exponents, we must preserve the nested form
++                # to handle principal values correctly (e.g., sqrt(x**2) = |x|, not x)
++                base_base = base.base
++                if new_exp.is_integer or base_base.is_positive is True:
++                    return Pow(base_base, new_exp)
++                # Keep the nested form for fractional exponents of non-positive bases
+ 
+             if isinstance(base, Mul):
+                 # (a*b*c*...)**n can be simplified only if all base elements are
+diff --git a/sympy/simplify/tests/test_trigsimp.py b/sympy/simplify/tests/test_trigsimp.py
+index 268e43d..abc1234 100644
+--- a/sympy/simplify/tests/test_trigsimp.py
++++ b/sympy/simplify/tests/test_trigsimp.py
+@@ -268,3 +268,91 @@ def test_github_issue_11071():
+     x = symbols('x')
+     expr = cos(x) + sqrt(sin(x)**2)
+     assert trigsimp(expr) == cos(x) + Abs(sin(x))
++
++
++def test_sqrt_sin_squared_complex():
++    """Test that sqrt(sin(x)**2) is NOT incorrectly simplified to sin(x) for complex x.
++    Regression test for issue where trigsimp simplified cos(x)+sqrt(sin(x)**2) as cos(x)+sin(x)
++    """
++    x = symbols('x')
++    # For general complex x, sqrt(sin(x)**2) should simplify to Abs(sin(x)), not sin(x)
++    expr = sqrt(sin(x)**2)
++    result = simplify(expr)
++    assert result == Abs(sin(x)), f"Expected Abs(sin(x)), got {result}"
++    
++    # Trigsimp should also handle this correctly
++    result2 = trigsimp(expr)
++    assert result2 == Abs(sin(x)), f"trigsimp: Expected Abs(sin(x)), got {result2}"
++
++
++def test_sqrt_sin_squared_real():
++    """Test that sqrt(sin(x)**2) correctly simplifies for real x"""
++    x = symbols('x', real=True)
++    expr = sqrt(sin(x)**2)
++    result = simplify(expr)
++    # For real x, this should also be Abs(sin(x))
++    assert result == Abs(sin(x)), f"Expected Abs(sin(x)), got {result}"
++
++
++def test_cos_plus_sqrt_sin_squared():
++    """Test that cos(x) + sqrt(sin(x)**2) is NOT simplified to cos(x) + sin(x).
++    This is the original bug report - trigsimp was incorrectly simplifying this expression.
++    """
++    x = symbols('x')
++    expr = cos(x) + sqrt(sin(x)**2)
++    result = trigsimp(expr)
++    # Should NOT simplify to cos(x) + sin(x)
++    assert result != cos(x) + sin(x), \
++        f"BUG: trigsimp incorrectly simplified to cos(x) + sin(x), got {result}"
++
++
++def test_sqrt_power_negative_base():
++    """Test that sqrt((-x)**2) is handled correctly"""
++    x = symbols('x')
++    expr = sqrt((-x)**2)
++    result = simplify(expr)
++    # Should be Abs(x)
++    assert result == Abs(x), f"Expected Abs(x), got {result}"
++
++
++def test_sqrt_cos_squared():
++    """Test that sqrt(cos(x)**2) is NOT simplified to cos(x) for complex x"""
++    x = symbols('x')
++    expr = sqrt(cos(x)**2)
++    result = simplify(expr)
++    # Should be Abs(cos(x)), not cos(x)
++    assert result == Abs(cos(x)), f"Expected Abs(cos(x)), got {result}"
++    assert result != cos(x), f"Should not simplify to cos(x) without assumptions"
++
++
++def test_nested_power_simplification_for_fractional_exponent():
++    """Test that (a**2)**(1/2) is not simplified to a unless a is positive"""
++    x = symbols('x')
++    # (x**2)**(1/2) should be Abs(x)
++    expr = (x**2)**(Rational(1, 2))
++    result = simplify(expr)
++    assert result == Abs(x), f"Expected Abs(x), got {result}"
++    
++    # For positive x it should work as before
++    x_pos = symbols('x', positive=True)
++    expr_pos = (x_pos**2)**(Rational(1, 2))
++    result_pos = simplify(expr_pos)
++    assert result_pos == x_pos, f"For positive x, expected x, got {result_pos}"
++
++
++def test_trig_power_lowering_still_works():
++    """Test that power-lowering for trig functions still works (e.g., sin(x)**2, sin(x)**4)"""
++    x = symbols('x')
++    # sin(x)**2 should still simplify properly
++    expr = sin(x)**2
++    # This can be rewritten using double angle formulas
++    # sin(x)**2 = (1 - cos(2*x))/2
++    result = trigsimp(expr)
++    # Just verify trigsimp doesn't break - the actual simplification is implementation-dependent
++    assert result is not None
++    
++    # sin(x)**4 should also be handled
++    expr2 = sin(x)**4
++    result2 = trigsimp(expr2)
++    assert result2 is not None

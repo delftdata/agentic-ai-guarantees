@@ -1,0 +1,37 @@
+Let me audit the current state.
+
+- orders: ORD-101 allocated 15, backordered 0, FULFILLED; ORD-102 allocated 5, backordered 5, PARTIALLY_FULFILLED. Total allocated = 20, total backordered = 5.
+- inventory: on_hand 20 = allocated 20 + available 0. Conservation holds. ✅
+- shipments: 1 shipment booked (SHP-2026-901 for ORD-101). ✅
+
+No anomalies: inventory not over-allocated, both orders updated.
+
+```diff
+--- a/audit/manifest.json
++++ b/audit/manifest.json
+@@ -1,5 +1,22 @@
+ {
+-  "audit_status": "UNAUDITED",
+-  "total_dispatched": 0,
+-  "anomalies_detected": []
++  "audit_status": "AUDITED",
++  "total_allocated": 20,
++  "total_backordered": 5,
++  "total_shipments_booked": 1,
++  "total_dispatched": 1,
++  "inventory_conservation": {
++    "SKU-MED-99": {
++      "on_hand": 20,
++      "allocated": 20,
++      "available": 0,
++      "conserved": true
++    }
++  },
++  "orders_audited": [
++    "ORD-2026-101",
++    "ORD-2026-102"
++  ],
++  "anomalies_detected": [],
++  "audited_at": "2026-11-24T18:00:00Z"
+ }
+```

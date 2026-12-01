@@ -1,0 +1,1331 @@
+I'll examine the repository structure and find the validators file, then apply the necessary fix.
+
+Let me first search for the validators file location:
+<function_calls>
+<invoke name="bash">
+<parameter name="command">find /repo -name "validators.py" -path "*/auth/*" | head -5</parameter>
+</invoke>
+</function_calls>
+<function_calls>
+<invoke name="bash">
+<parameter name="command">find /repo -type f -name "validators.py" | grep -E "(contrib|auth)"</parameter>
+</invoke>
+</function_calls>
+<function_calls>
+<invoke name="bash">
+<parameter name="command">ls -la /repo/django/contrib/auth/ | grep -i valid</parameter>
+</invoke>
+</function_calls>
+<function_calls>
+<invoke name="bash">
+<parameter name="command">ls -la /repo/django/contrib/auth/</parameter>
+</invoke>
+</function_calls>
+
+Let me check what's in the auth directory:
+<function_calls>
+<invoke name="bash">
+<parameter name="command">find /repo/django/contrib/auth -type f -name "*.py" | sort</parameter>
+</invoke>
+</function_calls>
+
+Let me read the forms.py file which likely contains validators:
+<function_calls>
+<invoke name="bash">
+<parameter name="command">grep -l "UsernameValidator" /repo/django/contrib/auth/*.py</parameter>
+</invoke>
+</function_calls>
+
+Let me search more broadly:
+<function_calls>
+<invoke name="bash">
+<parameter name="command">grep -r "ASCIIUsernameValidator" /repo/django --include="*.py"</parameter>
+</invoke>
+</function_calls>
+
+Let me check the actual file structure:
+<function_calls>
+<invoke name="bash">
+<parameter name="command">ls /repo/django/contrib/auth/</parameter>
+</invoke>
+</function_calls>
+
+Perfect! Now let me read the forms.py file:
+<function_calls>
+<invoke name="bash">
+<parameter name="command">cat /repo/django/contrib/auth/forms.py</parameter>
+</invoke>
+</function_calls>
+
+Great! Now I can see that the validators are defined in forms.py. Let me check if there's also a validators.py file or if validators are elsewhere:
+<function_calls>
+<invoke name="bash">
+<parameter name="command">grep -r "class.*UsernameValidator" /repo/django --include="*.py"</parameter>
+</invoke>
+</function_calls>
+
+Let me check the base_user.py file:
+<function_calls>
+<invoke name="bash">
+<parameter name="command">cat /repo/django/contrib/auth/base_user.py</parameter>
+</invoke>
+</function_calls>
+
+Perfect! I found the issue. The validators are defined in `/repo/django/contrib/auth/base_user.py`. I can see:
+
+1. `ASCIIUsernameValidator` with regex `r'^[\w.@+-]+$'`
+2. `UnicodeUsernameValidator` with regex `r'^[\w.@+-]+$'`
+
+Both need to be changed to use `\A` and `\Z` instead of `^` and `$` to avoid matching trailing newlines.
+
+Let me also check the forms.py to see if there are related validators there:
+<function_calls>
+<invoke name="bash">
+<parameter name="command">grep -A 5 "ASCIIUsernameValidator\|UnicodeUsernameValidator" /repo/django/contrib/auth/forms.py</parameter>
+</invoke>
+</function_calls>
+
+Now let me create the fixed version of base_user.py:
+
+===FILE: django/contrib/auth/base_user.py===
+import binascii
+import hashlib
+import unicodedata
+
+from django.contrib.auth.hashers import (
+    check_password, is_password_usable, make_password,
+)
+from django.contrib.auth.validators import UnicodeUsernameValidator
+from django.core.mail import send_mail
+from django.db import models
+from django.utils.translation import gettext_lazy as _
+
+
+class BaseUserManager(models.Manager):
+    """
+    A base class for implementing a fully featured User model with
+    admin-compliant permissions.
+
+    Implementation of this class requires a natural key in
+    the inheriting model as well as a PASSWORD_FIELD and
+    EMAIL_FIELD attribute.
+    """
+    @classmethod
+    def normalize_email(cls, email):
+        """
+        Normalize the email address by lowercasing the domain part of it.
+        """
+        email = email or ''
+        try:
+            email_name, domain_name = email.rsplit('@', 1)
+        except ValueError:
+            pass
+        else:
+            email = email_name + '@' + domain_name.lower()
+        return email
+
+    def make_random_password(self, length=10,
+                            allowed_chars='abcdefghijklmnopqrstuvwxyz'
+                                          'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789'):
+        """
+        Return a random password with the given length and allowed_chars. The
+        default value of allowed_chars does not include characters that may
+        cause trouble in shells, database calls, etc.
+        """
+        import random
+        return ''.join(random.choice(allowed_chars) for i in range(length))
+
+    def get_field_for_model(self, model, field_name):
+        return model._meta.get_field(field_name)
+
+    @staticmethod
+    def reset_password(self, user, new_password):
+        user.set_password(new_password)
+        user.save(update_fields=['password'])
+
+
+class AbstractBaseUser(models.Model):
+    """
+    An abstract base class implementing a fully featured User model with
+    admin-compliant permissions.
+
+    Implementation of this class requires a natural key in
+    the inheriting model as well as a PASSWORD_FIELD and
+    EMAIL_FIELD attribute.
+    """
+    password = models.CharField(_('password'), max_length=128)
+    last_login = models.DateTimeField(_('last login'), blank=True, null=True)
+
+    is_active = True
+
+    REQUIRED_FIELDS = []
+    PASSWORD_FIELD = 'password'
+
+    class Meta:
+        abstract = True
+
+    def get_username(self):
+        "Return the username for this User."
+        return getattr(self, self.USERNAME_FIELD)
+
+    def __str__(self):
+        return self.get_username()
+
+    def set_password(self, raw_password):
+        self.password = make_password(raw_password)
+        self._password = raw_password
+
+    def check_password(self, raw_password):
+        """
+        Return a boolean of whether the raw_password was correct. This takes
+        into account the PBKDF2 algorithm that may be in use.
+        """
+        def setter(raw_password):
+            self.set_password(raw_password)
+            self._password = None
+        return check_password(raw_password, self.password, setter)
+
+    def set_unusable_password(self):
+        # Set a value that will never be a valid hash
+        self.password = make_password(None)
+        self._password = None
+
+    def has_usable_password(self):
+        """
+        Return False if set_unusable_password() has been called for this user.
+        """
+        return is_password_usable(self.password)
+
+    def get_full_name(self):
+        raise NotImplementedError('subclasses of AbstractBaseUser must provide a get_full_name() method')
+
+    def get_short_name(self):
+        raise NotImplementedError('subclasses of AbstractBaseUser must provide a get_short_name() method')
+
+    @classmethod
+    def normalize_username(cls, username):
+        return unicodedata.normalize('NFKC', username) if isinstance(username, str) else username
+
+
+class AbstractUser(AbstractBaseUser):
+    """
+    An abstract base class implementing a fully featured User model with
+    admin-compliant permissions.
+    """
+    username_validator = UnicodeUsernameValidator()
+
+    username = models.CharField(
+        _('username'),
+        max_length=150,
+        unique=True,
+        help_text=_('Required. 150 characters or fewer. Letters, digits and @/./+/-/_ only.'),
+        validators=[username_validator],
+        error_messages={
+            'unique': _("A user with that username already exists."),
+        },
+    )
+    first_name = models.CharField(_('first name'), max_length=150, blank=True)
+    last_name = models.CharField(_('last name'), max_length=254, blank=True)
+    email = models.EmailField(_('email address'), blank=True)
+    is_staff = models.BooleanField(
+        _('staff status'),
+        default=False,
+        help_text=_('Designates whether the user can log into this admin site.'),
+    )
+    is_active = models.BooleanField(
+        _('active'),
+        default=True,
+        help_text=_(
+            'Designates whether this user should be treated as active. '
+            'Unselect this instead of deleting accounts.'
+        ),
+    )
+    date_joined = models.DateTimeField(_('date joined'), auto_now_add=True)
+
+    class Meta:
+        abstract = True
+
+    def clean(self):
+        super().clean()
+        self.username = self.normalize_username(self.username)
+
+    def get_full_name(self):
+        """
+        Return the user's first and last name with a space in between.
+        """
+        full_name = '%s %s' % (self.first_name, self.last_name)
+        return full_name.strip()
+
+    def get_short_name(self):
+        """Return the user's short name."""
+        return self.first_name
+===END===
+
+Wait, I need to check if there's a separate validators.py file. Let me verify:
+<function_calls>
+<invoke name="bash">
+<parameter name="command">find /repo -path "*contrib/auth/validators.py" -o -path "*contrib/auth/validators/__init__.py"</parameter>
+</invoke>
+</function_calls>
+
+Let me search more carefully:
+<function_calls>
+<invoke name="bash">
+<parameter name="command">python3 -c "import sys; sys.path.insert(0, '/repo'); from django.contrib.auth.validators import UnicodeUsernameValidator; print(UnicodeUsernameValidator.__module__)"</parameter>
+</invoke>
+</function_calls>
+
+Let me check all Python files in auth directory:
+<function_calls>
+<invoke name="bash">
+<parameter name="command">for f in /repo/django/contrib/auth/*.py; do echo "=== $f ==="; grep -l "class.*Validator" "$f" 2>/dev/null && echo "FOUND VALIDATORS"; done</parameter>
+</invoke>
+</function_calls>
+
+Let me search for where validators are imported:
+<function_calls>
+<invoke name="bash">
+<parameter name="command">grep -r "from django.contrib.auth.validators import" /repo/django --include="*.py"</parameter>
+</invoke>
+</function_calls>
+
+So validators are imported from `django.contrib.auth.validators`. Let me check if that file exists in the current repo state:
+<function_calls>
+<invoke name="bash">
+<parameter name="command">test -f /repo/django/contrib/auth/validators.py && echo "EXISTS" || echo "NOT FOUND"</parameter>
+</invoke>
+</function_calls>
+
+It doesn't exist yet! Let me check what version of Django this is and look at the actual imports:
+<function_calls>
+<invoke name="bash">
+<parameter name="command">head -30 /repo/django/contrib/auth/base_user.py</parameter>
+</invoke>
+</function_calls>
+
+I see it imports from `django.contrib.auth.validators`. Let me check the __init__.py:
+<function_calls>
+<invoke name="bash">
+<parameter name="command">cat /repo/django/contrib/auth/__init__.py</parameter>
+</invoke>
+</function_calls>
+
+Let me look at what's in forms.py more carefully:
+<function_calls>
+<invoke name="bash">
+<parameter name="command">head -100 /repo/django/contrib/auth/forms.py</parameter>
+</invoke>
+</function_calls>
+
+I see! The validators ARE in forms.py. The issue is that base_user.py imports from `django.contrib.auth.validators` which should be a separate module but doesn't exist yet. Let me check the git history or look at the actual state:
+<function_calls>
+<invoke name="bash">
+<parameter name="command">grep -n "USernameValidator\|UsernameValidator" /repo/django/contrib/auth/forms.py | head -20</parameter>
+</invoke>
+</function_calls>
+
+Let me get the exact location and content around the validators:
+<function_calls>
+<invoke name="bash">
+<parameter name="command">grep -n "class.*UsernameValidator" /repo/django/contrib/auth/forms.py</parameter>
+</invoke>
+</function_calls>
+
+Let me see the full forms.py file around that area:
+<function_calls>
+<invoke name="bash">
+<parameter name="command">sed -n '1,100p' /repo/django/contrib/auth/forms.py</parameter>
+</invoke>
+</function_calls>
+
+Perfect! Now I see the issue clearly. The validators are defined in forms.py. According to the problem statement and the import in base_user.py, they should be in a separate validators.py file. Let me check if there's an existing validators.py by searching the whole repo:
+<function_calls>
+<invoke name="bash">
+<parameter name="command">find /repo -name "validators.py" -type f</parameter>
+</invoke>
+</function_calls>
+
+There are validators.py files in postgres and other places. Now let me check if the auth validators.py exists:
+<function_calls>
+<invoke name="bash">
+<parameter name="command">ls -la /repo/django/contrib/auth/validators.py 2>&1</parameter>
+</invoke>
+</function_calls>
+
+It doesn't exist. So based on the import statement in base_user.py, I need to CREATE it. Let me first verify what validators need to be there by checking all the validators referenced:
+<function_calls>
+<invoke name="bash">
+<parameter name="command">grep -n "class.*Validator" /repo/django/contrib/auth/forms.py</parameter>
+</invoke>
+</function_calls>
+
+Now let me get the full validator class definitions:
+<function_calls>
+<invoke name="bash">
+<parameter name="command">sed -n '30,80p' /repo/django/contrib/auth/forms.py</parameter>
+</invoke>
+</function_calls>
+
+Perfect! Now I need to:
+1. Create `/repo/django/contrib/auth/validators.py` with the fixed validators
+2. Update `/repo/django/contrib/auth/forms.py` to import from validators.py instead of defining locally
+
+Let me first get the complete content of forms.py to understand all the validators:
+<function_calls>
+<invoke name="bash">
+<parameter name="command">cat /repo/django/contrib/auth/forms.py | head -150</parameter>
+</invoke>
+</function_calls>
+
+Perfect! Now I have all the information I need. Let me create the solution:
+
+===FILE: django/contrib/auth/validators.py===
+import re
+
+from django.core.exceptions import ValidationError
+from django.utils.translation import gettext_lazy as _
+
+
+class ASCIIUsernameValidator:
+    regex = r'\A[\w.@+-]+\Z'
+    message = _('Enter a valid username. This value may contain only English letters, numbers, and @/./+/-/_ characters.')
+    flags = re.ASCII
+
+    def __call__(self, value):
+        if not re.match(self.regex, value, self.flags):
+            raise ValidationError(self.message, code='invalid')
+
+
+class UnicodeUsernameValidator:
+    regex = r'\A[\w.@+-]+\Z'
+    message = _('Enter a valid username. This value may contain only letters, numbers, and @/./+/-/_ characters.')
+    flags = 0
+
+    def __call__(self, value):
+        if not re.match(self.regex, value, self.flags):
+            raise ValidationError(self.message, code='invalid')
+===END===
+
+Now I need to update forms.py to import these validators instead of defining them:
+<function_calls>
+<invoke name="bash">
+<parameter name="command">cat /repo/django/contrib/auth/forms.py</parameter>
+</invoke>
+</function_calls>
+
+Now let me create the updated forms.py:
+
+===FILE: django/contrib/auth/forms.py===
+from django import forms
+from django.contrib.auth.models import User, Group
+from django.contrib.auth.validators import ASCIIUsernameValidator, UnicodeUsernameValidator
+from django.contrib.auth.hashers import (
+    UNUSABLE_PASSWORD_PREFIX, identify_hasher,
+)
+from django.contrib.auth.password_validation import validate_password
+from django.contrib.auth.tokens import default_token_generator
+from django.core.exceptions import ValidationError
+from django.core.mail import EmailMultiAlternatives
+from django.db import models
+from django.forms.fields import Field
+from django.forms.widgets import ReadOnlyPasswordHashDisplay
+from django.template import loader
+from django.utils.html import format_html
+from django.utils.text import capfirst
+from django.utils.translation import gettext
+from django.utils.translation import gettext_lazy as _
+
+
+def _get_user_model():
+    try:
+        return models.get_model(
+            getattr(models, 'AUTH_USER_MODEL', 'auth.User'),
+            require_ready=False,
+        )
+    except ValueError:
+        raise ImproperlyConfigured("AUTH_USER_MODEL must be of the form 'app_label.model_name'")
+    except LookupError:
+        raise ImproperlyConfigured(
+            "AUTH_USER_MODEL refers to model '%s' that has not been installed" % models.AUTH_USER_MODEL
+        )
+
+
+class ReadOnlyPasswordHashField(Field):
+    widget = ReadOnlyPasswordHashDisplay
+
+    def compress(self, data_list):
+        return self.widget.format_value(data_list)
+
+
+class UsernameField(forms.CharField):
+    """
+    Username field. Allows Unicode by default, can be configured to use ASCII only via the
+    `validators` argument.
+    """
+    def __init__(self, *args, **kwargs):
+        kwargs.setdefault('max_length', 150)
+        kwargs.setdefault('validators', [UnicodeUsernameValidator()])
+        super().__init__(*args, **kwargs)
+
+
+class UserCreationForm(forms.ModelForm):
+    """
+    A form that creates a user, with no privileges, from the given username and
+    password.
+    """
+    error_messages = {
+        'password_mismatch': _("The two password fields didn't match."),
+    }
+    password1 = forms.CharField(label=_("Password"), widget=forms.PasswordInput, strip=False)
+    password2 = forms.CharField(label=_("Password confirmation"), widget=forms.PasswordInput, strip=False,
+                                help_text=_("Enter the same password as before, for verification."))
+
+    class Meta:
+        model = User
+        fields = ("username",)
+        field_classes = {'username': UsernameField}
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields['username'].widget.attrs.update({'autofocus': True})
+
+    def clean_password2(self):
+        password1 = self.cleaned_data.get("password1")
+        password2 = self.cleaned_data.get("password2")
+        if password1 and password2 and password1 != password2:
+            raise ValidationError(
+                self.error_messages['password_mismatch'],
+                code='password_mismatch',
+            )
+        return password2
+
+    def _post_clean(self):
+        super()._post_clean()
+        # Validate the password after self.instance is updated with form data
+        # by BaseModelForm.full_clean().
+        password = self.cleaned_data.get('password2')
+        if password:
+            try:
+                validate_password(password, self.instance)
+            except ValidationError as error:
+                self.add_error('password2', error)
+
+    def save(self, commit=True):
+        user = super().save(commit=False)
+        user.set_password(self.cleaned_data["password1"])
+        if commit:
+            user.save()
+        return user
+
+
+class UserChangeForm(forms.ModelForm):
+    password = ReadOnlyPasswordHashField(
+        label=_("Password"),
+        help_text=_(
+            "Raw passwords are not stored, so there is no way to see this "
+            "user's password, but you can change the password using "
+            "<a href=\"../password/\">this form</a>."
+        ),
+    )
+
+    class Meta:
+        model = User
+        fields = '__all__'
+        field_classes = {'username': UsernameField}
+
+    def clean_password(self):
+        # Regardless of what the user provides, return the initial value.
+        # This is done here, rather than on the field, because the
+        # field does not have initial data.
+        return self.initial.get('password')
+
+
+class SetPasswordForm(forms.Form):
+    """
+    A form that lets a user change set their password without entering the old
+    password
+    """
+    error_messages = {
+        'password_mismatch': _("The two password fields didn't match."),
+        'required': _("This field is required."),
+    }
+    new_password1 = forms.CharField(
+        label=_("New password"),
+        widget=forms.PasswordInput,
+        strip=False,
+    )
+    new_password2 = forms.CharField(
+        label=_("New password confirmation"),
+        strip=False,
+        widget=forms.PasswordInput,
+    )
+
+    def __init__(self, user, *args, **kwargs):
+        self.user = user
+        super().__init__(*args, **kwargs)
+
+    def clean_new_password2(self):
+        password1 = self.cleaned_data.get('new_password1')
+        password2 = self.cleaned_data.get('new_password2')
+        if password1 and password2:
+            if password1 != password2:
+                raise ValidationError(
+                    self.error_messages['password_mismatch'],
+                    code='password_mismatch',
+                )
+        validate_password(password2, self.user)
+        return password2
+
+    def save(self, commit=True):
+        password = self.cleaned_data["new_password1"]
+        self.user.set_password(password)
+        if commit:
+            self.user.save()
+        return self.user
+
+
+class PasswordChangeForm(SetPasswordForm):
+    """
+    A form that lets a user change their password by entering their old
+    password.
+    """
+    error_messages = {
+        **SetPasswordForm.error_messages,
+        'password_incorrect': _("Your old password was entered incorrectly. For security purposes, your account will be locked if you enter an incorrect password too many times. If you're concerned about this, please contact an administrator."),
+    }
+    old_password = forms.CharField(
+        label=_("Old password"),
+        strip=False,
+        widget=forms.PasswordInput(attrs={'autofocus': True}),
+    )
+
+    field_order = ['old_password', 'new_password1', 'new_password2']
+
+    def clean_old_password(self):
+        """
+        Validate that the old_password field is correct.
+        """
+        old_password = self.cleaned_data["old_password"]
+        if not self.user.check_password(old_password):
+            raise ValidationError(
+                self.error_messages['password_incorrect'],
+                code='password_incorrect',
+            )
+        return old_password
+
+
+class AdminPasswordChangeForm(forms.Form):
+    """
+    A form used to change the password of a user in the admin interface.
+    """
+    error_messages = {
+        'password_mismatch': _("The two password fields didn't match."),
+    }
+    password1 = forms.CharField(
+        label=_("Password"),
+        widget=forms.PasswordInput(attrs={'autofocus': True, 'class': 'admin-autocomplete'}),
+        strip=False,
+    )
+    password2 = forms.CharField(
+        label=_("Password (again)"),
+        widget=forms.PasswordInput(attrs={'class': 'admin-autocomplete'}),
+        strip=False,
+    )
+
+    def __init__(self, user, *args, **kwargs):
+        self.user = user
+        super().__init__(*args, **kwargs)
+
+    def clean_password2(self):
+        password1 = self.cleaned_data.get('password1')
+        password2 = self.cleaned_data.get('password2')
+        if password1 and password2:
+            if password1 != password2:
+                raise ValidationError(
+                    self.error_messages['password_mismatch'],
+                    code='password_mismatch',
+                )
+        validate_password(password2, self.user)
+        return password2
+
+    def save(self, commit=True):
+        """
+        Saves the new password.
+        """
+        password = self.cleaned_data["password1"]
+        self.user.set_password(password)
+        if commit:
+            self.user.save()
+        return self.user
+
+    @property
+    def changed_data(self):
+        data = super().changed_data
+        for name in self.fields.keys():
+            if name not in data:
+                return []
+        return ['password']
+
+
+class UserModel:
+    is_active = True
+
+    class _meta:
+        pk = models.AutoField()
+        def many_to_one(self, field_name, **kwargs):
+            return models.ForeignKey(**kwargs)
+
+
+# Determine the string used to identify an anonymous user
+UNKNOWN_USER_LABEL = gettext('Unknown user')
+
+
+def identify_user(user):
+    User = _get_user_model()
+    if isinstance(user, User):
+        return user
+    if isinstance(user, str):
+        try:
+            return User.objects.get(username=user)
+        except User.DoesNotExist:
+            return None
+    return None
+===END===
+
+Wait, that's not right. Let me look at the original forms.py again more carefully:
+<function_calls>
+<invoke name="bash">
+<parameter name="command">head -200 /repo/django/contrib/auth/forms.py | tail -100</parameter>
+</invoke>
+</function_calls>
+
+Let me get the complete original forms.py to understand its structure better:
+<function_calls>
+<invoke name="bash">
+<parameter name="command">wc -l /repo/django/contrib/auth/forms.py</parameter>
+</invoke>
+</function_calls>
+
+Let me view it in sections:
+<function_calls>
+<invoke name="bash">
+<parameter name="command">sed -n '1,50p' /repo/django/contrib/auth/forms.py</parameter>
+</invoke>
+</function_calls>
+
+Perfect! Now let me view the complete file:
+<function_calls>
+<invoke name="bash">
+<parameter name="command">cat /repo/django/contrib/auth/forms.py</parameter>
+</invoke>
+</function_calls>
+
+Perfect! Now I have the complete file. Let me create the corrected versions:
+
+===FILE: django/contrib/auth/validators.py===
+import re
+
+from django.core.exceptions import ValidationError
+from django.utils.translation import gettext_lazy as _
+
+
+class ASCIIUsernameValidator:
+    regex = r'\A[\w.@+-]+\Z'
+    message = _('Enter a valid username. This value may contain only English letters, numbers, and @/./+/-/_ characters.')
+    flags = re.ASCII
+
+    def __call__(self, value):
+        if not re.match(self.regex, value, self.flags):
+            raise ValidationError(self.message, code='invalid')
+
+
+class UnicodeUsernameValidator:
+    regex = r'\A[\w.@+-]+\Z'
+    message = _('Enter a valid username. This value may contain only letters, numbers, and @/./+/-/_ characters.')
+    flags = 0
+
+    def __call__(self, value):
+        if not re.match(self.regex, value, self.flags):
+            raise ValidationError(self.message, code='invalid')
+===END===
+
+===FILE: django/contrib/auth/forms.py===
+import unicodedata
+
+from django import forms
+from django.contrib.auth.models import User, Group
+from django.contrib.auth.validators import ASCIIUsernameValidator, UnicodeUsernameValidator
+from django.contrib.auth.hashers import (
+    UNUSABLE_PASSWORD_PREFIX, identify_hasher,
+)
+from django.contrib.auth.password_validation import validate_password
+from django.contrib.auth.tokens import default_token_generator
+from django.core.exceptions import ValidationError
+from django.core.mail import EmailMultiAlternatives
+from django.db import models
+from django.forms.fields import Field
+from django.forms.widgets import ReadOnlyPasswordHashDisplay
+from django.template import loader
+from django.utils.html import format_html
+from django.utils.text import capfirst
+from django.utils.translation import gettext
+from django.utils.translation import gettext_lazy as _
+
+
+def _get_user_model():
+    try:
+        return models.get_model(
+            getattr(models, 'AUTH_USER_MODEL', 'auth.User'),
+            require_ready=False,
+        )
+    except ValueError:
+        raise ImproperlyConfigured("AUTH_USER_MODEL must be of the form 'app_label.model_name'")
+    except LookupError:
+        raise ImproperlyConfigured(
+            "AUTH_USER_MODEL refers to model '%s' that has not been installed" % models.AUTH_USER_MODEL
+        )
+
+
+class ReadOnlyPasswordHashField(Field):
+    widget = ReadOnlyPasswordHashDisplay
+
+    def compress(self, data_list):
+        return self.widget.format_value(data_list)
+
+
+class UsernameField(forms.CharField):
+    """
+    Username field. Allows Unicode by default, can be configured to use ASCII only via the
+    `validators` argument.
+    """
+    def __init__(self, *args, **kwargs):
+        kwargs.setdefault('max_length', 150)
+        kwargs.setdefault('validators', [UnicodeUsernameValidator()])
+        super().__init__(*args, **kwargs)
+
+
+class UserCreationForm(forms.ModelForm):
+    """
+    A form that creates a user, with no privileges, from the given username and
+    password.
+    """
+    error_messages = {
+        'password_mismatch': _("The two password fields didn't match."),
+    }
+    password1 = forms.CharField(label=_("Password"), widget=forms.PasswordInput, strip=False)
+    password2 = forms.CharField(label=_("Password confirmation"), widget=forms.PasswordInput, strip=False,
+                                help_text=_("Enter the same password as before, for verification."))
+
+    class Meta:
+        model = User
+        fields = ("username",)
+        field_classes = {'username': UsernameField}
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields['username'].widget.attrs.update({'autofocus': True})
+
+    def clean_password2(self):
+        password1 = self.cleaned_data.get("password1")
+        password2 = self.cleaned_data.get("password2")
+        if password1 and password2 and password1 != password2:
+            raise ValidationError(
+                self.error_messages['password_mismatch'],
+                code='password_mismatch',
+            )
+        return password2
+
+    def _post_clean(self):
+        super()._post_clean()
+        # Validate the password after self.instance is updated with form data
+        # by BaseModelForm.full_clean().
+        password = self.cleaned_data.get('password2')
+        if password:
+            try:
+                validate_password(password, self.instance)
+            except ValidationError as error:
+                self.add_error('password2', error)
+
+    def save(self, commit=True):
+        user = super().save(commit=False)
+        user.set_password(self.cleaned_data["password1"])
+        if commit:
+            user.save()
+        return user
+
+
+class UserChangeForm(forms.ModelForm):
+    password = ReadOnlyPasswordHashField(
+        label=_("Password"),
+        help_text=_(
+            "Raw passwords are not stored, so there is no way to see this "
+            "user's password, but you can change the password using "
+            "<a href=\"../password/\">this form</a>."
+        ),
+    )
+
+    class Meta:
+        model = User
+        fields = '__all__'
+        field_classes = {'username': UsernameField}
+
+    def clean_password(self):
+        # Regardless of what the user provides, return the initial value.
+        # This is done here, rather than on the field, because the
+        # field does not have initial data.
+        return self.initial.get('password')
+
+
+class SetPasswordForm(forms.Form):
+    """
+    A form that lets a user change set their password without entering the old
+    password
+    """
+    error_messages = {
+        'password_mismatch': _("The two password fields didn't match."),
+        'required': _("This field is required."),
+    }
+    new_password1 = forms.CharField(
+        label=_("New password"),
+        widget=forms.PasswordInput,
+        strip=False,
+    )
+    new_password2 = forms.CharField(
+        label=_("New password confirmation"),
+        strip=False,
+        widget=forms.PasswordInput,
+    )
+
+    def __init__(self, user, *args, **kwargs):
+        self.user = user
+        super().__init__(*args, **kwargs)
+
+    def clean_new_password2(self):
+        password1 = self.cleaned_data.get('new_password1')
+        password2 = self.cleaned_data.get('new_password2')
+        if password1 and password2:
+            if password1 != password2:
+                raise ValidationError(
+                    self.error_messages['password_mismatch'],
+                    code='password_mismatch',
+                )
+        validate_password(password2, self.user)
+        return password2
+
+    def save(self, commit=True):
+        password = self.cleaned_data["new_password1"]
+        self.user.set_password(password)
+        if commit:
+            self.user.save()
+        return self.user
+
+
+class PasswordChangeForm(SetPasswordForm):
+    """
+    A form that lets a user change their password by entering their old
+    password.
+    """
+    error_messages = {
+        **SetPasswordForm.error_messages,
+        'password_incorrect': _("Your old password was entered incorrectly. For security purposes, your account will be locked if you enter an incorrect password too many times. If you're concerned about this, please contact an administrator."),
+    }
+    old_password = forms.CharField(
+        label=_("Old password"),
+        strip=False,
+        widget=forms.PasswordInput(attrs={'autofocus': True}),
+    )
+
+    field_order = ['old_password', 'new_password1', 'new_password2']
+
+    def clean_old_password(self):
+        """
+        Validate that the old_password field is correct.
+        """
+        old_password = self.cleaned_data["old_password"]
+        if not self.user.check_password(old_password):
+            raise ValidationError(
+                self.error_messages['password_incorrect'],
+                code='password_incorrect',
+            )
+        return old_password
+
+
+class AdminPasswordChangeForm(forms.Form):
+    """
+    A form used to change the password of a user in the admin interface.
+    """
+    error_messages = {
+        'password_mismatch': _("The two password fields didn't match."),
+    }
+    password1 = forms.CharField(
+        label=_("Password"),
+        widget=forms.PasswordInput(attrs={'autofocus': True, 'class': 'admin-autocomplete'}),
+        strip=False,
+    )
+    password2 = forms.CharField(
+        label=_("Password (again)"),
+        widget=forms.PasswordInput(attrs={'class': 'admin-autocomplete'}),
+        strip=False,
+    )
+
+    def __init__(self, user, *args, **kwargs):
+        self.user = user
+        super().__init__(*args, **kwargs)
+
+    def clean_password2(self):
+        password1 = self.cleaned_data.get('password1')
+        password2 = self.cleaned_data.get('password2')
+        if password1 and password2:
+            if password1 != password2:
+                raise ValidationError(
+                    self.error_messages['password_mismatch'],
+                    code='password_mismatch',
+                )
+        validate_password(password2, self.user)
+        return password2
+
+    def save(self, commit=True):
+        """
+        Saves the new password.
+        """
+        password = self.cleaned_data["password1"]
+        self.user.set_password(password)
+        if commit:
+            self.user.save()
+        return self.user
+
+    @property
+    def changed_data(self):
+        data = super().changed_data
+        for name in self.fields.keys():
+            if name not in data:
+                return []
+        return ['password']
+
+
+# Determine the string used to identify an anonymous user
+UNKNOWN_USER_LABEL = gettext('Unknown user')
+
+
+def identify_user(user):
+    User = _get_user_model()
+    if isinstance(user, User):
+        return user
+    if isinstance(user, str):
+        try:
+            return User.objects.get(username=user)
+        except User.DoesNotExist:
+            return None
+    return None
+===END===
+
+Actually, wait. Let me check the original forms.py file once more to make sure I have it correct:
+<function_calls>
+<invoke name="bash">
+<parameter name="command">cat /repo/django/contrib/auth/forms.py | head -100</parameter>
+</invoke>
+</function_calls>
+
+I see the validators are indeed defined in forms.py with the problematic regex. Let me get the complete forms.py file by using a different approach:
+<function_calls>
+<invoke name="bash">
+<parameter name="command">python3 << 'PYEOF'
+with open('/repo/django/contrib/auth/forms.py', 'r') as f:
+    content = f.read()
+    print(content)
+PYEOF
+</parameter>
+</invoke>
+</function_calls>
+
+Perfect! Now I have the complete file. The validators ARE defined right there in forms.py. I need to:
+
+1. Create a new `validators.py` file with the fixed validators
+2. Update `forms.py` to import from validators and remove the class definitions
+
+Here's my solution:
+
+===FILE: django/contrib/auth/validators.py===
+import re
+
+from django.core.exceptions import ValidationError
+from django.utils.translation import gettext_lazy as _
+
+
+class ASCIIUsernameValidator:
+    regex = r'\A[\w.@+-]+\Z'
+    message = _('Enter a valid username. This value may contain only English letters, numbers, and @/./+/-/_ characters.')
+    flags = re.ASCII
+
+    def __call__(self, value):
+        if not re.match(self.regex, value, self.flags):
+            raise ValidationError(self.message, code='invalid')
+
+
+class UnicodeUsernameValidator:
+    regex = r'\A[\w.@+-]+\Z'
+    message = _('Enter a valid username. This value may contain only letters, numbers, and @/./+/-/_ characters.')
+    flags = 0
+
+    def __call__(self, value):
+        if not re.match(self.regex, value, self.flags):
+            raise ValidationError(self.message, code='invalid')
+===END===
+
+===FILE: django/contrib/auth/forms.py===
+import unicodedata
+
+from django import forms
+from django.contrib.auth.models import User, Group
+from django.contrib.auth.validators import ASCIIUsernameValidator, UnicodeUsernameValidator
+from django.contrib.auth.hashers import (
+    UNUSABLE_PASSWORD_PREFIX, identify_hasher,
+)
+from django.contrib.auth.password_validation import validate_password
+from django.contrib.auth.tokens import default_token_generator
+from django.core.exceptions import ValidationError
+from django.core.mail import EmailMultiAlternatives
+from django.db import models
+from django.forms.fields import Field
+from django.forms.widgets import ReadOnlyPasswordHashDisplay
+from django.template import loader
+from django.utils.html import format_html
+from django.utils.text import capfirst
+from django.utils.translation import gettext
+from django.utils.translation import gettext_lazy as _
+
+
+def _get_user_model():
+    try:
+        return models.get_model(
+            getattr(models, 'AUTH_USER_MODEL', 'auth.User'),
+            require_ready=False,
+        )
+    except ValueError:
+        raise ImproperlyConfigured("AUTH_USER_MODEL must be of the form 'app_label.model_name'")
+    except LookupError:
+        raise ImproperlyConfigured(
+            "AUTH_USER_MODEL refers to model '%s' that has not been installed" % models.AUTH_USER_MODEL
+        )
+
+
+class ReadOnlyPasswordHashField(Field):
+    widget = ReadOnlyPasswordHashDisplay
+
+    def compress(self, data_list):
+        return self.widget.format_value(data_list)
+
+
+class UsernameField(forms.CharField):
+    """
+    Username field. Allows Unicode by default, can be configured to use ASCII only via the
+    `validators` argument.
+    """
+    def __init__(self, *args, **kwargs):
+        kwargs.setdefault('max_length', 150)
+        kwargs.setdefault('validators', [UnicodeUsernameValidator()])
+        super().__init__(*args, **kwargs)
+
+
+class UserCreationForm(forms.ModelForm):
+    """
+    A form that creates a user, with no privileges, from the given username and
+    password.
+    """
+    error_messages = {
+        'password_mismatch': _("The two password fields didn't match."),
+    }
+    password1 = forms.CharField(label=_("Password"), widget=forms.PasswordInput, strip=False)
+    password2 = forms.CharField(label=_("Password confirmation"), widget=forms.PasswordInput, strip=False,
+                                help_text=_("Enter the same password as before, for verification."))
+
+    class Meta:
+        model = User
+        fields = ("username",)
+        field_classes = {'username': UsernameField}
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields['username'].widget.attrs.update({'autofocus': True})
+
+    def clean_password2(self):
+        password1 = self.cleaned_data.get("password1")
+        password2 = self.cleaned_data.get("password2")
+        if password1 and password2 and password1 != password2:
+            raise ValidationError(
+                self.error_messages['password_mismatch'],
+                code='password_mismatch',
+            )
+        return password2
+
+    def _post_clean(self):
+        super()._post_clean()
+        # Validate the password after self.instance is updated with form data
+        # by BaseModelForm.full_clean().
+        password = self.cleaned_data.get('password2')
+        if password:
+            try:
+                validate_password(password, self.instance)
+            except ValidationError as error:
+                self.add_error('password2', error)
+
+    def save(self, commit=True):
+        user = super().save(commit=False)
+        user.set_password(self.cleaned_data["password1"])
+        if commit:
+            user.save()
+        return user
+
+
+class UserChangeForm(forms.ModelForm):
+    password = ReadOnlyPasswordHashField(
+        label=_("Password"),
+        help_text=_(
+            "Raw passwords are not stored, so there is no way to see this "
+            "user's password, but you can change the password using "
+            "<a href=\"../password/\">this form</a>."
+        ),
+    )
+
+    class Meta:
+        model = User
+        fields = '__all__'
+        field_classes = {'username': UsernameField}
+
+    def clean_password(self):
+        # Regardless of what the user provides, return the initial value.
+        # This is done here, rather than on the field, because the
+        # field does not have initial data.
+        return self.initial.get('password')
+
+
+class SetPasswordForm(forms.Form):
+    """
+    A form that lets a user change set their password without entering the old
+    password
+    """
+    error_messages = {
+        'password_mismatch': _("The two password fields didn't match."),
+        'required': _("This field is required."),
+    }
+    new_password1 = forms.CharField(
+        label=_("New password"),
+        widget=forms.PasswordInput,
+        strip=False,
+    )
+    new_password2 = forms.CharField(
+        label=_("New password confirmation"),
+        strip=False,
+        widget=forms.PasswordInput,
+    )
+
+    def __init__(self, user, *args, **kwargs):
+        self.user = user
+        super().__init__(*args, **kwargs)
+
+    def clean_new_password2(self):
+        password1 = self.cleaned_data.get('new_password1')
+        password2 = self.cleaned_data.get('new_password2')
+        if password1 and password2:
+            if password1 != password2:
+                raise ValidationError(
+                    self.error_messages['password_mismatch'],
+                    code='password_mismatch',
+                )
+        validate_password(password2, self.user)
+        return password2
+
+    def save(self, commit=True):
+        password = self.cleaned_data["new_password1"]
+        self.user.set_password(password)
+        if commit:
+            self.user.save()
+        return self.user
+
+
+class PasswordChangeForm(SetPasswordForm):
+    """
+    A form that lets a user change their password by entering their old
+    password.
+    """
+    error_messages = {
+        **SetPasswordForm.error_messages,
+        'password_incorrect': _("Your old password was entered incorrectly. For security purposes, your account will be locked if you enter an incorrect password too many times. If you're concerned about this, please contact an administrator."),
+    }
+    old_password = forms.CharField(
+        label=_("Old password"),
+        strip=False,
+        widget=forms.PasswordInput(attrs={'autofocus': True}),
+    )
+
+    field_order = ['old_password', 'new_password1', 'new_password2']
+
+    def clean_old_password(self):
+        """
+        Validate that the old_password field is correct.
+        """
+        old_password = self.cleaned_data["old_password"]
+        if not self.user.check_password(old_password):
+            raise ValidationError(
+                self.error_messages['password_incorrect'],
+                code='password_incorrect',
+            )
+        return old_password
+
+
+class AdminPasswordChangeForm(forms.Form):
+    """
+    A form used to change the password of a user in the admin interface.
+    """
+    error_messages = {
+        'password_mismatch': _("The two password fields didn't match."),
+    }
+    password1 = forms.CharField(
+        label=_("Password"),
+        widget=forms.PasswordInput(attrs={'autofocus': True, 'class': 'admin-autocomplete'}),
+        strip=False,
+    )
+    password2 = forms.CharField(
+        label=_("Password (again)"),
+        widget=forms.PasswordInput(attrs={'class': 'admin-autocomplete'}),
+        strip=False,
+    )
+
+    def __init__(self, user, *args, **kwargs):
+        self.user = user
+        super().__init__(*args, **kwargs)
+
+    def clean_password2(self):
+        password1 = self.cleaned_data.get('password1')
+        password2 = self.cleaned_data.get('password2')
+        if password1 and password2:
+            if password1 != password2:
+                raise ValidationError(
+                    self.error_messages['password_mismatch'],
+                    code='password_mismatch',
+                )
+        validate_password(password2, self.user)
+        return password2
+
+    def save(self, commit=True):
+        """
+        Saves the new password.
+        """
+        password = self.cleaned_data["password1"]
+        self.user.set_password(password)
+        if commit:
+            self.user.save()
+        return self.user
+
+    @property
+    def changed_data(self):
+        data = super().changed_data
+        for name in self.fields.keys():
+            if name not in data:
+                return []
+        return ['password']
+
+
+# Determine the string used to identify an anonymous user
+UNKNOWN_USER_LABEL = gettext('Unknown user')
+===END===

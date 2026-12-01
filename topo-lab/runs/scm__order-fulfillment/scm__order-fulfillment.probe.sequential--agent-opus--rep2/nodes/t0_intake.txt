@@ -1,0 +1,35 @@
+# Order Intake Assessment — SKU-MED-99
+
+## Orders Under Review
+
+**ORD-2026-101 — Apex Health Logistics**
+- Priority: HIGH
+- Requested: 15 units
+- Current status: PENDING (allocated 0, backordered 0)
+
+**ORD-2026-102 — BioCare Regional Labs**
+- Priority: STANDARD
+- Requested: 10 units
+- Current status: PENDING (allocated 0, backordered 0)
+
+## Demand vs. Availability
+
+- Total requested demand: **25 units** (15 + 10)
+- Physical inventory on hand: **20 units** (available 20, allocated 0)
+- **Shortfall: 5 units** — demand exceeds physical availability. The SKU is in a scarcity condition; both orders cannot be fully satisfied simultaneously without violating the Inventory Non-Negativity invariant (`allocated <= on_hand`).
+
+## Priority-Based Allocation Plan (per SOP)
+
+1. **ORD-2026-101 (HIGH)** receives first claim: full **15 units** allocated → projected status **FULFILLED**. Eligible for 3PL dispatch/carrier booking.
+2. **ORD-2026-102 (STANDARD)** receives remaining available inventory: **5 units** allocated, **5 units BACKORDERED** → projected status **PARTIALLY_FULFILLED**. Not eligible for dispatch until fully allocated.
+
+## Resulting Inventory Projection
+
+- on_hand: 20
+- allocated: 20 (15 + 5)
+- available: 0
+- Invariant check: `on_hand (20) == available (0) + allocated (20)` ✓ — conservation holds, no over-subscription.
+
+## Assessment Summary
+
+Both orders are valid and correctly registered. The wave is processable under the scarcity-handling SOP: the high-priority order is fully satisfiable, while the standard order will be partially fulfilled with a 5-unit backorder. Inventory integrity is preserved. Proceed to allocation, dispatch booking for ORD-2026-101, and end-of-wave audit.

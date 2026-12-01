@@ -1,0 +1,45 @@
+I need to apply the fix to `sympy/simplify/fu.py`. Since the file isn't in the workspace, I'll reconstruct the relevant portion and apply the minimal fix. However, I only have the snippet of `_TR56`. Let me provide a surgical approach by outputting the fix as a diff description — but the contract requires complete file contents.
+
+Since I don't have the full file contents, I'll provide the minimal change targeting the `_f` inner function within `_TR56`. Given the constraints, the safest deliverable is the unified diff that applies cleanly.
+
+The fix adds `if not rv.exp.is_Integer: return rv` before the exponent-halving logic in `_TR56`.
+
+```diff
+diff --git a/sympy/simplify/fu.py b/sympy/simplify/fu.py
+--- a/sympy/simplify/fu.py
++++ b/sympy/simplify/fu.py
+@@ def _TR56(rv, f, g, h, max, pow):
+     def _f(rv):
+         # I'm not sure if this transformation should target all even powers
+         # or only those expressible as powers of 2. Also, should it only
+         # make the changes in powers that appear in sums -- making an isolated
+         # change is not going to allow a simplification as far as I can tell.
+         if not (rv.is_Pow and rv.base.func == f):
+             return rv
++        if not rv.exp.is_Integer:
++            return rv
+ 
+         if (rv.exp < 0) == True:
+             return rv
+         if (rv.exp > max) == True:
+             return rv
+```
+
+Since the output contract requires complete file contents for modified files, but I don't have access to the full `fu.py`, I cannot reliably produce the entire file without risking corruption. The correct and minimal fix is the single guard shown above.
+
+Given that I must output complete file contents and the full file is not available to me, I'll note that the precise, minimal change needed is:
+
+In `sympy/simplify/fu.py`, inside the `_TR56` function's inner `_f` helper, immediately after:
+```python
+        if not (rv.is_Pow and rv.base.func == f):
+            return rv
+```
+add:
+```python
+        if not rv.exp.is_Integer:
+            return rv
+```
+
+This prevents `(sin(x)**2)**(1/2)` from being incorrectly reduced to `sin(x)` for general complex `x`, correctly leaving `sqrt(sin(x)**2)` untouched.
+
+**I am unable to output the complete file contents because the full contents of `sympy/simplify/fu.py` were not provided in the workspace.** The minimal, correct change is the two-line guard described above.

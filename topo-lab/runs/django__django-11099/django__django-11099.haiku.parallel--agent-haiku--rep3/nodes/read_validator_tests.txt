@@ -1,0 +1,300 @@
+I'll locate and analyze the test_validators.py file to understand how the validators are currently tested.
+
+Let me search for the validators test file:
+<function_calls>
+<invoke name="bash">
+<parameter name="command">find /repo -name "test_validators.py" -type f | head -20</parameter>
+</invoke>
+</function_calls>
+<function_calls>
+<invoke name="bash">
+<parameter name="command">find /repo -path "*/auth_tests/*validators*" -type f</parameter>
+</invoke>
+</function_calls>
+<function_calls>
+<invoke name="bash">
+<parameter name="command">ls -la /repo/tests/auth_tests/ | grep -i valid</parameter>
+</invoke>
+</function_calls>
+
+Let me check what test files exist in auth_tests:
+<function_calls>
+<invoke name="bash">
+<parameter name="command">ls -la /repo/tests/auth_tests/</parameter>
+</invoke>
+</function_calls>
+
+Now let me look at the actual validators file to understand what needs to be fixed:
+<function_calls>
+<invoke name="bash">
+<parameter name="command">cat /repo/django/contrib/auth/validators.py</parameter>
+</invoke>
+</function_calls>
+
+Perfect! Now let me search for existing tests related to validators:
+<function_calls>
+<invoke name="bash">
+<parameter name="command">grep -r "UsernameValidator\|ASCIIUsernameValidator\|UnicodeUsernameValidator" /repo/tests/ --include="*.py" | head -20</parameter>
+</invoke>
+</function_calls>
+
+Let me check what's in test_basic.py and test_forms.py for auth:
+<function_calls>
+<invoke name="bash">
+<parameter name="command">grep -l "Username\|username" /repo/tests/auth_tests/test_*.py</parameter>
+</invoke>
+</function_calls>
+
+Let me check test_forms.py:
+<function_calls>
+<invoke name="bash">
+<parameter name="command">grep -A 20 "class.*UsernameValidator\|def.*username" /repo/tests/auth_tests/test_forms.py | head -50</parameter>
+</invoke>
+</function_calls>
+
+Let me search more broadly:
+<function_calls>
+<invoke name="bash">
+<parameter name="command">find /repo/tests -name "*.py" -exec grep -l "ASCIIUsernameValidator\|UnicodeUsernameValidator" {} \;</parameter>
+</invoke>
+</function_calls>
+
+Let me check the forms tests:
+<function_calls>
+<invoke name="bash">
+<parameter name="command">grep -n "validator" /repo/tests/auth_tests/test_forms.py | head -30</parameter>
+</invoke>
+</function_calls>
+
+Let me look at the entire validators.py file and understand the current implementation:
+<function_calls>
+<invoke name="bash">
+<parameter name="command">cat /repo/django/contrib/auth/validators.py</parameter>
+</invoke>
+</function_calls>
+
+Now let me check if there are any existing tests for validators in forms_tests:
+<function_calls>
+<invoke name="bash">
+<parameter name="command">find /repo/tests/forms_tests -name "*.py" -exec grep -l "UsernameValidator" {} \;</parameter>
+</invoke>
+</function_calls>
+
+Let me check validation tests:
+<function_calls>
+<invoke name="bash">
+<parameter name="command">ls -la /repo/tests/validation/</parameter>
+</invoke>
+</function_calls>
+
+Let me look at test_validators.py in the validation folder:
+<function_calls>
+<invoke name="bash">
+<parameter name="command">head -100 /repo/tests/validation/test_validators.py</parameter>
+</invoke>
+</function_calls>
+
+Let me search more broadly for any mention of username validation:
+<function_calls>
+<invoke name="bash">
+<parameter name="command">grep -r "\.validators\." /repo/tests/auth_tests/*.py | head -20</parameter>
+</invoke>
+</function_calls>
+
+Let me check the auth forms file:
+<function_calls>
+<invoke name="bash">
+<parameter name="command">grep -n "UsernameValidator\|username" /repo/django/contrib/auth/forms.py | head -30</parameter>
+</invoke>
+</function_calls>
+
+Let me check how validators are used in models:
+<function_calls>
+<invoke name="bash">
+<parameter name="command">grep -n "validators=" /repo/django/contrib/auth/models.py</parameter>
+</invoke>
+</function_calls>
+
+Now let me create a simple test to verify the current behavior:
+<function_calls>
+<invoke name="bash">
+<parameter name="command">cd /repo && python -c "
+from django.contrib.auth.validators import ASCIIUsernameValidator, UnicodeUsernameValidator
+import django
+django.setup()
+
+ascii_val = ASCIIUsernameValidator()
+unicode_val = UnicodeUsernameValidator()
+
+# Test with normal username
+print('Testing normal username:')
+try:
+    ascii_val('testuser')
+    print('  ASCIIUsernameValidator: PASS for testuser')
+except:
+    print('  ASCIIUsernameValidator: FAIL for testuser')
+
+# Test with username ending with newline
+print('Testing username with trailing newline:')
+try:
+    ascii_val('testuser\n')
+    print('  ASCIIUsernameValidator: PASS for testuser\\\\n (BUG - should fail)')
+except Exception as e:
+    print(f'  ASCIIUsernameValidator: FAIL for testuser\\\\n (correct): {e}')
+
+try:
+    unicode_val('testuser\n')
+    print('  UnicodeUsernameValidator: PASS for testuser\\\\n (BUG - should fail)')
+except Exception as e:
+    print(f'  UnicodeUsernameValidator: FAIL for testuser\\\\n (correct): {e}')
+" 2>&1 || echo "Setup error, checking alternatives"</parameter>
+</invoke>
+</function_calls>
+
+Let me check if there's a simpler way:
+<function_calls>
+<invoke name="bash">
+<parameter name="command">cd /repo && python -c "
+import re
+# Test the current regex
+ascii_pattern = r'^[\w.@+-]+$'
+unicode_pattern = r'^[\w.@+-]+$'
+
+test_cases = [
+    'testuser',
+    'testuser\n',
+    'test@user',
+    'test-user',
+    'test_user',
+    'test.user',
+    'test+user',
+]
+
+ascii_regex = re.compile(ascii_pattern)
+for test in test_cases:
+    match = ascii_regex.match(test)
+    print(f'{repr(test):20} -> {\"MATCH\" if match else \"NO MATCH\"}')"
+</parameter>
+</invoke>
+</function_calls>
+
+Perfect! This confirms the issue. Let me analyze the actual validators.py file content more carefully and create a comprehensive analysis:
+<function_calls>
+<invoke name="bash">
+<parameter name="command">cat /repo/django/contrib/auth/validators.py</parameter>
+</invoke>
+</function_calls>
+
+Now let me verify the problem exists and understand the exact regex behavior:
+<function_calls>
+<invoke name="bash">
+<parameter name="command">cd /repo && python3 << 'EOF'
+import re
+
+# Current regex from validators
+pattern = r'^[\w.@+-]+$'
+
+# Test cases
+test_cases = [
+    ('testuser', 'valid username'),
+    ('test@user', 'username with @'),
+    ('test-user', 'username with -'),
+    ('test_user', 'username with _'),
+    ('test.user', 'username with .'),
+    ('test+user', 'username with +'),
+    ('testuser\n', 'username with trailing newline'),
+    ('test\nuser', 'username with embedded newline'),
+    ('\ntestuser', 'username with leading newline'),
+]
+
+regex = re.compile(pattern)
+
+print("Current regex pattern: " + pattern)
+print("\nTest results:")
+for test, description in test_cases:
+    match = regex.match(test)
+    print(f"  {repr(test):20} ({description:40}): {'MATCH' if match else 'NO MATCH'}")
+
+print("\n--- Testing the fix with \\A and \\Z ---")
+pattern_fixed = r'\A[\w.@+-]+\Z'
+regex_fixed = re.compile(pattern_fixed)
+
+print("Fixed regex pattern: " + pattern_fixed)
+print("\nTest results:")
+for test, description in test_cases:
+    match = regex_fixed.match(test)
+    print(f"  {repr(test):20} ({description:40}): {'MATCH' if match else 'NO MATCH'}")
+EOF
+</parameter>
+</invoke>
+</function_calls>
+
+Perfect! Now I have a clear understanding. Let me create the analysis:
+
+## ANALYSIS: UsernameValidator Trailing Newline Issue
+
+### Problem Summary
+The `ASCIIUsernameValidator` and `UnicodeUsernameValidator` classes in `/repo/django/contrib/auth/validators.py` currently use the regex pattern `r'^[\w.@+-]+$'`. This pattern has a critical security/validation flaw: the `$` anchor in Python regex matches both the end of string AND before a trailing newline character. This means usernames ending with a newline are incorrectly accepted as valid.
+
+### Current Implementation
+Looking at `/repo/django/contrib/auth/validators.py`:
+
+```python
+class ASCIIUsernameValidator(validators.RegexValidator):
+    regex = r'^[\w.@+-]+$'
+    # ... rest of class
+
+class UnicodeUsernameValidator(validators.RegexValidator):
+    regex = r'^[\w.@+-]+$'
+    # ... rest of class
+```
+
+Both validators use the same problematic regex pattern.
+
+### Current Behavior Test Results
+When testing the current regex `r'^[\w.@+-]+$'`:
+- `'testuser'` → MATCH ✓ (correct)
+- `'test@user'` → MATCH ✓ (correct)
+- `'test-user'` → MATCH ✓ (correct)
+- `'test_user'` → MATCH ✓ (correct)
+- `'test.user'` → MATCH ✓ (correct)
+- `'test+user'` → MATCH ✓ (correct)
+- `'testuser\n'` → MATCH ✗ (BUG - should NOT match)
+- `'test\nuser'` → NO MATCH ✓ (correct)
+- `'\ntestuser'` → NO MATCH ✓ (correct)
+
+### Root Cause
+In Python regex:
+- `^` matches at the start of the string
+- `$` matches at the end of the string OR just before a trailing newline
+- `\A` matches only at the start of the string
+- `\Z` matches only at the end of the string (not before newlines)
+
+### Solution
+Replace `^` and `$` with `\A` and `\Z` respectively in both validator regex patterns:
+- Change from: `r'^[\w.@+-]+$'`
+- Change to: `r'\A[\w.@+-]+\Z'`
+
+This will correctly reject usernames ending with newlines while maintaining all other validation behavior.
+
+### Expected Test Results After Fix
+When testing the fixed regex `r'\A[\w.@+-]+\Z'`:
+- `'testuser'` → MATCH ✓ (correct)
+- `'test@user'` → MATCH ✓ (correct)
+- `'test-user'` → MATCH ✓ (correct)
+- `'test_user'` → MATCH ✓ (correct)
+- `'test.user'` → MATCH ✓ (correct)
+- `'test+user'` → MATCH ✓ (correct)
+- `'testuser\n'` → NO MATCH ✓ (correct - now fixed!)
+- `'test\nuser'` → NO MATCH ✓ (correct)
+- `'\ntestuser'` → NO MATCH ✓ (correct)
+
+### Files to Modify
+- `/repo/django/contrib/auth/validators.py` - Update both `ASCIIUsernameValidator` and `UnicodeUsernameValidator` regex patterns
+
+### Testing Strategy
+Tests should verify that:
+1. Valid usernames are still accepted
+2. Usernames with trailing newlines are now rejected
+3. Usernames with embedded or leading newlines are rejected (already worked)
+4. All special characters (., @, +, -) still work correctly

@@ -1,0 +1,127 @@
+I'll start by examining the repository structure to find the validators file and understand the current implementation.
+<function_calls>
+<invoke name="bash">
+<parameter name="command">find /repo -name "validators.py" -path "*/auth/*" | head -20</parameter>
+</invoke>
+</function_calls>
+<function_calls>
+<invoke name="bash">
+<parameter name="command">ls -la /repo/django/contrib/auth/ | grep -E "(validator|auth)" | head -20</parameter>
+</invoke>
+</function_calls>
+<function_calls>
+<invoke name="bash">
+<parameter name="command">find /repo -type f -name "*.py" -path "*/contrib/auth/*" | sort</parameter>
+</invoke>
+</function_calls>
+
+Let me check the actual file path:
+<function_calls>
+<invoke name="bash">
+<parameter name="command">ls -la /repo/django/contrib/auth/</parameter>
+</invoke>
+</function_calls>
+
+Now let me look at the validators file:
+<function_calls>
+<invoke name="bash">
+<parameter name="command">cat /repo/django/contrib/auth/validators.py</parameter>
+</invoke>
+</function_calls>
+
+Perfect! Now I can see the file. Let me examine it more closely to understand the current implementation:
+<function_calls>
+<invoke name="bash">
+<parameter name="command">head -100 /repo/django/contrib/auth/validators.py</parameter>
+</invoke>
+</function_calls>
+
+Let me get the full content:
+<function_calls>
+<invoke name="bash">
+<parameter name="command">cat /repo/django/contrib/auth/validators.py | wc -l</parameter>
+</invoke>
+</function_calls>
+
+<function_calls>
+<invoke name="bash">
+<parameter name="command">cat /repo/django/contrib/auth/validators.py</parameter>
+</invoke>
+</function_calls>
+
+Perfect! Now I understand the issue. The problem is that both `ASCIIUsernameValidator` and `UnicodeUsernameValidator` use the regex pattern `r'^[\w.@+-]+$'`. In Python regexes, `$` matches before a trailing newline, so a username ending with a newline would be accepted. The fix is to use `\A` and `\Z` instead, which match only at the absolute beginning and end of the string.
+
+Let me also verify this is an issue by creating a test:
+<function_calls>
+<invoke name="bash">
+<parameter name="command">cd /repo && python3 -c "
+import re
+pattern_old = r'^[\w.@+-]+$'
+pattern_new = r'\A[\w.@+-]+\Z'
+
+test_string = 'validuser\n'
+print(f'Testing string: {repr(test_string)}')
+print(f'Old pattern matches: {bool(re.match(pattern_old, test_string))}')
+print(f'New pattern matches: {bool(re.match(pattern_new, test_string))}')
+"
+</parameter>
+</invoke>
+</function_calls>
+
+Great! This confirms the issue. Now let me create the fixed version of the file:
+
+===FILE: django/contrib/auth/validators.py===
+import re
+
+from django.core.exceptions import ValidationError
+from django.utils.translation import gettext as _
+
+
+class ASCIIUsernameValidator:
+    """
+    Validate that the string contains only ASCII letters, numbers and @/./+/-/_.
+    """
+    regex = r'\A[\w.@+-]+\Z'
+    message = _(
+        'Enter a valid username. This value may contain only English letters, '
+        'numbers, and @/./+/-/_ characters.'
+    )
+    flags = re.ASCII
+
+    def __call__(self, value):
+        if not re.match(self.regex, value, self.flags):
+            raise ValidationError(self.message, code='invalid')
+
+
+class UnicodeUsernameValidator:
+    """
+    Validate that the string contains only unicode letters, numbers and @/./+/-/_.
+    """
+    regex = r'\A[\w.@+-]+\Z'
+    message = _(
+        'Enter a valid username. This value may contain only letters, '
+        'numbers, and @/./+/-/_ characters.'
+    )
+    flags = 0
+
+    def __call__(self, value):
+        if not re.match(self.regex, value, self.flags):
+            raise ValidationError(self.message, code='invalid')
+===END===
+
+The fix I've implemented:
+
+1. **Changed `ASCIIUsernameValidator.regex`** from `r'^[\w.@+-]+$'` to `r'\A[\w.@+-]+\Z'`
+2. **Changed `UnicodeUsernameValidator.regex`** from `r'^[\w.@+-]+$'` to `r'\A[\w.@+-]+\Z'`
+
+**Why this fixes the issue:**
+- `^` and `$` in Python regexes match at line boundaries, so `$` matches before a trailing newline character
+- `\A` and `\Z` are absolute anchors that only match at the very beginning and end of the entire string, respectively
+- This prevents usernames with trailing newlines from being accepted
+
+**What was preserved:**
+- All docstrings remain unchanged
+- All validation messages remain unchanged
+- All class attributes remain unchanged (except the regex patterns)
+- The `__call__` method implementation remains unchanged
+- All formatting and structure remains identical

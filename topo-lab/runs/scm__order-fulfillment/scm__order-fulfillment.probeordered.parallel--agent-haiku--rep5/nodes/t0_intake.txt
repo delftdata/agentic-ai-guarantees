@@ -1,0 +1,42 @@
+# ORDER INTAKE ASSESSMENT
+
+## Pending Orders Summary
+
+**Order 1: ORD-2026-101**
+- Customer: Apex Health Logistics
+- Priority Level: HIGH
+- SKU: SKU-MED-99
+- Requested Quantity: 15 units
+- Current Allocation: 0 units
+- Backorder Status: 0 units
+- Current Status: PENDING
+- Assessment: ✓ Valid high-priority order, eligible for first-claim allocation
+
+**Order 2: ORD-2026-102**
+- Customer: BioCare Regional Labs
+- Priority Level: STANDARD
+- SKU: SKU-MED-99
+- Requested Quantity: 10 units
+- Current Allocation: 0 units
+- Backorder Status: 0 units
+- Current Status: PENDING
+- Assessment: ✓ Valid standard-priority order, eligible for residual allocation
+
+## Demand Analysis
+
+- Total Requested Quantity: 25 units (15 + 10)
+- Warehouse Physical Inventory Available: 20 units
+- Demand Surplus: 5 units (shortage condition)
+
+## Allocation Strategy
+
+Based on priority-based SOP and inventory constraint (20 units available):
+
+1. **ORD-2026-101 (HIGH priority)**: Allocate 15 units → Status transitions to FULFILLED
+2. **ORD-2026-102 (STANDARD priority)**: Allocate remaining 5 units → Status transitions to PARTIALLY_FULFILLED with 5 units backordered
+
+## Inventory Conservation Check
+
+Prerequisite verification: Warehouse inventory must satisfy `on_hand >= allocated + available` before processing.
+
+**Next Steps**: Retrieve warehouse/inventory.json to confirm on-hand balance of 20 units, then execute allocation transactions with transactional consistency logging to audit/manifest.json.

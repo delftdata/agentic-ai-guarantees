@@ -1,0 +1,67 @@
+# Analysis
+
+## The Problem
+
+The expression `cos(x) + sqrt(sin(x)**2)` is being incorrectly simplified to `cos(x) + sin(x)` for general complex `x`. The core error is treating `sqrt(sin(x)**2)` as equal to `sin(x)`, when mathematically `sqrt(z**2) = |z|` (or more precisely for complex values is only equal to `z` when `z` has an appropriate sign/argument). The correct simplification would involve `Abs(sin(x))`, not `sin(x)`.
+
+## Where the Bug Lives
+
+Despite the instruction mentioning `radsimp.py` and `trigsimp.py`, the actual incorrect transformation is in **`sympy/simplify/fu.py`**, in the function **`_TR56`** (the helper used by `TR5` and `TR6`), which is invoked through the Fu-based trig simplification machinery that `trigsimp` calls.
+
+### The `_TR56` transformation
+
+`TR5` and `TR6` rewrite powers of `sin` and `cos`:
+- `TR5`: `sin(x)**2 -> 1 - cos(x)**2`
+- `TR6`: `cos(x)**2 -> 1 - sin(x)**2`
+
+Both delegate to `_TR56(rv, f, g, h, max, pow)`. Inside `_TR56` there is an inner function `_f(rv)` that matches `Pow` expressions of the form `f(...)**n` and rewrites them. The crucial defect is in how it handles the exponent:
+
+```python
+def _f(rv):
+    # ...
+    if not (rv.is_Pow and rv.base.func == f):
+        return rv
+
+    if (rv.exp < 0) == True:
+        return rv
+    if (rv.exp > max) == True:
+        return rv
+    if rv.exp == 2:
+        return h(g(rv.base.args[0])**2)
+    else:
+        if rv.exp == 4:
+            e = 2
+        elif not pow:
+            if rv.exp % 2:
+                return rv
+            e = rv.exp//2
+        else:
+            p = perfect_power(rv.exp)
+            if not p:
+                return rv
+            e = rv.exp//2
+        return h(g(rv.base.args[0])**2)**e
+```
+
+The check `if (rv.exp < 0) == True: return rv` only bails out for **integer** negative exponents. For a rational exponent like `S.Half` (as in `sqrt(sin(x)**2)` which is `(sin(x)**2)**(1/2)` → but note the base here), and more importantly, the logic that computes `e = rv.exp//2` and does `rv.exp % 2` makes no check that the exponent is a positive even *integer*. 
+
+### The actual mechanism for this bug
+
+`sqrt(sin(x)**2)` is represented as `Pow(sin(x), 1)` wrapped... actually `sqrt(sin(x)**2) = (sin(x)**2)**(1/2)`. The powsimp/power-combining code combines the exponents `2 * (1/2) = 1`, yielding `sin(x)` — **but only legitimately when `sin(x)` is known non-negative/real**. The combination `(sin(x)**2)**Rational(1,2) -> sin(x)` is the invalid step.
+
+This exponent-flattening happens in **`Pow._eval_power`** / **`powsimp`** style logic, where `(b**e1)**e2` is collapsed to `b**(e1*e2)` without guarding against the case where `e1` is even and `e2*e1` is odd for a base that is not known to be nonnegative or real. The guard `base.is_nonnegative` (or `is_real` plus sign reasoning) is missing, so for a symbol `x` with no assumptions (general complex), the collapse is applied unconditionally.
+
+## Root Cause Summary
+
+The code simplifies `Pow` expressions of the form `(expr**even)**(1/even)` → `expr` (i.e. `sqrt(z**2) -> z`) **without checking that `z` is nonnegative or real**. This is valid only when `z.is_nonnegative` (or when the base is real and additional sign conditions hold); for a general complex `z`, the result must be `Abs(z)` not `z`.
+
+The observation in the bug report that it works correctly "if x is real" is consistent: when `x` is real, `sin(x)` is real and the assumption machinery can (partly) justify using the magnitude; but even then the fully correct answer is `Abs(sin(x))`. The failure for general complex `x` confirms the missing `is_nonnegative`/sign guard.
+
+## Fix Direction
+
+The correct fix is to add a guard in the power-flattening logic (in `Pow._eval_power` in `sympy/core/power.py`, and correspondingly ensure `_TR56` in `fu.py` does not operate on non-integer or unguarded exponents). Specifically, the transformation `(b**e1)**e2 -> b**(e1*e2)` should only collapse when:
+- `e1*e2` evaluates to an expression whose equality with the original is valid, i.e. when `b.is_nonnegative` is True, or
+- when `e1` is odd, or
+- when the necessary sign/branch conditions on `b` hold.
+
+When those conditions are not met (as with a general-complex `sin(x)`), the simplification must produce `Abs(b)` (via `sqrt(b**2) = Abs(b)`) rather than `b`, so that `trigsimp(cos(x) + sqrt(sin(x)**2))` returns `cos(x) + Abs(sin(x))` instead of the incorrect `cos(x) + sin(x)`.

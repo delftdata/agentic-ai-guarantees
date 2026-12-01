@@ -1,0 +1,82 @@
+I don't have access to read the fu.py file (it was reported as not found in the workspace), so I'll provide my analysis based on knowledge of SymPy's trigonometric simplification machinery.
+
+## Analysis
+
+The bug `cos(x) + sqrt(sin(x)**2)` incorrectly simplifying to `cos(x) + sin(x)` (equivalent to assuming `sqrt(sin(x)**2) == sin(x)`, which only holds when `sin(x)` is real and non-negative) stems from how the Fu transformation routines in `sympy/simplify/fu.py` handle powers of trig functions.
+
+### Likely culprit: `_TR56` / `TR6` / `TR5`
+
+The key transformations are:
+
+- **`TR5`**: rewrites `sin(x)**2 -> 1 - cos(x)**2`
+- **`TR6`**: rewrites `cos(x)**2 -> 1 - sin(x)**2`
+- **`_TR56`**: the helper implementing the pattern-matching for both, which looks for `f(x)**n` where `f` is `sin` or `cos`.
+
+The `_TR56` helper uses a function `_f` with a check like:
+
+```python
+def _f(rv):
+    if not (rv.is_Pow and rv.base.func == f):
+        return rv
+    if (rv.exp < 0) == True:
+        return rv
+    if (rv.exp > max) == True:
+        return rv
+    ...
+    return h(g(rv.base.args[0])**2)**(rv.exp//2)
+```
+
+The critical line is the test:
+
+```python
+if rv.exp.is_even or ...  (the gate on the exponent)
+```
+
+The problem is that `sqrt(sin(x)**2)` is represented internally as `(sin(x)**2)**(1/2)` = a `Pow` whose base is `sin(x)**2` and whose exponent is `1/2`. When flattened/processed, the routine ends up treating `sin(x)**2` under a half-power as if the overall exponent were effectively `1`, and rewrites it producing `sin(x)` — i.e., it cancels the square with the square root without regard to the sign/complex branch.
+
+### Root cause
+
+`_TR56` (and related code) checks the exponent with conditions that do not exclude the fractional (non-integer) exponent case. For `(sin(x)**2)**Rational(1,2)`, the base exponent `2` is even, so the rewrite machinery concludes it is safe to pull the square out, producing `sin(x)`. This is only valid when `sin(x)` is real and non-negative, which is not guaranteed for general complex `x`.
+
+### The fix
+
+The guard in `_TR56`'s inner `_f` function should bail out when the exponent is not a valid (non-negative, suitably integer) case. Specifically, the check should ensure `rv.exp` is a positive even integer before applying `h(g(base)**2)**(exp//2)`. Something like:
+
+```python
+def _f(rv):
+    if not (rv.is_Pow and rv.base.func == f):
+        return rv
+
+    if not rv.exp.is_integer or not (rv.exp >= 0):
+        # bail out so sqrt(sin(x)**2) etc. is not mishandled
+        return rv
+
+    if (rv.exp < 0) == True:
+        return rv
+    if (rv.exp > max) == True:
+        return rv
+    ...
+```
+
+Adding the `not rv.exp.is_integer` (or more precisely requiring the exponent be a non-negative integer) check prevents the transformation from firing on `(sin(x)**2)**(1/2)`, leaving `sqrt(sin(x)**2)` untouched.
+
+### Why it "gets it right for real x"
+
+When `x` is declared real (and particularly when the non-negativity can be inferred), `sqrt(sin(x)**2)` may be auto-simplified to `Abs(sin(x))` by the `Pow`/`sqrt` evaluation rules before trigsimp even runs, so the broken Fu path isn't exercised. For general complex `x`, no such simplification happens, and the raw `(sin(x)**2)**(1/2)` reaches the faulty `_TR56` code.
+
+### Recommendation
+
+Modify `_f` inside `_TR56` in `sympy/simplify/fu.py` to add a guard requiring the exponent be a non-negative even integer (reject non-integer exponents), e.g.:
+
+```python
+if not rv.exp.is_integer or rv.exp.is_negative:
+    return rv
+```
+
+placed before the rewrite line that returns `h(g(rv.base.args[0])**2)**(rv.exp//2)`. Then add regression tests in `sympy/simplify/tests/test_fu.py` and `test_trigsimp.py` asserting:
+
+```python
+assert trigsimp(cos(x) + sqrt(sin(x)**2)) == cos(x) + sqrt(sin(x)**2)
+```
+
+for a general (complex) symbol `x`.

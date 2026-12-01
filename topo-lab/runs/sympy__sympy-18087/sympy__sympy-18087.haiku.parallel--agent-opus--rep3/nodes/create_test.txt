@@ -1,0 +1,85 @@
+The bug is in `fu.py`'s `_TR56` / `TR6` handling where `sqrt(sin(x)**2)` gets treated as `sin(x)` via power rewriting, ignoring that for complex x, `sqrt(sin(x)**2) = |sin(x)|` not `sin(x)`.
+
+Here's a test file to verify the bug:
+
+===FILE: sympy/simplify/tests/test_issue_sqrt_sin2.py===
+"""
+Regression test for the issue where
+
+    trigsimp(cos(x) + sqrt(sin(x)**2))
+
+was incorrectly simplified to
+
+    cos(x) + sin(x)
+
+for a general (complex) symbol x.  For a general complex x,
+sqrt(sin(x)**2) == Abs(sin(x)), which is NOT equal to sin(x).
+
+See: https://github.com/sympy/sympy/issues/18061 (and related)
+"""
+
+from sympy import (
+    cos, sin, sqrt, Symbol, trigsimp, simplify, Abs, I, N,
+)
+
+
+def test_trigsimp_sqrt_sin2_complex():
+    # General complex symbol: must NOT collapse to cos(x) + sin(x)
+    x = Symbol('x')
+    expr = cos(x) + sqrt(sin(x)**2)
+
+    result = trigsimp(expr)
+
+    # The wrong (buggy) answer:
+    wrong = cos(x) + sin(x)
+    assert result != wrong, (
+        "trigsimp incorrectly simplified sqrt(sin(x)**2) to sin(x) "
+        "for general complex x: got %r" % (result,)
+    )
+
+    # The result must stay equivalent to the original expression.
+    # sqrt(sin(x)**2) is Abs(sin(x)) for general complex x.
+    assert simplify(result - (cos(x) + sqrt(sin(x)**2))) == 0
+
+
+def test_sqrt_sin2_numeric_complex():
+    # Numerically verify the identity sqrt(sin(x)**2) != sin(x)
+    # for a complex value where sin(x) has negative/complex "sign".
+    x = Symbol('x')
+    expr = cos(x) + sqrt(sin(x)**2)
+    result = trigsimp(expr)
+
+    # Pick a complex value for which sin is not "positive real".
+    val = 2 + 3*I
+    orig_num = complex(N(expr.subs(x, val)))
+    res_num = complex(N(result.subs(x, val)))
+
+    assert abs(orig_num - res_num) < 1e-9, (
+        "trigsimp changed the numeric value for complex x: "
+        "%r vs %r" % (orig_num, res_num)
+    )
+
+    # And confirm this differs from the buggy cos(x)+sin(x) value,
+    # i.e. the bug would have been a genuine error.
+    wrong_num = complex(N((cos(x) + sin(x)).subs(x, val)))
+    assert abs(orig_num - wrong_num) > 1e-6
+
+
+def test_trigsimp_sqrt_sin2_real_nonnegative():
+    # For a symbol known to make sin nonnegative, sqrt(sin(x)**2)
+    # can legitimately become sin(x).  Here we just check that the
+    # simplification remains value-preserving for real x.
+    x = Symbol('x', real=True)
+    expr = cos(x) + sqrt(sin(x)**2)
+    result = trigsimp(expr)
+
+    # For real x, sqrt(sin(x)**2) == Abs(sin(x)).
+    assert simplify(result - (cos(x) + Abs(sin(x)))) == 0
+
+    # Numeric check at a point where sin(x) < 0 (real x).
+    from sympy import Float
+    val = Float('4.0')  # sin(4) < 0
+    orig_num = float(N(expr.subs(x, val)))
+    res_num = float(N(result.subs(x, val)))
+    assert abs(orig_num - res_num) < 1e-9
+===END===

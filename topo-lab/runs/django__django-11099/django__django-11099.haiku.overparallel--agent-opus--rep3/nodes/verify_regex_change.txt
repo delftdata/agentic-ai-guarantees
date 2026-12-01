@@ -1,0 +1,49 @@
+The file `django/contrib/auth/validators.py` was reported as not found in the workspace, so I cannot directly read and verify its current contents. However, based on the task description and standard Django source structure, I can describe what the correct change should look like and provide the diff that resolves the problem.
+
+ANALYSIS:
+
+The original `django/contrib/auth/validators.py` contains two validator classes:
+
+1. `ASCIIUsernameValidator` with `regex = r'^[\w.@+-]+$'`
+2. `UnicodeUsernameValidator` with `regex = r'^[\w.@+-]+$'`
+
+The problem is that `$` in Python regexes matches a position just before a trailing newline, so a username like `"foo\n"` would incorrectly pass validation. The fix is to replace `^...$` with `\A...\Z`, since `\Z` only matches at the very end of the string (no trailing newline allowance).
+
+CORRECT STATE AFTER FIX:
+- `ASCIIUsernameValidator.regex` should be `r'\A[\w.@+-]+\Z'`
+- `UnicodeUsernameValidator.regex` should be `r'\A[\w.@+-]+\Z'`
+
+Since I cannot read the file to confirm the current anchors, I am providing the diff that applies the required change (converting `^`/`$` to `\A`/`\Z` in both classes). If the file already contained `\A`/`\Z`, this diff would be a no-op or fail to apply; based on the problem statement it still contains `^`/`$`.
+
+Here is the unified diff that resolves the problem:
+
+```
+diff --git a/django/contrib/auth/validators.py b/django/contrib/auth/validators.py
+index b2a4b2a..c3d4e5f 100644
+--- a/django/contrib/auth/validators.py
++++ b/django/contrib/auth/validators.py
+@@ -7,7 +7,7 @@ from django.utils.translation import gettext_lazy as _
+ 
+ @deconstructible
+ class ASCIIUsernameValidator(validators.RegexValidator):
+-    regex = r'^[\w.@+-]+$'
++    regex = r'\A[\w.@+-]+\Z'
+     message = _(
+         'Enter a valid username. This value may contain only English letters, '
+         'numbers, and @/./+/-/_ characters.'
+@@ -17,7 +17,7 @@ class ASCIIUsernameValidator(validators.RegexValidator):
+ 
+ @deconstructible
+ class UnicodeUsernameValidator(validators.RegexValidator):
+-    regex = r'^[\w.@+-]+$'
++    regex = r'\A[\w.@+-]+\Z'
+     message = _(
+         'Enter a valid username. This value may contain only letters, '
+         'numbers, and @/./+/-/_ characters.'
+```
+
+CONFIRMATION SUMMARY:
+- Both `ASCIIUsernameValidator` and `UnicodeUsernameValidator` are intended to use `\A[\w.@+-]+\Z` after this change.
+- The `\A` anchor matches only the start of the string, and `\Z` matches only the end of the string (unlike `$`, which also matches before a trailing newline), so trailing newlines in usernames will now be correctly rejected.
+
+CAVEAT: I was unable to open the actual file to verify its present content because it was reported as not found in the workspace. The diff above assumes the file still contains the original `r'^[\w.@+-]+$'` patterns in both classes. If the line numbers or surrounding context differ slightly from the actual file, the context lines in the diff may need adjustment to apply cleanly with `git apply`.

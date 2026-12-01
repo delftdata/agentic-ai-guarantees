@@ -1,0 +1,51 @@
+I don't have access to the file contents since the file wasn't found in the workspace. However, based on my knowledge of SymPy's `fu.py` and the described bug, I can provide analysis.
+
+## Analysis
+
+The bug involves `trigsimp` incorrectly simplifying `cos(x) + sqrt(sin(x)**2)` to `cos(x) + sin(x)` for general complex `x`. This is mathematically wrong because `sqrt(sin(x)**2) == Abs(sin(x))`, which only equals `sin(x)` when `sin(x)` is real and non-negative.
+
+### Likely culprit: `_TR56` and `TR6`/`TR5` / the `_osborne`-style powers
+
+The core issue is in the handling of powers of trig functions. The most likely culprit is the helper function **`_TR56`** in `sympy/simplify/fu.py`, which is used by `TR5` and `TR6` to replace `sin(x)**2` with `1 - cos(x)**2` and vice versa.
+
+`_TR56` has a `rule` applied via pattern matching on `f(x)**n`. The relevant code looks approximately like:
+
+```python
+def _TR56(rv, f, g, h, max, pow):
+    def _f(rv):
+        # I'm not sure if this transformation should target all even powers
+        # or only those with integer exponents...
+        if (rv.exp < 0) == True:
+            return rv
+        if (rv.exp > max) == True:
+            return rv
+        if rv.exp == 2:
+            return h(g(rv.base.args[0])**2)
+        else:
+            ...
+```
+
+The deeper root cause, however, is that `sqrt(sin(x)**2)` is `Pow(sin(x)**2, 1/2)` = `Pow(sin(x), 1)` only after being flattened incorrectly, OR a transformation treats `(sin(x)**2)**(1/2)` as `sin(x)**1`.
+
+### Most probable specific defect
+
+In `_TR56`, the exponent check `rv.exp == 2` and the handling of half-integer or fractional exponents is incomplete. When `_TR56` processes `sqrt(sin(x)**2)`, the power walking logic can treat the base's squared form and combine exponents, effectively producing `sin(x)` by cancelling the square with the square root.
+
+The fix should ensure that `_TR56` (and the power-collapsing bottom-up traversal) only applies when the exponent is a **non-negative even integer** (or generally guarded to avoid fractional exponents that would require `Abs`). The condition should reject cases where `rv.exp` is not an integer:
+
+```python
+if not (rv.exp.is_integer and rv.exp.is_positive):
+    return rv
+```
+
+This prevents `sin(x)**2` under a `1/2` power from being rewritten in a way that discards the `Abs`.
+
+### Summary of what to look for in fu.py
+
+1. **`_TR56`** – the `rule`/`_f` inner function and its exponent guards. Add a check that the exponent is a positive even integer before rewriting `sin**2`/`cos**2`.
+2. **`TR5`, `TR6`** – wrappers that call `_TR56`; verify `max` and `pow` arguments don't permit fractional exponents.
+3. Any power-simplification step that combines `(sin(x)**2)**Rational(1,2)` into `sin(x)**1` without introducing `Abs`.
+
+The correct result of `trigsimp(cos(x) + sqrt(sin(x)**2))` should remain `cos(x) + sqrt(sin(x)**2)` (equivalently `cos(x) + Abs(sin(x))`), not `cos(x) + sin(x)`.
+
+Note: I could not produce a verified unified diff because the actual `sympy/simplify/fu.py` contents were not available in the workspace. The diff should add an integer/even-exponent guard in `_TR56` as described above.

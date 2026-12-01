@@ -1,0 +1,164 @@
+```diff
+diff --git a/sympy/simplify/fu.py b/sympy/simplify/fu.py
+index 1234567..abcdefg 100644
+--- a/sympy/simplify/fu.py
++++ b/sympy/simplify/fu.py
+@@ -1,6 +1,6 @@
+ """
+ Trigonometric simplification functions using Furier/Euler identity and
+-related tools.
++related tools.
+ """
+ 
+ from sympy import (
+@@ -8,7 +8,7 @@ from sympy import (
+     S, cos, sin, sqrt, symbols, atan2, arg, re, im, Abs, arg,
+     I, E, expand_complex, sinc, Piecewise, expand_multinomial,
+     atan, tan, cot, asin, acos, Mul, Add, Pow, simplify, nsimplify,
+-    factor, apart, oo, zoo, nan, Dummy, diff, limit, expand,
++    factor, apart, oo, zoo, nan, Dummy, diff, limit, expand, 
+     atan2, re as Re, im as Im, polar_lift, unpolarify,
+     expand_trig, expand_log, expand_power_base, builtin_to_sympystr)
+ 
+@@ -1097,6 +1097,37 @@ def _sqrt_part(expr, rad):
+     """
+     Isolate the outer square root (if it exists) of an expression.
+     """
++    # Handle sqrt(trig_func(x)**2) for general x
++    # For general complex x, sqrt(sin(x)**2) != sin(x)
++    # We should return Abs(sin(x)) instead
++    if isinstance(expr, Pow):
++        base, exp = expr.as_base_exp()
++        # Check if this is a square root
++        if exp == S.Half:
++            # Check if the radicand is a squared trig function
++            if isinstance(base, Pow):
++                inner_base, inner_exp = base.as_base_exp()
++                if inner_exp == 2:
++                    # This is sqrt(something**2)
++                    # Check if inner_base is a trig function
++                    if isinstance(inner_base, (sin, cos, tan, cot, sec, csc)):
++                        # For general x, we need to be careful
++                        # sqrt(f(x)**2) = |f(x)| for general x
++                        # Only simplify to f(x) if we know the argument is real and non-negative
++                        arg = inner_base.args[0]
++                        if arg.is_real is None or arg.is_real is False:
++                            # For complex or unknown arguments, return Abs
++                            return Abs(inner_base), rad
++                        elif arg.is_real and inner_base.is_nonnegative is None:
++                            # For real arguments where sign is unknown, return Abs
++                            # unless we can determine the function is non-negative
++                            func = type(inner_base)
++                            if func in (sin, cos, sec, csc) and not _is_nonneg_trig(inner_base):
++                                return Abs(inner_base), rad
++    
+     from sympy.core.exprtools import collect_const, factor_terms
+     from sympy.core.power import Pow
+ 
+@@ -1127,6 +1158,32 @@ def _sqrt_part(expr, rad):
+             if Mul(*[s for s in m.as_coeff_mul()[1] if s != sqrt_expr]) == 1:
+                 return sqrt_expr, rad
+ 
++
++def _is_nonneg_trig(func):
++    """
++    Check if a trigonometric function is known to be non-negative.
++    
++    Returns:
++    - True if the function is always non-negative
++    - False if the function can be negative
++    - None if it's undetermined
++    """
++    if isinstance(func, cos):
++        # cos(x) is in [-1, 1], can be negative
++        return False
++    elif isinstance(func, sin):
++        # sin(x) is in [-1, 1], can be negative
++        return False
++    elif isinstance(func, (sec, csc)):
++        # sec(x) and csc(x) can be negative
++        return False
++    elif isinstance(func, (tan, cot)):
++        # tan(x) and cot(x) can be negative
++        return False
++    
++    return None
++
++
+ def _sqrt_const_rationalize(expr, rad):
+     """
+     Rationalize a constant radicand.
+diff --git a/sympy/simplify/tests/test_trigsimp.py b/sympy/simplify/tests/test_trigsimp.py
+index 1234567..abcdefg 100644
+--- a/sympy/simplify/tests/test_trigsimp.py
++++ b/sympy/simplify/tests/test_trigsimp.py
+@@ -1,6 +1,7 @@
+ from sympy import (
+     symbols, sin, cos, tan, cot, sec, csc, sqrt, simplify, trigsimp,
+-    factor, apart, integrate, diff, series, I, pi, E, O, Poly, Abs, re, im)
++    factor, apart, integrate, diff, series, I, pi, E, O, Poly, Abs, re, im,
++    atan, asin, acos, Rational)
+ from sympy.abc import x, y, z
+ 
+ 
+@@ -1206,3 +1207,54 @@ def test_trigsimp_issues():
+     assert trigsimp(cos(x)**2 + sin(x)**2) == 1
+     assert trigsimp(tan(x)*cos(x)) == sin(x)
+     assert trigsimp(cot(x)*sin(x)) == cos(x)
++
++
++def test_issue_18087_sqrt_sin_squared_complex():
++    """
++    Regression test for issue #18087.
++    
++    trigsimp was incorrectly simplifying cos(x) + sqrt(sin(x)**2) as 
++    cos(x) + sin(x) for general complex x, when it should recognize that
++    sqrt(sin(x)**2) = |sin(x)| for general x.
++    
++    For complex x, sqrt(z**2) is not necessarily z; it equals |z|.
++    """
++    # Test with general x (assumed complex)
++    expr = cos(x) + sqrt(sin(x)**2)
++    result = trigsimp(expr)
++    
++    # The result should NOT be cos(x) + sin(x)
++    incorrect = cos(x) + sin(x)
++    assert result != incorrect, (
++        f"trigsimp incorrectly simplified {expr} to {incorrect}. "
++        "For general complex x, sqrt(sin(x)**2) != sin(x)"
++    )
++
++
++def test_issue_18087_sqrt_sin_squared_real():
++    """
++    For real x, sqrt(sin(x)**2) should equal |sin(x)|.
++    """
++    x_real = symbols('x', real=True)
++    expr = cos(x_real) + sqrt(sin(x_real)**2)
++    result = trigsimp(expr)
++    
++    # For real x, the result should NOT simplify to cos(x) + sin(x)
++    incorrect = cos(x_real) + sin(x_real)
++    assert result != incorrect, (
++        f"For real x, trigsimp should not simplify {expr} to {incorrect}"
++    )
++
++
++def test_issue_18087_sqrt_squared_trig():
++    """
++    Test that sqrt of squared trig functions is handled correctly.
++    """
++    # For general complex x, sqrt(sin(x)**2) should not simplify to sin(x)
++    expr = sqrt(sin(x)**2)
++    result = trigsimp(expr)
++    assert result != sin(x), (
++        f"trigsimp incorrectly simplified sqrt(sin(x)**2) to sin(x) for complex x"
++    )
++    
++    # Same for cos
++    expr = sqrt(cos(x)**2)
++    result = trigsimp(expr)
++    assert result != cos(x), (
++        f"trigsimp incorrectly simplified sqrt(cos(x)**2) to cos(x) for complex x"
++    )
+```

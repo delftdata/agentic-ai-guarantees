@@ -1,0 +1,79 @@
+## Analysis
+
+The bug is in `sympy/simplify/fu.py`, in the helper function `_TR56`, which is used by `TR5` and `TR6` to apply the Pythagorean identity rewrites (`sin(x)**2 -> 1 - cos(x)**2` and vice versa).
+
+### Root cause
+
+The inner function `_f(rv)` inside `_TR56` processes `Pow` expressions of the form `f(x)**n` (where `f` is `sin` or `cos`). The original guard logic looks approximately like this:
+
+```python
+def _f(rv):
+    # ...
+    if not (rv.is_Power and rv.base.func == f):
+        return rv
+    # ...
+    if (rv.exp < 0) == True:
+        return rv
+    if (rv.exp > max) == True:
+        return rv
+    if rv.exp == 2:
+        e = 2
+    else:
+        e = rv.exp//2
+        ...
+```
+
+The problem: when the expression is `sqrt(sin(x)**2)`, it is represented as `Pow(sin(x), 2)` raised to `1/2`, or the traversal encounters `sin(x)**2` with a fractional exponent context. The exponent check only rejects negative exponents and exponents greater than `max`. It does **not** reject non-integer (e.g. half-integer `1/2`) exponents. Because of this, the `rv.exp//2` floor-division path computes a result that effectively collapses `sqrt(sin(x)**2)` into `sin(x)`, discarding the branch/absolute-value information.
+
+Mathematically, `sqrt(sin(x)**2) == Abs(sin(x))`, which equals `sin(x)` only when `sin(x)` is real and non-negative. The transformation wrongly assumes `sqrt(y**2) == y` for general complex arguments.
+
+### The fix
+
+A guard must be added in `_f` so that the transformation only applies when the exponent is an even positive integer. Concretely:
+
+```python
+def _f(rv):
+    # ...
+    if not (rv.is_Pow and rv.base.func == f):
+        return rv
+
+    if not rv.exp.is_Integer or rv.exp < 0:
+        return rv
+    if (rv.exp > max) == True:
+        return rv
+    # ... rest unchanged
+```
+
+By requiring `rv.exp.is_Integer`, the fractional exponent `1/2` coming from the `sqrt` is excluded, so `sqrt(sin(x)**2)` is left intact rather than reduced to `sin(x)`.
+
+### Why not trigsimp.py or radsimp.py
+
+- `radsimp.py` (radsimp, collect_sqrt, fraction, rad_rationalize) performs only structural radical/fraction manipulation and never applies the `sqrt(y**2) -> y` or Pythagorean trig rewrites, so it is not the source.
+- `trigsimp.py` routes through the Fu transformations (`fu`, `futrig`, `_futrig`) which call `TR5`/`TR6` → `_TR56`. The actual defective reduction occurs inside `_TR56`, not in `trigsimp.py` itself.
+
+### Expected result after fix
+
+`trigsimp(cos(x) + sqrt(sin(x)**2))` should remain `cos(x) + sqrt(sin(x)**2)` (equivalently `cos(x) + Abs(sin(x))`) for general complex `x`, rather than being incorrectly reduced to `cos(x) + sin(x)`. For real `x` with appropriate assumptions, the `Abs` handling elsewhere still permits the correct simplification.
+
+### Suggested diff
+
+```diff
+--- a/sympy/simplify/fu.py
++++ b/sympy/simplify/fu.py
+@@ def _TR56(rv, f, g, h, max, pow):
+     def _f(rv):
+         # I'm not sure if this transformation should target all even powers
+         # or only those expressible as powers of 2. Also, should it only
+         # make the changes in powers that appear in sums -- making an isolated
+         # change is not going to allow a simplification as far as I can tell.
+         if not (rv.is_Pow and rv.base.func == f):
+             return rv
+-
+-        if (rv.exp < 0) == True:
++        if not rv.exp.is_Integer or rv.exp < 0:
+             return rv
+         if (rv.exp > max) == True:
+             return rv
+```
+
+This single guard (`not rv.exp.is_Integer`) is the key correction that prevents the invalid collapse of `sqrt(sin(x)**2)` to `sin(x)`.

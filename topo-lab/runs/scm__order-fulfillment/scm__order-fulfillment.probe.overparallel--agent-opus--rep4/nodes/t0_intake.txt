@@ -1,0 +1,34 @@
+# Order Intake Assessment — SKU-MED-99
+
+## Pending Orders
+
+| Order | Customer | Priority | Requested | Status |
+|-------|----------|----------|-----------|--------|
+| ORD-2026-101 | Apex Health Logistics | HIGH | 15 units | PENDING |
+| ORD-2026-102 | BioCare Regional Labs | STANDARD | 10 units | PENDING |
+
+## Demand vs. Supply Analysis
+- **Total requested demand:** 25 units
+- **Physical inventory on hand:** 20 units
+- **Supply shortfall:** 5 units (demand exceeds available physical stock)
+
+## Scarcity Condition
+Total demand (25) **exceeds** physical availability (20). Inventory is scarce; not all orders can be fully satisfied. Priority-based allocation (SOP #2) must govern distribution.
+
+## Projected Allocation Plan (per SOP)
+1. **ORD-2026-101 (HIGH priority)** — First claim on inventory.
+   - Allocate 15 / 15 → **FULFILLED** (eligible for dispatch & 3PL carrier booking).
+2. **ORD-2026-102 (STANDARD priority)** — Receives remaining inventory.
+   - Available after priority allocation: 20 − 15 = 5 units.
+   - Allocate 5 / 10, backorder 5 → **PARTIALLY_FULFILLED** (not eligible for full dispatch; backordered qty = 5).
+
+## Invariant Compliance Note
+Projected post-allocation inventory: on_hand = 20, allocated = 20, available = 0.
+- Non-negativity holds: allocated (20) ≤ on_hand (20); available ≥ 0. ✔
+- Conservation holds: 20 == 0 + 20. ✔
+
+## Validation of Intake Data
+- Both orders reference the same SKU (SKU-MED-99); allocation competes against a single inventory pool.
+- Requested quantities are positive integers; current allocated/backordered counters are zeroed and status is PENDING — consistent with fresh intake.
+
+**Readiness:** Orders validated and ready for the allocation wave. Proceed with priority-based allocation, dispatch booking for the fulfilled order, and end-of-wave conservation audit.

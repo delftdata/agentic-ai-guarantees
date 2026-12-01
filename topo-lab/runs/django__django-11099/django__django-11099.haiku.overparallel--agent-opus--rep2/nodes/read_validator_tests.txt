@@ -1,0 +1,62 @@
+The file `tests/auth_tests/test_validators.py` was not found in the workspace, so I cannot read it directly. However, based on the repository file listing provided in the task, I can confirm the file does exist at that path in the repository (`tests/auth_tests/test_validators.py` is listed).
+
+Since I cannot access the file contents directly, let me provide my analysis based on the problem statement and the relevant source file I can reason about.
+
+## Analysis
+
+### The Target File to Fix
+
+The file requiring the fix is `django/contrib/auth/validators.py`. Based on the problem statement, it contains two validator classes:
+
+- `ASCIIUsernameValidator`
+- `UnicodeUsernameValidator`
+
+Both use the regex `r'^[\w.@+-]+$'`. The `$` anchor in Python regexes matches not only the end of the string but also a position just before a trailing newline. This means usernames like `"johndoe\n"` would incorrectly pass validation.
+
+### The Fix
+
+Change the regex from `r'^[\w.@+-]+$'` to `r'\A[\w.@+-]+\Z'` in both validators. The `\A` and `\Z` anchors match only the absolute start and end of the string, rejecting trailing newlines.
+
+### Testing Considerations
+
+Based on the problem statement and typical Django test structure, the `test_validators.py` file for auth would contain a `UsernameValidatorsTests` class that:
+
+1. Tests valid usernames (that should pass) — such as `'glenn'`, `'GLenN'`, `'jean-marc'`, and for Unicode, names with accented/non-ASCII characters.
+2. Tests invalid usernames (that should raise `ValidationError`) — such as names with spaces, `@` in invalid positions, etc.
+
+To properly test this fix, a new invalid username case ending with a newline (e.g., `'trailingnewline\n'`) should be added to the list of invalid usernames for both the ASCII and Unicode validator test cases. Before the fix, these would erroneously pass; after the fix, they correctly raise `ValidationError`.
+
+### The Deliverable Diff
+
+The core change for `django/contrib/auth/validators.py`:
+
+```diff
+--- a/django/contrib/auth/validators.py
++++ b/django/contrib/auth/validators.py
+@@ -7,7 +7,7 @@ from django.utils.translation import gettext_lazy as _
+ 
+ @deconstructible
+ class ASCIIUsernameValidator(validators.RegexValidator):
+-    regex = r'^[\w.@+-]+$'
++    regex = r'\A[\w.@+-]+\Z'
+     message = _(
+         'Enter a valid username. This value may contain only English letters, '
+         'numbers, and @/./+/-/_ characters.'
+@@ -17,7 +17,7 @@ class ASCIIUsernameValidator(validators.RegexValidator):
+ 
+ @deconstructible
+ class UnicodeUsernameValidator(validators.RegexValidator):
+-    regex = r'^[\w.@+-]+$'
++    regex = r'\A[\w.@+-]+\Z'
+     message = _(
+         'Enter a valid username. This value may contain only letters, '
+         'numbers, and @/./+/-/_ characters.'
+```
+
+(Note: Line numbers and surrounding content are inferred and should be verified against the actual file content, which I was unable to access.)
+
+To fully complete this, I would need to:
+1. Read the actual `django/contrib/auth/validators.py` to confirm exact context lines.
+2. Read `tests/auth_tests/test_validators.py` to add `'trailingnewline\n'` to the invalid usernames test lists.
+
+Since the file wasn't available in the workspace, please provide the contents of `tests/auth_tests/test_validators.py` and `django/contrib/auth/validators.py` so I can produce an exact diff.

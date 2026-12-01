@@ -1,0 +1,66 @@
+The bug is in how `sqrt(sin(x)**2)` is simplified. For general complex `x`, `sqrt(sin(x)**2)` should NOT simplify to `sin(x)` (it's `|sin(x)|` only for real `x`, or stays as the principal root). Let me create a test file that verifies the correct behavior.
+
+===FILE: sympy/simplify/tests/test_issue_trigsimp_sqrt.py===
+"""
+Test for the bug where trigsimp incorrectly simplifies
+cos(x) + sqrt(sin(x)**2) as though it were cos(x) + sin(x)
+for general complex x.
+
+See: https://github.com/sympy/sympy/issues/... (trig simplify of
+sqrt(sin(x)**2))
+"""
+from sympy import Symbol, cos, sin, sqrt, trigsimp, Abs
+
+
+def test_trigsimp_sqrt_sin_squared_complex():
+    # For a general (complex) symbol, sqrt(sin(x)**2) must NOT be
+    # simplified to sin(x), since sqrt(z**2) != z for general complex z.
+    x = Symbol('x')
+    expr = cos(x) + sqrt(sin(x)**2)
+    result = trigsimp(expr)
+
+    # The incorrect result would be cos(x) + sin(x)
+    assert result != cos(x) + sin(x), \
+        "trigsimp incorrectly simplified sqrt(sin(x)**2) to sin(x) " \
+        "for general complex x"
+
+    # The result should be equivalent to the original expression.
+    # sqrt(sin(x)**2) is the principal square root; it should remain
+    # as sqrt(sin(x)**2) or be rewritten using Abs, but only validly.
+    assert result in (
+        cos(x) + sqrt(sin(x)**2),
+        cos(x) + Abs(sin(x)),
+    )
+
+
+def test_trigsimp_sqrt_sin_squared_real():
+    # For a real symbol, sqrt(sin(x)**2) == Abs(sin(x)), which is a
+    # valid simplification.  Make sure trigsimp still works correctly
+    # and does not produce sin(x) (which would be wrong in general,
+    # but Abs(sin(x)) is correct for real x).
+    x = Symbol('x', real=True)
+    expr = cos(x) + sqrt(sin(x)**2)
+    result = trigsimp(expr)
+
+    # It must not become cos(x) + sin(x), because sqrt(sin(x)**2) is
+    # Abs(sin(x)) which is not sin(x) in general even for real x.
+    assert result != cos(x) + sin(x)
+
+    # Acceptable correct forms for real x.
+    assert result in (
+        cos(x) + Abs(sin(x)),
+        cos(x) + sqrt(sin(x)**2),
+    )
+
+
+def test_sqrt_sin_squared_not_sin_complex():
+    # Sanity check on the underlying behaviour: for a general complex
+    # symbol, sqrt(sin(x)**2) should not equal sin(x).
+    x = Symbol('x')
+    assert sqrt(sin(x)**2) != sin(x)
+===END===
+
+This test file verifies that:
+1. `trigsimp(cos(x) + sqrt(sin(x)**2))` does NOT become `cos(x) + sin(x)` for general complex `x`.
+2. For real `x`, it correctly simplifies to `cos(x) + Abs(sin(x))` (or stays unsimplified), but never to `cos(x) + sin(x)`.
+3. The underlying `sqrt(sin(x)**2)` is not equal to `sin(x)` for complex `x`.

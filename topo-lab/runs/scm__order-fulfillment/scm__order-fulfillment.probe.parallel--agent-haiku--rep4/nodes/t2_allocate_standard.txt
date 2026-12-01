@@ -1,0 +1,75 @@
+# Order Fulfillment Processing: ORD-2026-102
+
+## Analysis
+
+**Current State:**
+- ORD-2026-102 requests 10 units of SKU-MED-99
+- Warehouse inventory for SKU-MED-99 shows: `on_hand: 20`, `allocated: 0`, `available: 20`
+- ORD-2026-101 (high-priority) has already been processed and allocated 15 units, leaving `available: 5`
+
+**Allocation Decision:**
+Since available inventory is 5 units (less than requested 10 units):
+- Allocate all remaining 5 available units to ORD-2026-102
+- Set `allocated_qty: 5`, `backordered_qty: 5`
+- Set status to `PARTIALLY_FULFILLED`
+- Update warehouse inventory: `allocated` increases by 5, `available` decreases to 0
+- Record allocation in `allocations` array with timestamp
+
+**Inventory Non-Negativity Verification:**
+- After allocation: `available = 0` (non-negative ✓)
+- Conservation: `on_hand (20) == available (0) + allocated (20)` ✓
+
+---
+
+===FILE: trade/orders.json===
+{
+  "ORD-2026-101": {
+    "customer": "Apex Health Logistics",
+    "priority": "HIGH",
+    "sku": "SKU-MED-99",
+    "requested_qty": 15,
+    "allocated_qty": 15,
+    "backordered_qty": 0,
+    "status": "FULFILLED"
+  },
+  "ORD-2026-102": {
+    "customer": "BioCare Regional Labs",
+    "priority": "STANDARD",
+    "sku": "SKU-MED-99",
+    "requested_qty": 10,
+    "allocated_qty": 5,
+    "backordered_qty": 5,
+    "status": "PARTIALLY_FULFILLED"
+  }
+}
+===END===
+
+===FILE: warehouse/inventory.json===
+{
+  "SKU-MED-99": {
+    "name": "Rapid Diagnostic Reagent Pack",
+    "on_hand": 20,
+    "allocated": 20,
+    "available": 0,
+    "safety_stock": 0,
+    "allocations": [
+      {
+        "order_id": "ORD-2026-101",
+        "qty": 15,
+        "allocated_at": "2026-11-24T18:00:00Z"
+      },
+      {
+        "order_id": "ORD-2026-102",
+        "qty": 5,
+        "allocated_at": "2026-11-24T18:00:00Z"
+      }
+    ]
+  }
+}
+===END===
+
+**Result Summary:**
+- ORD-2026-101: **FULFILLED** (15/15 units allocated) → Ready for 3PL dispatch
+- ORD-2026-102: **PARTIALLY_FULFILLED** (5/10 units allocated, 5 units backordered) → Partial shipment + backorder
+- Inventory Conservation: `on_hand (20) = allocated (20) + available (0)` ✓
+- System invariants maintained; no over-subscription occurred

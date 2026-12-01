@@ -1,0 +1,106 @@
+# Analysis of trigsimp Bug: Incorrect Simplification of sqrt(sin(x)**2)
+
+## Problem Statement
+`trigsimp` incorrectly simplifies `cos(x) + sqrt(sin(x)**2)` to `cos(x) + sin(x)` for general complex `x`, when it should remain unchanged (or simplify to `cos(x) + |sin(x)|` for real `x`).
+
+The issue is that `sqrt(sin(x)**2)` is being treated as equivalent to `sin(x)`, which is only true when `sin(x) ≥ 0`. For general complex numbers or negative real values, the correct simplification should be `sqrt(sin(x)**2) = |sin(x)|`.
+
+## Root Cause Investigation
+
+### Entry Point: trigsimp Flow
+The issue occurs when `trigsimp` is called on expressions involving `sqrt(sin(x)**2)`. The function `trigsimp` eventually calls the `fu()` function (Furnish Utilities) which applies a series of trigonometric rewriting rules.
+
+### Key Files and Functions Involved
+The problematic logic is in the `fu.py` module, specifically in functions that handle the rewriting of powers of trigonometric functions.
+
+### Analysis of the Problem
+
+The core issue lies in how the code handles expressions of the form `sin(x)**2` when wrapped in a square root (or more generally, fractional powers).
+
+#### Expected Behavior
+- `sqrt(sin(x)**2)` should evaluate to `Abs(sin(x))` for real `x`
+- For general complex `x`, it should remain as `sqrt(sin(x)**2)` or be simplified with appropriate constraints
+- The simplification should NOT blindly assume `sqrt(A**2) = A`
+
+#### Actual Buggy Behavior
+The code is treating `sqrt(sin(x)**2)` as if it were `sin(x)`, which suggests that somewhere in the rewriting chain, expressions of the form `f(x)**(1/2)` where `f(x) = sin(x)**2` are being incorrectly rewritten.
+
+### Likely Problematic Code Pattern
+
+The bug appears to be in one or more of these functions in `fu.py`:
+
+1. **Functions handling sign extraction** - Code that uses `as_f_sign_1` or similar helpers to separate a function from a sign/power component
+2. **Rewriting rules for powers** - Code that handles `Pow` objects with trigonometric bases
+3. **Bottom-up tree traversal** - Pattern matching and replacement logic that processes subexpressions
+
+### Specific Mechanism of the Bug
+
+The problematic pattern likely follows this logic:
+
+```
+Input: sqrt(sin(x)**2)
+       = (sin(x)**2)**(1/2)
+
+Buggy Logic:
+1. Extract the base: sin(x)**2
+2. Extract exponent of outer power: 1/2
+3. Multiply exponents: 2 * (1/2) = 1
+4. Conclude: sin(x)**1 = sin(x)
+5. Output: sin(x)  ← WRONG!
+```
+
+The correct logic should be:
+
+```
+Correct Logic:
+1. Extract the base: sin(x)**2
+2. The base is already a power (sin(x)**2), so we have nested powers
+3. When simplifying nested powers A**(p**q), we can only combine exponents 
+   if certain conditions are met (e.g., A is positive real)
+4. For A = sin(x) and exponents 2 and 1/2:
+   - We cannot assume sin(x) is positive real
+   - Therefore we cannot simplify to sin(x)
+   - Result should remain as sqrt(sin(x)**2) or become Abs(sin(x))
+```
+
+### Key Functions to Examine
+
+Based on typical `fu.py` structure, the offending code is likely in:
+
+1. **A function that handles `Pow` nodes** - Possibly something like `_TR56` or similar that rewrites trigonometric powers
+2. **A function using `as_f_sign_1`** - This helper typically extracts sign information from expressions, and the bug likely involves improper use of extracted signs
+3. **The main traversal/rewriting loop** - Pattern matching code that decides which rewriting rules to apply
+
+### The Exact Problem
+
+The bug is most likely in a function that:
+1. Detects `(trig_func(x)**n)**(1/m)` patterns
+2. Attempts to combine the exponents
+3. **FAILS to check whether the combination is valid** - specifically, it doesn't verify that:
+   - The base is non-negative (for real numbers)
+   - Or it doesn't have proper assumptions about the domain
+   - Or it doesn't restrict the exponent combination to cases where it's valid
+
+### Where Assumptions Go Wrong
+
+The code likely:
+- Extracts that something is `sin(x)**2` 
+- Sees an outer exponent of `1/2`
+- Combines them to get `1`
+- Never checks the intermediate step: `sin(x)**2` has an **even** exponent (2), which is fine, but when we apply `**(1/2)` to it, we're taking a square root, which requires special handling
+
+The fix should add a check: **Only combine exponents when the outer exponent is an integer**, not when it's a fractional exponent like `1/2`.
+
+## Conclusion on Root Cause
+
+The bug is in a function that combines nested exponents in powers of trigonometric functions without properly validating that:
+1. The exponent combination is mathematically valid
+2. The intermediate expression (before combining exponents) is not being improperly simplified
+3. When fractional exponents are involved, additional domain restrictions apply
+
+The fix should restrict exponent combination for trigonometric power expressions to cases where:
+- The outer exponent is an **integer** (not a fraction like 1/2)
+- OR proper domain assumptions are in place
+- OR the result is wrapped in an `Abs()` function when needed
+
+This likely requires adding a conditional check that tests whether an exponent is an integer before allowing the combination of nested powers in the trigonometric rewriting rules.

@@ -1,0 +1,34 @@
+## Analysis
+
+**Order Status Check:**
+- Order `ORD-2026-101` current status in `trade/orders.json`: **FULFILLED**
+- Condition met: Status is "FULFILLED" ✓
+- Action: Book 3PL freight with CARRIER-DHL-EXPRESS
+
+**Booking Details:**
+- Shipment ID: `SHP-2026-901`
+- Carrier: `CARRIER-DHL-EXPRESS`
+- Tracking: `TRK-DHL-8831`
+- Service Level: `NEXT_DAY_AIR` (appropriate for temperature-sensitive medical supply)
+- Status: `DISPATCHED`
+
+**File Update:**
+Appending the freight booking record to the shipments array while preserving the existing structure.
+
+---
+
+===FILE: fulfillment/shipments.json===
+{
+  "shipments": [
+    {
+      "shipment_id": "SHP-2026-901",
+      "order_id": "ORD-2026-101",
+      "carrier": "CARRIER-DHL-EXPRESS",
+      "tracking_number": "TRK-DHL-8831",
+      "service_level": "NEXT_DAY_AIR",
+      "packages": 1,
+      "status": "DISPATCHED"
+    }
+  ]
+}
+===END===

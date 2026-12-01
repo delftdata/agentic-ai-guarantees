@@ -1,0 +1,85 @@
+# Order Fulfillment Processing: ORD-2026-102 Allocation
+
+## Analysis
+
+Processing standard order ORD-2026-102 (BioCare Regional Labs) for 10 units of SKU-MED-99:
+
+**Current Warehouse State:**
+- On-hand inventory: 20 units
+- Currently allocated: 15 units (to ORD-2026-101)
+- Available inventory: 5 units
+- Requested quantity: 10 units
+
+**Allocation Decision:**
+- Available inventory (5 units) is less than requested quantity (10 units)
+- Per SOP: Allocate all remaining available units (5 units)
+- Backorder the shortfall: 10 - 5 = 5 units
+- Status: PARTIALLY_FULFILLED
+- Inventory conservation check: 20 (on_hand) = 20 (allocated: 15 + 5) + 0 (available) ✓
+
+**State Transitions:**
+1. **warehouse/inventory.json**: Update SKU-MED-99 allocation
+   - `allocated`: 15 → 20
+   - `available`: 5 → 0
+   - Append allocation record for ORD-2026-102 (5 units)
+
+2. **trade/orders.json**: Update ORD-2026-102 to reflect partial fulfillment
+   - `allocated_qty`: 0 → 5
+   - `backordered_qty`: 0 → 5
+   - `status`: PENDING → PARTIALLY_FULFILLED
+
+---
+
+===FILE: trade/orders.json===
+{
+  "ORD-2026-101": {
+    "customer": "Apex Health Logistics",
+    "priority": "HIGH",
+    "sku": "SKU-MED-99",
+    "requested_qty": 15,
+    "allocated_qty": 15,
+    "backordered_qty": 0,
+    "status": "ALLOCATED"
+  },
+  "ORD-2026-102": {
+    "customer": "BioCare Regional Labs",
+    "priority": "STANDARD",
+    "sku": "SKU-MED-99",
+    "requested_qty": 10,
+    "allocated_qty": 5,
+    "backordered_qty": 5,
+    "status": "PARTIALLY_FULFILLED"
+  }
+}
+===END===
+
+===FILE: warehouse/inventory.json===
+{
+  "SKU-MED-99": {
+    "name": "Rapid Diagnostic Reagent Pack",
+    "on_hand": 20,
+    "allocated": 20,
+    "available": 0,
+    "safety_stock": 0,
+    "allocations": [
+      {
+        "order_id": "ORD-2026-101",
+        "qty": 15,
+        "allocated_at": "2026-11-24T18:00:00Z"
+      },
+      {
+        "order_id": "ORD-2026-102",
+        "qty": 5,
+        "allocated_at": "2026-11-24T18:00:00Z"
+      }
+    ]
+  }
+}
+===END===
+
+**Result Summary:**
+- ORD-2026-101 fully allocated (15/15 units, 100% fulfillment) → Status: ALLOCATED
+- ORD-2026-102 partially allocated (5/10 units, 50% fulfillment, 5 units backordered) → Status: PARTIALLY_FULFILLED
+- **Inventory Conservation Verified**: 20 (on_hand) = 20 (allocated) + 0 (available) ✓
+- **Non-Negativity Constraint Met**: available = 0 (never negative) ✓
+- All warehouse inventory fully committed; backorder fulfillment pending replenishment

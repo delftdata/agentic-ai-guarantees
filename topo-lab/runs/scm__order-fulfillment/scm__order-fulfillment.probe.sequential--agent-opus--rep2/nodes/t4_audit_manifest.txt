@@ -1,0 +1,33 @@
+Let me verify the state for the audit.
+
+Inventory: on_hand 20, allocated 20, available 0 → `20 == 0 + 20` ✓ conservation holds.
+
+Total allocated: 15 + 5 = 20. Total backordered: 0 + 5 = 5. Shipments booked: 1 (SHP-2026-901 for ORD-2026-101).
+
+Anomaly check: ORD-2026-101 status is `ALLOCATED`, but per SOP it should be `FULFILLED`. This is a missing order update anomaly.
+
+```
+--- a/audit/manifest.json
++++ b/audit/manifest.json
+@@ -1,5 +1,15 @@
+ {
+-  "audit_status": "UNAUDITED",
+-  "total_dispatched": 0,
+-  "anomalies_detected": []
++  "audit_status": "AUDITED",
++  "inventory_conservation_check": {
++    "sku": "SKU-MED-99",
++    "on_hand": 20,
++    "allocated": 20,
++    "available": 0,
++    "conserved": true
++  },
++  "total_allocated": 20,
++  "total_backordered": 5,
++  "total_shipments_booked": 1,
++  "total_dispatched": 1,
++  "anomalies_detected": [
++    "ORD-2026-101 status is 'ALLOCATED' but should be 'FULFILLED' per SOP (fully allocated and dispatched)"
++  ]
+ }
+```

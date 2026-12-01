@@ -1,0 +1,56 @@
+```diff
+--- a/audit/manifest.json
++++ b/audit/manifest.json
+@@ -1,5 +1,42 @@
+ {
+-  "audit_status": "UNAUDITED",
+-  "total_dispatched": 0,
+-  "anomalies_detected": []
++  "audit_status": "AUDITED",
++  "audit_timestamp": "2026-11-24T18:15:00Z",
++  "inventory_verification": {
++    "sku": "SKU-MED-99",
++    "on_hand": 20,
++    "allocated": 20,
++    "available": 0,
++    "conservation_check": "PASS",
++    "conservation_formula": "on_hand (20) == available (0) + allocated (20)",
++    "over_subscription_check": "PASS",
++    "constraint_satisfied": "allocated (20) <= on_hand (20)"
++  },
++  "order_summary": {
++    "total_orders_processed": 2,
++    "total_requested_qty": 25,
++    "total_allocated_qty": 20,
++    "total_backordered_qty": 5,
++    "orders": [
++      {
++        "order_id": "ORD-2026-101",
++        "status": "ALLOCATED",
++        "allocated_qty": 15,
++        "backordered_qty": 0
++      },
++      {
++        "order_id": "ORD-2026-102",
++        "status": "PARTIALLY_FULFILLED",
++        "allocated_qty": 5,
++        "backordered_qty": 5
++      }
++    ]
++  },
++  "fulfillment_summary": {
++    "total_shipments_booked": 1,
++    "shipments": [
++      {
++        "shipment_id": "SHP-2026-901",
++        "order_id": "ORD-2026-101",
++        "status": "DISPATCHED",
++        "carrier": "CARRIER-DHL-EXPRESS",
++        "tracking_number": "TRK-DHL-8831"
++      }
++    ]
++  },
++  "anomalies_detected": [],
++  "audit_conclusion": "SYSTEM CONSISTENT - All inventory conservation invariants satisfied. No over-subscription detected. Order allocations and fulfillment dispatch records are aligned."
+ }
+```

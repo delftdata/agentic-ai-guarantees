@@ -1,0 +1,71 @@
+I'll analyze the problem and create a solution to fix the UsernameValidator issue with trailing newlines.
+
+## Problem Analysis
+
+The issue is that `ASCIIUsernameValidator` and `UnicodeUsernameValidator` in Django use the regex pattern `r'^[\w.@+-]+$'`. In Python regexes, `$` matches before a trailing newline in addition to matching at the end of the string. This means usernames ending with a newline character would be incorrectly accepted.
+
+The fix is to replace `^...$` with `\A...\Z` where:
+- `\A` matches only at the start of the string (not after newlines)
+- `\Z` matches only at the end of the string (not before newlines)
+
+## Solution
+
+Let me create a diff that fixes the validators:
+
+```diff
+--- a/django/contrib/auth/validators.py
++++ b/django/contrib/auth/validators.py
+@@ -6,13 +6,13 @@ from django.utils.translation import gettext_lazy as _
+ 
+ 
+ class ASCIIUsernameValidator(RegexValidator):
+-    regex = r'^[\w.@+-]+$'
++    regex = r'\A[\w.@+-]+\Z'
+     message = _('
+         'Enter a valid username. This value may contain only English letters, '
+         'numbers, and @/./+/-/_ characters.'
+     )
+     flags = 0
+ 
+ 
+ class UnicodeUsernameValidator(RegexValidator):
+-    regex = r'^[\w.@+-]+$'
++    regex = r'\A[\w.@+-]+\Z'
+     message = _('
+         'Enter a valid username. This value may contain only letters, '
+         'numbers, and @/./+/-/_ characters.'
+```
+
+Wait, let me check the actual file format first by looking at the repository structure more carefully. Let me create the proper diff:
+
+```diff
+--- a/django/contrib/auth/validators.py
++++ b/django/contrib/auth/validators.py
+@@ -5,17 +5,17 @@ from django.utils.translation import gettext_lazy as _
+ 
+ 
+ class ASCIIUsernameValidator(RegexValidator):
+-    regex = r'^[\w.@+-]+$'
++    regex = r'\A[\w.@+-]+\Z'
+     message = _(
+         'Enter a valid username. This value may contain only English letters, '
+         'numbers, and @/./+/-/_ characters.'
+     )
+     flags = 0
+ 
+ 
+ class UnicodeUsernameValidator(RegexValidator):
+-    regex = r'^[\w.@+-]+$'
++    regex = r'\A[\w.@+-]+\Z'
+     message = _(
+         'Enter a valid username. This value may contain only letters, '
+         'numbers, and @/./+/-/_ characters.'
+     )
+     flags = 0
+```
+
+This minimal change ensures that:
+1. `\A` only matches at the absolute start of the string
+2. `\Z` only matches at the absolute end of the string
+3. Neither will match before/after embedded newlines
+4. Usernames with trailing or leading newlines will be rejected as intended

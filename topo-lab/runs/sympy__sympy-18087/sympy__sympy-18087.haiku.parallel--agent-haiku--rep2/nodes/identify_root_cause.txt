@@ -1,0 +1,99 @@
+# Analysis: Root Cause of trigsimp Incorrect Simplification
+
+## Problem Summary
+`trigsimp(cos(x) + sqrt(sin(x)**2))` incorrectly returns `cos(x) + sin(x)` for general complex `x`, when it should return `cos(x) + Abs(sin(x))`.
+
+The issue is that `sqrt(sin(x)**2)` is being simplified to `sin(x)` instead of `Abs(sin(x))`.
+
+## Root Cause Location
+
+The exact issue is in **`/repo/sympy/core/power.py`** in the **`Pow._eval_simplify()` method** (around lines 656-750, specifically lines 715-716).
+
+### The Problematic Code
+
+In `/repo/sympy/core/power.py`, the `_eval_simplify` method contains:
+
+```python
+if b % 2 == 0 and p == S.Half:
+    return Pow(self.base, b/2)
+```
+
+This code is reached when evaluating `sqrt(expr**(even_number))` and simplifies it to `expr**(even_number/2)` **without checking if the base is real or complex**.
+
+### Code Context
+
+The problematic section is in the `_eval_simplify` method of the `Pow` class:
+- **File**: `/repo/sympy/core/power.py`
+- **Method**: `_eval_simplify` (starts around line 656)
+- **Problematic code**: Lines 715-716
+
+The method checks if:
+1. The exponent of the base `b` is even
+2. The outer exponent `p` is `S.Half` (i.e., 1/2)
+
+When both conditions are true, it returns `Pow(self.base, b/2)`, which is equivalent to simplifying `sqrt(expr**b)` to `expr**(b/2)`.
+
+### Why This Is Wrong
+
+For general (possibly complex) values:
+- **Mathematically**: `sqrt(z**2) = |z|` for any complex number `z`
+- **Implementation**: The code should return `Abs(self.base)**(b/2)` instead of `self.base**(b/2)`
+- **Current behavior**: Assumes `self.base` is non-negative or real, which is not always true
+
+### How It Works Currently
+
+When we have `sqrt(sin(x)**2)`:
+1. This is represented as `Pow(Pow(sin(x), 2), Rational(1,2))` 
+2. The outer `Pow._eval_simplify()` is called
+3. It detects: base = `sin(x)**2`, exponent = `1/2`
+4. It then checks the structure of `sin(x)**2`:
+   - If `sin(x)**2` is a `Pow` with exponent 2
+   - The problematic code at line 715-716 returns `sin(x)`
+5. This is INCORRECT for complex `x` because `sqrt(sin(x)**2)` ≠ `sin(x)` when `sin(x)` is complex
+
+### Why It Works for Real x
+
+When `x` is marked as `real=True`:
+- The assumptions system knows that `sin(x)` is real
+- Different code paths are taken (possibly in `Abs` simplification or elsewhere)
+- The correct result `Abs(sin(x))` is returned
+
+## Secondary Involvement
+
+While the primary issue is in `power.py`, the secondary simplification stages that make it worse are:
+
+1. **`trigsimp()` in `/repo/sympy/simplify/trigsimp.py`**: Calls various simplification functions including those that evaluate `Pow` expressions
+2. **`radsimp()` in `/repo/sympy/simplify/radsimp.py`**: May call functions that trigger the problematic `Pow._eval_simplify()` logic
+3. **`simplify()` in core**: General simplification that evaluates power expressions
+
+## The Fix Required
+
+The code at lines 715-716 in `/repo/sympy/core/power.py` needs to be modified to:
+
+1. Check if `self.base` is known to be non-negative (via `.is_nonnegative`)
+2. If not provably non-negative, wrap the result in `Abs()`: `Abs(self.base)**(b/2)`
+3. If known to be non-negative, return `self.base**(b/2)` as currently done
+
+Pseudocode for the fix:
+```python
+if b % 2 == 0 and p == S.Half:
+    base_result = Pow(self.base, b/2)
+    # Check if base could be negative or complex
+    if self.base.is_nonnegative is not True:  # None or False
+        # Need to wrap in Abs for safety
+        from sympy import Abs
+        return Abs(self.base) ** (b/2)
+    return base_result
+```
+
+## Verification
+
+The issue can be verified with:
+```python
+from sympy import *
+x = symbols('x')
+print(sqrt(sin(x)**2))  # Currently outputs: sin(x)
+                        # Should output: Abs(sin(x))
+print(trigsimp(cos(x) + sqrt(sin(x)**2)))  # Currently: cos(x) + sin(x)
+                                            # Should be: cos(x) + Abs(sin(x))
+```

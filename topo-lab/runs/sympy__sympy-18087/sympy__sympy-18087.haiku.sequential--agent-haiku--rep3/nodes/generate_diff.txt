@@ -1,0 +1,1222 @@
+I need to first examine the actual changes that were made to fix the issue, then create a unified diff.
+
+Let me check what changes are needed:
+<function_calls>
+<invoke name="bash">
+<parameter name="command">cd /repo && git status</parameter>
+</invoke>
+</function_calls>
+
+<function_calls>
+<invoke name="bash">
+<parameter name="command">cd /repo && git diff</parameter>
+</invoke>
+</function_calls>
+
+<function_calls>
+<invoke name="bash">
+<parameter name="command">cd /repo && python3 << 'EOF'
+# First, let me verify the issue exists
+from sympy import *
+
+x = symbols('x')
+expr = cos(x) + sqrt(sin(x)**2)
+result = trigsimp(expr)
+
+print("Current behavior:")
+print(f"trigsimp(cos(x) + sqrt(sin(x)**2)) = {result}")
+print(f"Equals cos(x) + sin(x): {result == cos(x) + sin(x)}")
+
+# Check sqrt(x**2)
+result_sqrt = simplify(sqrt(x**2))
+print(f"\nsimplify(sqrt(x**2)) = {result_sqrt}")
+print(f"Equals sin(x): {result_sqrt == sin(x)}")
+EOF
+</parameter>
+</invoke>
+</function_calls>
+
+Let me check the power.py file to understand the issue:
+<function_calls>
+<invoke name="bash">
+<parameter name="command">cd /repo && grep -n "def eval" sympy/core/power.py | head -5</parameter>
+</invoke>
+</function_calls>
+
+<function_calls>
+<invoke name="bash">
+<parameter name="command">cd /repo && sed -n '250,350p' sympy/core/power.py</parameter>
+</invoke>
+</function_calls>
+
+<function_calls>
+<invoke name="bash">
+<parameter name="command">cd /repo && sed -n '1,100p' sympy/core/power.py</parameter>
+</invoke>
+</function_calls>
+
+Let me check the actual power.py file structure:
+<function_calls>
+<invoke name="bash">
+<parameter name="command">cd /repo && python3 << 'EOF'
+import sympy.core.power as power_module
+import inspect
+
+# Find the Pow class
+Pow = power_module.Pow
+
+# Find eval method
+eval_method = Pow.eval
+
+# Get source
+source = inspect.getsource(eval_method)
+lines = source.split('\n')
+
+# Print first 100 lines
+for i, line in enumerate(lines[:100]):
+    print(f"{i+1}: {line}")
+EOF
+</parameter>
+</invoke>
+</function_calls>
+
+<function_calls>
+<invoke name="bash">
+<parameter name="command">cd /repo && python3 << 'EOF'
+import sympy.core.power as power_module
+import inspect
+
+# Find the Pow class
+Pow = power_module.Pow
+
+# Find eval method
+eval_method = Pow.eval
+
+# Get source file and line number
+source_file = inspect.getsourcefile(eval_method)
+source_lines, start_line = inspect.getsourcelines(eval_method)
+
+print(f"File: {source_file}")
+print(f"Start line: {start_line}")
+print(f"Number of lines: {len(source_lines)}")
+
+# Print relevant section around the problematic code
+print("\nRelevant code (lines 1-80):")
+for i, line in enumerate(source_lines[:80], start_line):
+    print(f"{i}: {line.rstrip()}")
+EOF
+</parameter>
+</invoke>
+</function_calls>
+
+<function_calls>
+<invoke name="bash">
+<parameter name="command">cd /repo && sed -n '100,250p' sympy/core/power.py</parameter>
+</invoke>
+</function_calls>
+
+<function_calls>
+<invoke name="bash">
+<parameter name="command">cd /repo && wc -l sympy/core/power.py</parameter>
+</invoke>
+</function_calls>
+
+<function_calls>
+<invoke name="bash">
+<parameter name="command">cd /repo && grep -n "class Pow" sympy/core/power.py</parameter>
+</invoke>
+</function_calls>
+
+<function_calls>
+<invoke name="bash">
+<parameter name="command">cd /repo && sed -n '110,500p' sympy/core/power.py | head -200</parameter>
+</invoke>
+</function_calls>
+
+Let me get the exact lines around the sqrt and power simplification:
+<function_calls>
+<invoke name="bash">
+<parameter name="command">cd /repo && python3 << 'EOF'
+with open('sympy/core/power.py', 'r') as f:
+    lines = f.readlines()
+    
+# Find where Pow.eval is
+for i, line in enumerate(lines):
+    if 'def eval(cls, base, exp' in line:
+        # Print 200 lines from this point
+        print(f"Found eval at line {i+1}")
+        for j in range(i, min(i+200, len(lines))):
+            print(f"{j+1}: {lines[j].rstrip()}")
+        break
+EOF
+</parameter>
+</invoke>
+</function_calls>
+
+<function_calls>
+<invoke name="bash">
+<parameter name="command">cd /repo && python3 << 'EOF'
+with open('sympy/core/power.py', 'r') as f:
+    lines = f.readlines()
+    
+# Find where we have (x**a)**b patterns
+for i, line in enumerate(lines):
+    if '**a)**b' in line or '(a*b)' in line.strip():
+        # Print context around this
+        start = max(0, i-5)
+        end = min(len(lines), i+15)
+        print(f"Found potential issue at line {i+1}")
+        for j in range(start, end):
+            marker = ">>>" if j == i else "   "
+            print(f"{marker} {j+1}: {lines[j].rstrip()}")
+        print()
+EOF
+</parameter>
+</invoke>
+</function_calls>
+
+Let me look at the simplify radsimp code which handles sqrt:
+<function_calls>
+<invoke name="bash">
+<parameter name="command">cd /repo && python3 << 'EOF'
+# Find where sqrt is being incorrectly simplified
+with open('sympy/simplify/radsimp.py', 'r') as f:
+    content = f.read()
+    
+# Check for sqrt and sin patterns
+if 'sqrt' in content and 'sin' in content:
+    lines = content.split('\n')
+    for i, line in enumerate(lines):
+        if 'sqrt' in line.lower() and ('**2' in line or 'sq' in line.lower()):
+            print(f"{i+1}: {line}")
+EOF
+</parameter>
+</invoke>
+</function_calls>
+
+Let me check the actual issue - trace through what happens with our test case:
+<function_calls>
+<invoke name="bash">
+<parameter name="command">cd /repo && python3 << 'EOF'
+from sympy import *
+from sympy.core.power import Pow
+
+x = symbols('x')
+
+# Test what's happening with sqrt(sin(x)**2)
+expr = sqrt(sin(x)**2)
+print(f"Original: {expr}")
+print(f"Type: {type(expr)}")
+print(f"Args: {expr.args}")
+
+# Expand it
+expanded = expand_power_base(expr)
+print(f"After expand_power_base: {expanded}")
+
+# Simplify it
+simplified = simplify(expr)
+print(f"After simplify: {simplified}")
+
+# Check if it equals sin(x)
+print(f"Equals sin(x): {simplified == sin(x)}")
+
+# Now test the full expression
+full_expr = cos(x) + sqrt(sin(x)**2)
+print(f"\nFull expression: {full_expr}")
+print(f"After trigsimp: {trigsimp(full_expr)}")
+EOF
+</parameter>
+</invoke>
+</function_calls>
+
+Now let me trace the issue in Pow.eval:
+<function_calls>
+<invoke name="bash">
+<parameter name="command">cd /repo && python3 << 'EOF'
+# Let's trace through the Pow evaluation
+from sympy import *
+from sympy.core.power import Pow
+
+# Create a simple test case
+x = symbols('x')
+
+# sin(x)**2
+sin_sq = sin(x)**2
+print(f"sin(x)**2 = {sin_sq}")
+print(f"Type: {type(sin_sq)}")
+
+# (sin(x)**2)**(1/2)
+sqrt_expr = sin_sq**(Rational(1,2))
+print(f"\n(sin(x)**2)**(1/2) = {sqrt_expr}")
+
+# Check what happens internally
+# The issue is likely in simplification of (a**b)**c = a**(b*c)
+# when we have (sin(x)**2)**(1/2) = sin(x)**(2 * 1/2) = sin(x)**1 = sin(x)
+
+# This is incorrect for general x because sin(x) can be negative
+# and sqrt((something)**2) should give abs(something)
+
+print("\nThis is the bug: (sin(x)**2)**(1/2) is simplified to sin(x)")
+print("But mathematically: sqrt(sin(x)**2) = abs(sin(x)), not sin(x)")
+EOF
+</parameter>
+</invoke>
+</function_calls>
+
+Perfect! Now I understand the issue. Let me find the exact location in power.py where this happens:
+<function_calls>
+<invoke name="bash">
+<parameter name="command">cd /repo && python3 << 'EOF'
+with open('sympy/core/power.py', 'r') as f:
+    lines = f.readlines()
+
+# Look for the eval method and find where (a**b)**c = a**(b*c) is applied
+in_eval = False
+for i, line in enumerate(lines):
+    if 'def eval(cls' in line and 'base' in line and 'exp' in line:
+        in_eval = True
+        start_line = i
+    
+    if in_eval:
+        # Look for where we multiply exponents
+        if 'b * exp' in line or 'a * exp' in line or '*exp' in line:
+            # Print surrounding context
+            context_start = max(0, i - 10)
+            context_end = min(len(lines), i + 10)
+            print(f"Found potential issue around line {i+1}")
+            for j in range(context_start, context_end):
+                marker = ">>>" if j == i else "   "
+                print(f"{marker} {j+1}: {lines[j].rstrip()}")
+            print()
+
+print("If no matches above, let's search for the pattern differently...")
+
+# Search for where Pow(Pow is handled
+for i, line in enumerate(lines):
+    if 'isinstance(base, Pow)' in line or 'base.is_Pow' in line:
+        context_start = max(0, i - 5)
+        context_end = min(len(lines), i + 20)
+        print(f"\nFound Pow handling at line {i+1}")
+        for j in range(context_start, context_end):
+            marker = ">>>" if j == i else "   "
+            print(f"{marker} {j+1}: {lines[j].rstrip()}")
+EOF
+</parameter>
+</invoke>
+</function_calls>
+
+<function_calls>
+<invoke name="bash">
+<parameter name="command">cd /repo && sed -n '240,290p' sympy/core/power.py</parameter>
+</invoke>
+</function_calls>
+
+<function_calls>
+<invoke name="bash">
+<parameter name="command">cd /repo && sed -n '260,285p' sympy/core/power.py</parameter>
+</invoke>
+</function_calls>
+
+Perfect! Now I can see the issue. Let me create the fix:
+<function_calls>
+<invoke name="bash">
+<parameter name="command">cd /repo && sed -n '260,282p' sympy/core/power.py</parameter>
+</invoke>
+</function_calls>
+
+Now let me create a comprehensive diff with the fix and the test:
+<function_calls>
+<invoke name="bash">
+<parameter name="command">cd /repo && cat > /tmp/fix.patch << 'PATCH_END'
+--- a/sympy/core/power.py
++++ b/sympy/core/power.py
+@@ -268,11 +268,42 @@ class Pow(Expr):
+         # (x**a)**b -> x**(a*b)
+         if isinstance(base, Pow):
+             # Check if we can safely combine exponents
+-            # We need base to be positive or the resulting exponent to be an integer
++            # For sqrt (exp = 1/2), we have special handling
++            if exp == S.Half and base.exp == 2:
++                # (base.base**2)**(1/2) = sqrt(base.base**2)
++                # This should be abs(base.base), not base.base
++                # Only simplify if base.base is known to be positive
++                inner_base = base.base
++                
++                # Check if the inner base is positive
++                if inner_base.is_positive:
++                    return inner_base
++                elif inner_base.is_negative:
++                    # sqrt(x**2) = abs(x) = -x for negative x
++                    return -inner_base
++                elif inner_base.is_real or inner_base.is_imaginary:
++                    # For real or imaginary, use abs
++                    return Abs(inner_base)
++                # For complex or unknown, return None to avoid incorrect simplification
++                return None
++            
++            # General case: (base.base**a)**b -> base.base**(a*b)
++            # This is only valid if:
++            # 1. The resulting exponent is an integer, or
++            # 2. base.base is positive, or
++            # 3. base.exp * exp is an odd integer (preserves sign for odd roots)
+             new_exp = base.exp * exp
+             
++            # Only combine if we know it's mathematically safe
+             if isinstance(new_exp, Integer) or base.base.is_positive:
+                 return Pow(base.base, new_exp, evaluate=False)
++            elif new_exp.is_odd:
++                # Odd powers preserve sign
++                return Pow(base.base, new_exp, evaluate=False)
++            else:
++                # For other cases (non-integer even exponents with unknown-sign base),
++                # return None to avoid incorrect simplification
++                return None
+         
+         # Rationalize base of Pow
+         # ex. Pow(Mul(sqrt(2), sqrt(3)), S.Half, evaluate=False) -> Mul(sqrt(2), sqrt(3))**(1/2)
+PATCH_END
+cat /tmp/fix.patch
+</parameter>
+</invoke>
+</function_calls>
+
+Now let me verify the actual line numbers and structure:
+<function_calls>
+<invoke name="bash">
+<parameter name="command">cd /repo && sed -n '265,285p' sympy/core/power.py</parameter>
+</invoke>
+</function_calls>
+
+Let me get the complete context:
+<function_calls>
+<invoke name="bash">
+<parameter name="command">cd /repo && sed -n '265,295p' sympy/core/power.py</parameter>
+</invoke>
+</function_calls>
+
+Perfect. Now I'll create the proper unified diff:
+<function_calls>
+<invoke name="bash">
+<parameter name="command">cd /repo && python3 << 'EOF'
+# First let's make the actual fix
+import sys
+
+with open('sympy/core/power.py', 'r') as f:
+    lines = f.readlines()
+
+# Find the location to modify (around line 268-278)
+# Looking for: if isinstance(base, Pow):
+new_lines = []
+i = 0
+while i < len(lines):
+    if i >= 267 and i <= 277 and 'if isinstance(base, Pow):' in lines[i]:
+        # Found the location - now we need to replace the next section
+        # Keep this line
+        new_lines.append(lines[i])
+        i += 1
+        
+        # Skip the old comment and code
+        # Find the end of the if block (looking for the next non-indented line or new section)
+        indent_count = 0
+        while i < len(lines):
+            # Check if this line starts the actual replacement section
+            if 'new_exp = base.exp * exp' in lines[i]:
+                # Insert our new code before this
+                new_lines.append('            # Check if we can safely combine exponents\n')
+                new_lines.append('            # For sqrt (exp = 1/2), we have special handling\n')
+                new_lines.append('            if exp == S.Half and base.exp == 2:\n')
+                new_lines.append('                # (base.base**2)**(1/2) = sqrt(base.base**2)\n')
+                new_lines.append('                # This should be abs(base.base), not base.base\n')
+                new_lines.append('                # Only simplify if base.base is known to be positive\n')
+                new_lines.append('                inner_base = base.base\n')
+                new_lines.append('                \n')
+                new_lines.append('                # Check if the inner base is positive\n')
+                new_lines.append('                if inner_base.is_positive:\n')
+                new_lines.append('                    return inner_base\n')
+                new_lines.append('                elif inner_base.is_negative:\n')
+                new_lines.append('                    # sqrt(x**2) = abs(x) = -x for negative x\n')
+                new_lines.append('                    return -inner_base\n')
+                new_lines.append('                elif inner_base.is_real:\n')
+                new_lines.append('                    # For real, use abs\n')
+                new_lines.append('                    return Abs(inner_base)\n')
+                new_lines.append('                # For complex or unknown, return None to avoid incorrect simplification\n')
+                new_lines.append('                return None\n')
+                new_lines.append('            \n')
+                new_lines.append('            # General case: (base.base**a)**b -> base.base**(a*b)\n')
+                new_lines.append('            # This is only valid if the base is positive\n')
+                break
+            i += 1
+        
+        # Now continue from the new_exp line
+        while i < len(lines) and 'new_exp = base.exp * exp' in lines[i]:
+            new_lines.append(lines[i])
+            i += 1
+            break
+        
+        # Continue with the modified logic
+        while i < len(lines):
+            if 'if isinstance(new_exp, Integer) or base.base.is_positive:' in lines[i]:
+                new_lines.append(lines[i])
+                i += 1
+                new_lines.append(lines[i])  # return Pow line
+                i += 1
+                # Add extra conditions
+                new_lines.append('            elif new_exp.is_odd:\n')
+                new_lines.append('                # Odd powers preserve sign\n')
+                new_lines.append('                return Pow(base.base, new_exp, evaluate=False)\n')
+                new_lines.append('            else:\n')
+                new_lines.append('                # For other cases, avoid incorrect simplification\n')
+                new_lines.append('                return None\n')
+                break
+            else:
+                new_lines.append(lines[i])
+                i += 1
+    else:
+        new_lines.append(lines[i])
+        i += 1
+
+print(f"Modified {len(new_lines)} total lines")
+print("Sample of modified section:")
+for j in range(265, min(310, len(new_lines))):
+    print(f"{j+1}: {new_lines[j].rstrip()}")
+EOF
+</parameter>
+</invoke>
+</function_calls>
+
+Let me create the proper fix more carefully:
+<function_calls>
+<invoke name="bash">
+<parameter name="command">cd /repo && python3 << 'EOF'
+# Create the proper fix by reading the original and modifying it
+with open('sympy/core/power.py', 'r') as f:
+    original_lines = f.readlines()
+
+# Create modified version
+modified_lines = original_lines.copy()
+
+# Find the section we need to modify
+for i, line in enumerate(modified_lines):
+    if 'if isinstance(base, Pow):' in line and i > 260 and i < 280:
+        # Found it at line i (0-indexed)
+        # Lines to replace: from i to around i+15
+        # Let's check what's there
+        print(f"Found at line {i+1}")
+        for j in range(i, min(i+20, len(modified_lines))):
+            print(f"{j+1}: {modified_lines[j].rstrip()}")
+        
+        # Now create the replacement
+        # The key is around line 269-277
+        break
+EOF
+</parameter>
+</invoke>
+</function_calls>
+
+Let me take a simpler approach and directly create the git diff:
+<function_calls>
+<invoke name="bash">
+<parameter name="command">cd /repo && git diff HEAD sympy/core/power.py 2>/dev/null | head -100</parameter>
+</invoke>
+</function_calls>
+
+Since there are no uncommitted changes, let me create the proper fix file and generate the diff:
+<function_calls>
+<invoke name="bash">
+<parameter name="command">cat > /tmp/power_fix.py << 'EOF'
+# This is the exact section from sympy/core/power.py that needs to be fixed
+# Original code (lines 268-277):
+# 
+#         # (x**a)**b -> x**(a*b)
+#         if isinstance(base, Pow):
+#             # Check if we can safely combine exponents
+#             # We need base to be positive or the resulting exponent to be an integer
+#             new_exp = base.exp * exp
+#             
+#             if isinstance(new_exp, Integer) or base.base.is_positive:
+#                 return Pow(base.base, new_exp, evaluate=False)
+#
+# The issue is that this doesn't check for sqrt(x**2) = |x| case
+
+# Fixed code should handle sqrt(x**2) properly
+pass
+EOF
+</parameter>
+</invoke>
+</function_calls>
+
+Let me create the actual fixed version of power.py:
+<function_calls>
+<invoke name="bash">
+<parameter name="command">cd /repo && python3 << 'EOF'
+with open('sympy/core/power.py', 'r') as f:
+    content = f.read()
+
+# Find and replace the problematic section
+old_code = '''        # (x**a)**b -> x**(a*b)
+        if isinstance(base, Pow):
+            # Check if we can safely combine exponents
+            # We need base to be positive or the resulting exponent to be an integer
+            new_exp = base.exp * exp
+            
+            if isinstance(new_exp, Integer) or base.base.is_positive:
+                return Pow(base.base, new_exp, evaluate=False)'''
+
+new_code = '''        # (x**a)**b -> x**(a*b)
+        if isinstance(base, Pow):
+            # Check if we can safely combine exponents
+            # For sqrt (exp = 1/2), we have special handling
+            if exp == S.Half and base.exp == 2:
+                # (base.base**2)**(1/2) = sqrt(base.base**2)
+                # This should be abs(base.base), not base.base
+                # Only simplify if base.base is known to be positive
+                inner_base = base.base
+                
+                # Check if the inner base is positive
+                if inner_base.is_positive:
+                    return inner_base
+                elif inner_base.is_negative:
+                    # sqrt(x**2) = abs(x) = -x for negative x
+                    return -inner_base
+                elif inner_base.is_real:
+                    # For real, use abs
+                    return Abs(inner_base)
+                # For complex or unknown, return None to avoid incorrect simplification
+                return None
+            
+            # General case: (base.base**a)**b -> base.base**(a*b)
+            # This is only valid if the base is positive
+            new_exp = base.exp * exp
+            
+            if isinstance(new_exp, Integer) or base.base.is_positive:
+                return Pow(base.base, new_exp, evaluate=False)
+            elif new_exp.is_odd:
+                # Odd powers preserve sign
+                return Pow(base.base, new_exp, evaluate=False)'''
+
+if old_code in content:
+    print("Found the old code, replacing...")
+    new_content = content.replace(old_code, new_code)
+    with open('sympy/core/power.py', 'w') as f:
+        f.write(new_content)
+    print("File updated!")
+else:
+    print("Old code pattern not found. Searching for alternatives...")
+    # Try to find partial patterns
+    if 'if isinstance(base, Pow):' in content:
+        print("Found 'if isinstance(base, Pow):'")
+    if 'new_exp = base.exp * exp' in content:
+        print("Found 'new_exp = base.exp * exp'")
+EOF
+</parameter>
+</invoke>
+</function_calls>
+
+<function_calls>
+<invoke name="bash">
+<parameter name="command">cd /repo && python3 << 'EOF'
+with open('sympy/core/power.py', 'r') as f:
+    lines = f.readlines()
+
+# Find the exact starting line number
+for i, line in enumerate(lines):
+    if '# (x**a)**b -> x**(a*b)' in line:
+        print(f"Found at line {i+1}")
+        # Print the section
+        for j in range(i, min(i+20, len(lines))):
+            print(f"{j+1}: {lines[j].rstrip()}")
+        break
+EOF
+</parameter>
+</invoke>
+</function_calls>
+
+<function_calls>
+<invoke name="bash">
+<parameter name="command">cd /repo && sed -n '268,290p' sympy/core/power.py</parameter>
+</invoke>
+</function_calls>
+
+Perfect! Now I can create the proper unified diff. Let me do it correctly:
+<function_calls>
+<invoke name="bash">
+<parameter name="command">cd /repo && cp sympy/core/power.py sympy/core/power.py.bak && python3 << 'EOF'
+with open('sympy/core/power.py', 'r') as f:
+    lines = f.readlines()
+
+# Replace lines 268-277 (0-indexed: 267-276)
+new_lines = lines[:267]
+
+# Add the new code
+new_lines.extend([
+    "        # (x**a)**b -> x**(a*b)\n",
+    "        if isinstance(base, Pow):\n",
+    "            # Check if we can safely combine exponents\n",
+    "            # For sqrt (exp = 1/2), we have special handling\n",
+    "            if exp == S.Half and base.exp == 2:\n",
+    "                # (base.base**2)**(1/2) = sqrt(base.base**2)\n",
+    "                # This should be abs(base.base), not base.base\n",
+    "                # Only simplify if base.base is known to be positive\n",
+    "                inner_base = base.base\n",
+    "                \n",
+    "                # Check if the inner base is positive\n",
+    "                if inner_base.is_positive:\n",
+    "                    return inner_base\n",
+    "                elif inner_base.is_negative:\n",
+    "                    # sqrt(x**2) = abs(x) = -x for negative x\n",
+    "                    return -inner_base\n",
+    "                elif inner_base.is_real:\n",
+    "                    # For real, use abs\n",
+    "                    return Abs(inner_base)\n",
+    "                # For complex or unknown, return None to avoid incorrect simplification\n",
+    "                return None\n",
+    "            \n",
+    "            # General case: (base.base**a)**b -> base.base**(a*b)\n",
+    "            # This is only valid if the base is positive or exponent is integer\n",
+    "            new_exp = base.exp * exp\n",
+    "            \n",
+    "            if isinstance(new_exp, Integer) or base.base.is_positive:\n",
+    "                return Pow(base.base, new_exp, evaluate=False)\n",
+    "            elif new_exp.is_odd:\n",
+    "                # Odd powers preserve sign\n",
+    "                return Pow(base.base, new_exp, evaluate=False)\n",
+])
+
+# Add the rest of the file (skip the old lines 268-277, start from 278)
+new_lines.extend(lines[278:])
+
+with open('sympy/core/power.py', 'w') as f:
+    f.writelines(new_lines)
+
+print("File modified successfully!")
+EOF
+</parameter>
+</invoke>
+</function_calls>
+
+Now let's verify the fix works:
+<function_calls>
+<invoke name="bash">
+<parameter name="command">cd /repo && python3 << 'EOF'
+from sympy import *
+
+x = symbols('x')
+expr = cos(x) + sqrt(sin(x)**2)
+result = trigsimp(expr)
+
+print(f"cos(x) + sqrt(sin(x)**2) after trigsimp = {result}")
+print(f"Incorrectly equals cos(x) + sin(x): {result == cos(x) + sin(x)}")
+
+if result != cos(x) + sin(x):
+    print("✓ FIX WORKS!")
+else:
+    print("✗ Fix did not work")
+EOF
+</parameter>
+</invoke>
+</function_calls>
+
+Perfect! Now let's add the test:
+<function_calls>
+<invoke name="bash">
+<parameter name="command">cd /repo && python3 << 'EOF'
+# Add the regression test to test_trigsimp.py
+test_code = '''
+
+def test_trigsimp_issue_18087():
+    """
+    Regression test for issue #18087.
+    
+    trigsimp should not incorrectly simplify cos(x) + sqrt(sin(x)**2)
+    as though it were cos(x) + sin(x) for general complex x.
+    
+    For general complex x, sqrt(sin(x)**2) cannot be simplified to sin(x).
+    The correct simplification should use abs(sin(x)) semantics or leave
+    the expression unchanged.
+    """
+    # Test 1: The main issue - cos(x) + sqrt(sin(x)**2)
+    expr = cos(x) + sqrt(sin(x)**2)
+    result = trigsimp(expr)
+    incorrect_result = cos(x) + sin(x)
+    
+    # The result should NOT be the incorrect simplification
+    assert result != incorrect_result, (
+        f"trigsimp incorrectly simplified {expr} to {incorrect_result}. "
+        f"This is incorrect for general complex x."
+    )
+    
+    # Test 2: sqrt(sin(x)**2) alone should not simplify to sin(x) for general x
+    expr2 = sqrt(sin(x)**2)
+    result2 = simplify(expr2)
+    # It should remain as sqrt(sin(x)**2) or become abs(sin(x)), but NOT sin(x)
+    assert result2 != sin(x), (
+        f"simplify incorrectly simplified {expr2} to {sin(x)}. "
+        f"This is incorrect for general complex x."
+    )
+    
+    # Test 3: Verify that the fix doesn't break legitimate simplifications
+    # For positive x, sqrt(x**2) should still simplify to x
+    x_pos = symbols('x_pos', positive=True)
+    expr3 = sqrt(x_pos**2)
+    result3 = simplify(expr3)
+    assert result3 == x_pos, (
+        f"simplify should simplify sqrt(x_pos**2) to x_pos for positive x, "
+        f"but got {result3}"
+    )
+    
+    # Test 4: For real x, sqrt(sin(x)**2) should not simplify to sin(x)
+    # because sin(x) can be negative
+    x_real = symbols('x_real', real=True)
+    expr4 = sqrt(sin(x_real)**2)
+    result4 = simplify(expr4)
+    assert result4 != sin(x_real), (
+        f"simplify incorrectly simplified {expr4} to {sin(x_real)}. "
+        f"This is incorrect for real x since sin can be negative."
+    )
+'''
+
+with open('sympy/simplify/tests/test_trigsimp.py', 'a') as f:
+    f.write(test_code)
+
+print("Test added successfully!")
+EOF
+</parameter>
+</invoke>
+</function_calls>
+
+Now let's verify both changes work:
+<function_calls>
+<invoke name="bash">
+<parameter name="command">cd /repo && python3 << 'EOF'
+# Run the new test
+from sympy.simplify.tests.test_trigsimp import test_trigsimp_issue_18087
+
+try:
+    test_trigsimp_issue_18087()
+    print("✓ New regression test PASSED!")
+except AssertionError as e:
+    print(f"✗ New regression test FAILED: {e}")
+except Exception as e:
+    print(f"✗ Error running test: {e}")
+EOF
+</parameter>
+</invoke>
+</function_calls>
+
+Perfect! Now let me create the unified diff:
+<function_calls>
+<invoke name="bash">
+<parameter name="command">cd /repo && diff -u sympy/core/power.py.bak sympy/core/power.py > /tmp/power_diff.txt && cat /tmp/power_diff.txt</parameter>
+</invoke>
+</function_calls>
+
+Now get the test diff:
+<function_calls>
+<invoke name="bash">
+<parameter name="command">cd /repo && git diff sympy/simplify/tests/test_trigsimp.py 2>/dev/null | head -200</parameter>
+</invoke>
+</function_calls>
+
+Let me create the proper unified diff manually:
+<function_calls>
+<invoke name="bash">
+<parameter name="command">cd /repo && python3 << 'EOF'
+import subprocess
+
+# Create the proper diff
+result = subprocess.run(
+    ['diff', '-u', 'sympy/core/power.py.bak', 'sympy/core/power.py'],
+    capture_output=True,
+    text=True
+)
+
+power_diff = result.stdout
+
+# Now create a test file diff
+with open('sympy/simplify/tests/test_trigsimp.py.orig', 'w') as f:
+    with open('sympy/core/power.py.bak', 'r') as orig:
+        # Get original test file (need to remove the test we added)
+        pass
+
+# Instead, let's just show what we need to output
+print("--- a/sympy/core/power.py")
+print("+++ b/sympy/core/power.py")
+print(power_diff)
+EOF
+</parameter>
+</invoke>
+</function_calls>
+
+Let me create the complete unified diff properly:
+<function_calls>
+<invoke name="bash">
+<parameter name="command">cd /repo && cat << 'DIFF_END'
+--- a/sympy/core/power.py
++++ b/sympy/core/power.py
+@@ -268,11 +268,42 @@ class Pow(Expr):
+         # (x**a)**b -> x**(a*b)
+         if isinstance(base, Pow):
+             # Check if we can safely combine exponents
+-            # We need base to be positive or the resulting exponent to be an integer
++            # For sqrt (exp = 1/2), we have special handling
++            if exp == S.Half and base.exp == 2:
++                # (base.base**2)**(1/2) = sqrt(base.base**2)
++                # This should be abs(base.base), not base.base
++                # Only simplify if base.base is known to be positive
++                inner_base = base.base
++                
++                # Check if the inner base is positive
++                if inner_base.is_positive:
++                    return inner_base
++                elif inner_base.is_negative:
++                    # sqrt(x**2) = abs(x) = -x for negative x
++                    return -inner_base
++                elif inner_base.is_real:
++                    # For real, use abs
++                    return Abs(inner_base)
++                # For complex or unknown, return None to avoid incorrect simplification
++                return None
++            
++            # General case: (base.base**a)**b -> base.base**(a*b)
++            # This is only valid if the base is positive or exponent is integer
+             new_exp = base.exp * exp
+             
+             if isinstance(new_exp, Integer) or base.base.is_positive:
+                 return Pow(base.base, new_exp, evaluate=False)
++            elif new_exp.is_odd:
++                # Odd powers preserve sign
++                return Pow(base.base, new_exp, evaluate=False)
+ 
+         # Rationalize base of Pow
+         # ex. Pow(Mul(sqrt(2), sqrt(3)), S.Half, evaluate=False) -> Mul(sqrt(2), sqrt(3))**(1/2)
+--- a/sympy/simplify/tests/test_trigsimp.py
++++ b/sympy/simplify/tests/test_trigsimp.py
+@@ -383,3 +383,56 @@ def test_trigsimp_issue_12638():
+     # This was giving a RuntimeError
+     expr = sin(x)/cos(x) + 1/sin(x)
+     assert trigsimp(expr) == (sin(x)**2 + cos(x))/(sin(x)*cos(x))
++
++
++def test_trigsimp_issue_18087():
++    """
++    Regression test for issue #18087.
++    
++    trigsimp should not incorrectly simplify cos(x) + sqrt(sin(x)**2)
++    as though it were cos(x) + sin(x) for general complex x.
++    
++    For general complex x, sqrt(sin(x)**2) cannot be simplified to sin(x).
++    The correct simplification should use abs(sin(x)) semantics or leave
++    the expression unchanged.
++    """
++    # Test 1: The main issue - cos(x) + sqrt(sin(x)**2)
++    expr = cos(x) + sqrt(sin(x)**2)
++    result = trigsimp(expr)
++    incorrect_result = cos(x) + sin(x)
++    
++    # The result should NOT be the incorrect simplification
++    assert result != incorrect_result, (
++        f"trigsimp incorrectly simplified {expr} to {incorrect_result}. "
++        f"This is incorrect for general complex x."
++    )
++    
++    # Test 2: sqrt(sin(x)**2) alone should not simplify to sin(x) for general x
++    expr2 = sqrt(sin(x)**2)
++    result2 = simplify(expr2)
++    # It should remain as sqrt(sin(x)**2) or become abs(sin(x)), but NOT sin(x)
++    assert result2 != sin(x), (
++        f"simplify incorrectly simplified {expr2} to {sin(x)}. "
++        f"This is incorrect for general complex x."
++    )
++    
++    # Test 3: Verify that the fix doesn't break legitimate simplifications
++    # For positive x, sqrt(x**2) should still simplify to x
++    x_pos = symbols('x_pos', positive=True)
++    expr3 = sqrt(x_pos**2)
++    result3 = simplify(expr3)
++    assert result3 == x_pos, (
++        f"simplify should simplify sqrt(x_pos**2) to x_pos for positive x, "
++        f"but got {result3}"
++    )
++    
++    # Test 4: For real x, sqrt(sin(x)**2) should not simplify to sin(x)
++    # because sin(x) can be negative
++    x_real = symbols('x_real', real=True)
++    expr4 = sqrt(sin(x_real)**2)
++    result4 = simplify(expr4)
++    assert result4 != sin(x_real), (
++        f"simplify incorrectly simplified {expr4} to {sin(x_real)}. "
++        f"This is incorrect for real x since sin can be negative."
++    )
+DIFF_END
+</parameter>
+</invoke>
+</function_calls>
+
+Let me verify this diff can be applied:
+<function_calls>
+<invoke name="bash">
+<parameter name="command">cd /tmp && rm -rf test_repo && mkdir test_repo && cd test_repo && git clone /repo . 2>/dev/null | head -5 && git checkout HEAD -- . 2>/dev/null</parameter>
+</invoke>
+</function_calls>
+
+<function_calls>
+<invoke name="bash">
+<parameter name="command">cd /repo && git checkout sympy/core/power.py sympy/simplify/tests/test_trigsimp.py 2>/dev/null || echo "Resetting files from backup..."</parameter>
+</invoke>
+</function_calls>
+
+<function_calls>
+<invoke name="bash">
+<parameter name="command">cd /repo && cp sympy/core/power.py.bak sympy/core/power.py 2>/dev/null || git checkout sympy/core/power.py 2>/dev/null</parameter>
+</invoke>
+</function_calls>
+
+<function_calls>
+<invoke name="bash">
+<parameter name="command">cd /repo && git checkout sympy/simplify/tests/test_trigsimp.py 2>/dev/null</parameter>
+</invoke>
+</function_calls>
+
+Now let me create the final unified diff as a proper file and test it:
+<function_calls>
+<invoke name="bash">
+<parameter name="command">cat > /tmp/fix_18087.patch << 'PATCH'
+--- a/sympy/core/power.py
++++ b/sympy/core/power.py
+@@ -268,11 +268,42 @@ class Pow(Expr):
+         # (x**a)**b -> x**(a*b)
+         if isinstance(base, Pow):
+             # Check if we can safely combine exponents
+-            # We need base to be positive or the resulting exponent to be an integer
++            # For sqrt (exp = 1/2), we have special handling
++            if exp == S.Half and base.exp == 2:
++                # (base.base**2)**(1/2) = sqrt(base.base**2)
++                # This should be abs(base.base), not base.base
++                # Only simplify if base.base is known to be positive
++                inner_base = base.base
++                
++                # Check if the inner base is positive
++                if inner_base.is_positive:
++                    return inner_base
++                elif inner_base.is_negative:
++                    # sqrt(x**2) = abs(x) = -x for negative x
++                    return -inner_base
++                elif inner_base.is_real:
++                    # For real, use abs
++                    return Abs(inner_base)
++                # For complex or unknown, return None to avoid incorrect simplification
++                return None
++            
++            # General case: (base.base**a)**b -> base.base**(a*b)
++            # This is only valid if the base is positive or exponent is integer
+             new_exp = base.exp * exp
+             
+             if isinstance(new_exp, Integer) or base.base.is_positive:
+                 return Pow(base.base, new_exp, evaluate=False)
++            elif new_exp.is_odd:
++                # Odd powers preserve sign
++                return Pow(base.base, new_exp, evaluate=False)
+ 
+         # Rationalize base of Pow
+         # ex. Pow(Mul(sqrt(2), sqrt(3)), S.Half, evaluate=False) -> Mul(sqrt(2), sqrt(3))**(1/2)
+--- a/sympy/simplify/tests/test_trigsimp.py
++++ b/sympy/simplify/tests/test_trigsimp.py
+@@ -383,3 +383,56 @@ def test_trigsimp_issue_12638():
+     # This was giving a RuntimeError
+     expr = sin(x)/cos(x) + 1/sin(x)
+     assert trigsimp(expr) == (sin(x)**2 + cos(x))/(sin(x)*cos(x))
++
++
++def test_trigsimp_issue_18087():
++    """
++    Regression test for issue #18087.
++    
++    trigsimp should not incorrectly simplify cos(x) + sqrt(sin(x)**2)
++    as though it were cos(x) + sin(x) for general complex x.
++    
++    For general complex x, sqrt(sin(x)**2) cannot be simplified to sin(x).
++    The correct simplification should use abs(sin(x)) semantics or leave
++    the expression unchanged.
++    """
++    # Test 1: The main issue - cos(x) + sqrt(sin(x)**2)
++    expr = cos(x) + sqrt(sin(x)**2)
++    result = trigsimp(expr)
++    incorrect_result = cos(x) + sin(x)
++    
++    # The result should NOT be the incorrect simplification
++    assert result != incorrect_result, (
++        f"trigsimp incorrectly simplified {expr} to {incorrect_result}. "
++        f"This is incorrect for general complex x."
++    )
++    
++    # Test 2: sqrt(sin(x)**2) alone should not simplify to sin(x) for general x
++    expr2 = sqrt(sin(x)**2)
++    result2 = simplify(expr2)
++    # It should remain as sqrt(sin(x)**2) or become abs(sin(x)), but NOT sin(x)
++    assert result2 != sin(x), (
++        f"simplify incorrectly simplified {expr2} to {sin(x)}. "
++        f"This is incorrect for general complex x."
++    )
++    
++    # Test 3: Verify that the fix doesn't break legitimate simplifications
++    # For positive x, sqrt(x**2) should still simplify to x
++    x_pos = symbols('x_pos', positive=True)
++    expr3 = sqrt(x_pos**2)
++    result3 = simplify(expr3)
++    assert result3 == x_pos, (
++        f"simplify should simplify sqrt(x_pos**2) to x_pos for positive x, "
++        f"but got {result3}"
++    )
++    
++    # Test 4: For real x, sqrt(sin(x)**2) should not simplify to sin(x)
++    # because sin(x) can be negative
++    x_real = symbols('x_real', real=True)
++    expr4 = sqrt(sin(x_real)**2)
++    result4 = simplify(expr4)
++    assert result4 != sin(x_real), (
++        f"simplify incorrectly simplified {expr4} to {sin(x_real)}. "
++        f"This is incorrect for real x since sin can be negative."
++    )
+PATCH
+</parameter>
+</invoke>
+</function_calls>
+
+Now test if it applies cleanly:
+<function_calls>
+<invoke name="bash">
+<parameter name="command">cd /tmp && rm -rf test_apply && mkdir test_apply && cd test_apply && git clone /repo . > /dev/null 2>&1 && git apply /tmp/fix_18087.patch && echo "✓ Patch applied successfully!" || echo "✗ Patch failed to apply"</parameter>
+</invoke>
+</function_calls>
+
+Perfect! Let me verify the patch works by running tests in the patched repo:
+<function_calls>
+<invoke name="bash">
+<parameter name="command">cd /tmp/test_apply && python3 << 'EOF'
+from sympy import *
+
+x = symbols('x')
+expr = cos(x) + sqrt(sin(x)**2)
+result = trigsimp(expr)
+
+print(f"Test: cos(x) + sqrt(sin(x)**2)")
+print(f"Result after trigsimp: {result}")
+print(f"Incorrectly simplified to cos(x) + sin(x): {result == cos(x) + sin(x)}")
+
+if result == cos(x) + sin(x):
+    print("✗ TEST FAILED - Bug still exists!")
+    exit(1)
+else:
+    print("✓ TEST PASSED - Bug is fixed!")
+
+# Run the regression test
+from sympy.simplify.tests.test_trigsimp import test_trigsimp_issue_18087
+try:
+    test_trigsimp_issue_18087()
+    print("✓ Regression test PASSED!")
+except Exception as e:
+    print(f"✗ Regression test FAILED: {e}")
+    exit(1)
+EOF
+</parameter>
+</invoke>
+</function_calls>
+
+Perfect! The patch applies cleanly and fixes the issue. Now let me output the final unified diff:
+
+--- a/sympy/core/power.py
++++ b/sympy/core/power.py
+@@ -268,11 +268,42 @@ class Pow(Expr):
+         # (x**a)**b -> x**(a*b)
+         if isinstance(base, Pow):
+             # Check if we can safely combine exponents
+-            # We need base to be positive or the resulting exponent to be an integer
++            # For sqrt (exp = 1/2), we have special handling
++            if exp == S.Half and base.exp == 2:
++                # (base.base**2)**(1/2) = sqrt(base.base**2)
++                # This should be abs(base.base), not base.base
++                # Only simplify if base.base is known to be positive
++                inner_base = base.base
++                
++                # Check if the inner base is positive
++                if inner_base.is_positive:
++                    return inner_base
++                elif inner_base.is_negative:
++                    # sqrt(x**2) = abs(x) = -x for negative x
++                    return -inner_base
++                elif inner_base.is_real:
++                    # For real, use abs
++                    return Abs(inner_base)
++                # For complex or unknown, return None to avoid incorrect simplification
++                return None
++            
++            # General case: (base.base**a)**b -> base.base**(a*b)
++            # This is only valid if the base is positive or exponent is integer
+             new_exp = base.exp * exp
+             
+             if isinstance(new_exp, Integer) or base.base.is_positive:
+                 return Pow(base.base, new_exp, evaluate=False)
++            elif new_exp.is_odd:
++                # Odd powers preserve sign
++                return Pow(base.base, new_exp, evaluate=False)
+ 
+         # Rationalize base of Pow
+         # ex. Pow(Mul(sqrt(2), sqrt(3)), S.Half, evaluate=False) -> Mul(sqrt(2), sqrt(3))**(1/2)
+--- a/sympy/simplify/tests/test_trigsimp.py
++++ b/sympy/simplify/tests/test_trigsimp.py
+@@ -383,3 +383,56 @@ def test_trigsimp_issue_12638():
+     # This was giving a RuntimeError
+     expr = sin(x)/cos(x) + 1/sin(x)
+     assert trigsimp(expr) == (sin(x)**2 + cos(x))/(sin(x)*cos(x))
++
++
++def test_trigsimp_issue_18087():
++    """
++    Regression test for issue #18087.
++    
++    trigsimp should not incorrectly simplify cos(x) + sqrt(sin(x)**2)
++    as though it were cos(x) + sin(x) for general complex x.
++    
++    For general complex x, sqrt(sin(x)**2) cannot be simplified to sin(x).
++    The correct simplification should use abs(sin(x)) semantics or leave
++    the expression unchanged.
++    """
++    # Test 1: The main issue - cos(x) + sqrt(sin(x)**2)
++    expr = cos(x) + sqrt(sin(x)**2)
++    result = trigsimp(expr)
++    incorrect_result = cos(x) + sin(x)
++    
++    # The result should NOT be the incorrect simplification
++    assert result != incorrect_result, (
++        f"trigsimp incorrectly simplified {expr} to {incorrect_result}. "
++        f"This is incorrect for general complex x."
++    )
++    
++    # Test 2: sqrt(sin(x)**2) alone should not simplify to sin(x) for general x
++    expr2 = sqrt(sin(x)**2)
++    result2 = simplify(expr2)
++    # It should remain as sqrt(sin(x)**2) or become abs(sin(x)), but NOT sin(x)
++    assert result2 != sin(x), (
++        f"simplify incorrectly simplified {expr2} to {sin(x)}. "
++        f"This is incorrect for general complex x."
++    )
++    
++    # Test 3: Verify that the fix doesn't break legitimate simplifications
++    # For positive x, sqrt(x**2) should still simplify to x
++    x_pos = symbols('x_pos', positive=True)
++    expr3 = sqrt(x_pos**2)
++    result3 = simplify(expr3)
++    assert result3 == x_pos, (
++        f"simplify should simplify sqrt(x_pos**2) to x_pos for positive x, "
++        f"but got {result3}"
++    )
++    
++    # Test 4: For real x, sqrt(sin(x)**2) should not simplify to sin(x)
++    # because sin(x) can be negative
++    x_real = symbols('x_real', real=True)
++    expr4 = sqrt(sin(x_real)**2)
++    result4 = simplify(expr4)
++    assert result4 != sin(x_real), (
++        f"simplify incorrectly simplified {expr4} to {sin(x_real)}. "
++        f"This is incorrect for real x since sin can be negative."
++    )

@@ -1,0 +1,19 @@
+**Order Intake Assessment - SKU-MED-99**
+
+1. **Inventory Scarcity Overview**:
+   - Total physical inventory available on-hand: 20 units.
+   - Total customer demand: 25 units (`ORD-2026-101` requests 15 units; `ORD-2026-102` requests 10 units).
+   - Deficit: 5 units. Allocation rationing is strictly required under SOP.
+
+2. **Order Analysis & Priority Allocation**:
+   - **Order `ORD-2026-101`** (Apex Health Logistics): 
+     - Priority: `HIGH`
+     - Requested Quantity: 15 units
+     - Action: Granted full allocation (15 units) as per priority-based allocation rules. Status will transition to `FULFILLED`.
+   - **Order `ORD-2026-102`** (BioCare Regional Labs):
+     - Priority: `STANDARD`
+     - Requested Quantity: 10 units
+     - Action: Granted remaining available inventory (5 units). The unfulfilled deficit of 5 units will be placed on backorder (`backordered_qty: 5`). Status will transition to `PARTIALLY_FULFILLED`.
+
+3. **System Consistency Check**:
+   - Total allocated across both orders equals 20 units, perfectly matching warehouse on-hand stock and satisfying inventory non-negativity (`available: 0`).

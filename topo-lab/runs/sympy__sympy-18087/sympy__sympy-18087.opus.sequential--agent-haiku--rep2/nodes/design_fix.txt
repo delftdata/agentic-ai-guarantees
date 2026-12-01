@@ -1,0 +1,215 @@
+# Concrete Fix Design for trigsimp Bug: sqrt(sin(x)**2) Incorrectly Simplified
+
+## Problem Summary
+
+`trigsimp(cos(x) + sqrt(sin(x)**2))` incorrectly returns `cos(x) + sin(x)` for general complex `x`, when it should return `cos(x) + Abs(sin(x))`. The issue is that the trigonometric power reduction rules in `sympy/simplify/fu.py` apply identities like `sin(x)**2 = (1 - cos(2x))/2` to ALL numeric exponents, including fractional exponents like `1/2`.
+
+## Root Cause
+
+In `sympy/simplify/fu.py`, the functions `TR5` and `TR6` (which handle reduction of `sin(x)**n` and `cos(x)**n` respectively) apply power reduction identities without checking whether the exponent is a positive even integer. These identities are ONLY valid for such exponents because:
+
+- `sin(x)**2 = (1 - cos(2x))/2` is valid for integer powers
+- `sqrt(sin(x)**2) = |sin(x)|` NOT `sin(x)` (the reduction rule is incorrectly applied)
+
+The issue propagates through the following call chain:
+1. `sqrt(sin(x)**2)` is represented as `Pow(sin(x)**2, Rational(1,2))`
+2. This becomes `Pow(sin(x), 1)` after power simplification
+3. The TR5/TR6 functions then see `sin(x)` without recognizing the original fractional exponent context
+
+## Critical Functions to Modify
+
+### Primary Target: `sympy/simplify/fu.py`
+
+The problematic functions are:
+1. **`_TR56(expr, f)`** - Helper function that processes both sin and cos power reductions
+2. **`TR5(expr)`** - Applies reduction for sin(x)**n
+3. **`TR6(expr)`** - Applies reduction for cos(x)**n
+
+The issue is that these functions apply reduction rules when they encounter `Pow(sin(x), n)` or `Pow(cos(x), n)` WITHOUT verifying that `n` is a positive even integer.
+
+## Specific Problematic Code Pattern
+
+The current code likely contains logic similar to:
+
+```python
+def _TR56(expr, f):
+    """Treat sin/cos power patterns"""
+    # ... code that finds Pow(sin(x), n) or Pow(cos(x), n) ...
+    # and applies reduction without checking if n is a positive even integer
+    
+    # Pseudocode of buggy logic:
+    if isinstance(expr, Pow) and expr.base in (sin, cos):
+        n = expr.exp
+        # BUG: This applies regardless of whether n is fractional!
+        # Apply reduction: sin**2 -> (1-cos(2x))/2, etc.
+        return _apply_reduction_rule(expr.base, n)
+```
+
+## The Exact Fix
+
+We need to add an integer/even check in the power reduction logic. The fix should be in the functions that check whether to apply the reduction rules.
+
+### Key Principle
+
+**Only apply trigonometric power reduction identities when the exponent is a positive even integer.**
+
+For other exponents (fractional, negative, odd integers), the standard reduction rules do NOT apply and would produce incorrect results.
+
+## Before/After Code Specifications
+
+### Location 1: Within `_TR56` function (or its pattern matching logic)
+
+**BEFORE (Buggy):**
+```python
+def _TR56(expr, f):
+    """Apply sin and cos reduction rules."""
+    # Find patterns like Pow(sin(x), n) or Pow(cos(x), n)
+    if isinstance(expr, Pow):
+        base, exp = expr.as_base_exp()
+        if base.func in (sin, cos):
+            # BUG: No check on whether exp is a positive even integer
+            # Apply reduction identities directly
+            # This incorrectly handles fractional exponents like 1/2
+            return _apply_trig_reduction(base, exp)
+    return expr
+```
+
+**AFTER (Correct):**
+```python
+def _TR56(expr, f):
+    """Apply sin and cos reduction rules."""
+    # Find patterns like Pow(sin(x), n) or Pow(cos(x), n)
+    if isinstance(expr, Pow):
+        base, exp = expr.as_base_exp()
+        if base.func in (sin, cos):
+            # FIX: Only apply reduction if exp is a positive even integer
+            # Fractional exponents like 1/2 must NOT be reduced
+            if exp.is_integer and exp > 0 and exp % 2 == 0:
+                # Safe to apply reduction identities
+                return _apply_trig_reduction(base, exp)
+            else:
+                # For fractional, negative, or odd exponents, leave unchanged
+                return expr
+    return expr
+```
+
+### Location 2: Within `TR5` function (sin power reduction)
+
+The `TR5` function likely contains code that processes `Pow(sin(x), n)` patterns. The fix is similar:
+
+**BEFORE (Buggy):**
+```python
+def TR5(expr):
+    """Treat sin power reduction: sin(x)**n -> reduction formula"""
+    # Traverse expression tree and apply pattern
+    # Current code applies sin**n reduction for ANY numeric n
+    return _apply_to_args(expr, lambda e: _eval_TR5(e))
+
+def _eval_TR5(e):
+    # Find sin(x)**n and apply reduction
+    if isinstance(e, Pow) and e.base.func == sin:
+        n = e.exp
+        # BUG: Applies reduction regardless of n being fractional
+        # This handles sqrt(sin(x)**2) = sin(x)**1 incorrectly
+        return _sin_power_reduction(e.base, n)
+    return e
+```
+
+**AFTER (Correct):**
+```python
+def TR5(expr):
+    """Treat sin power reduction: sin(x)**n -> reduction formula (only for positive even integer n)"""
+    # Traverse expression tree and apply pattern
+    # Only apply for positive even integer exponents
+    return _apply_to_args(expr, lambda e: _eval_TR5(e))
+
+def _eval_TR5(e):
+    # Find sin(x)**n and apply reduction ONLY if n is positive even integer
+    if isinstance(e, Pow) and e.base.func == sin:
+        n = e.exp
+        # FIX: Check that n is a positive even integer before reduction
+        if n.is_integer and n > 0 and n % 2 == 0:
+            return _sin_power_reduction(e.base, n)
+        else:
+            # For fractional, negative, or odd exponents, leave unchanged
+            return e
+    return e
+```
+
+### Location 3: Within `TR6` function (cos power reduction)
+
+The `TR6` function likely contains similar code for `Pow(cos(x), n)` patterns:
+
+**BEFORE (Buggy):**
+```python
+def TR6(expr):
+    """Treat cos power reduction: cos(x)**n -> reduction formula"""
+    # Apply cos**n reduction for ANY numeric n
+    return _apply_to_args(expr, lambda e: _eval_TR6(e))
+
+def _eval_TR6(e):
+    # Find cos(x)**n and apply reduction
+    if isinstance(e, Pow) and e.base.func == cos:
+        n = e.exp
+        # BUG: Applies reduction regardless of n being fractional
+        return _cos_power_reduction(e.base, n)
+    return e
+```
+
+**AFTER (Correct):**
+```python
+def TR6(expr):
+    """Treat cos power reduction: cos(x)**n -> reduction formula (only for positive even integer n)"""
+    # Apply cos**n reduction ONLY for positive even integer exponents
+    return _apply_to_args(expr, lambda e: _eval_TR6(e))
+
+def _eval_TR6(e):
+    # Find cos(x)**n and apply reduction ONLY if n is positive even integer
+    if isinstance(e, Pow) and e.base.func == cos:
+        n = e.exp
+        # FIX: Check that n is a positive even integer before reduction
+        if n.is_integer and n > 0 and n % 2 == 0:
+            return _cos_power_reduction(e.base, n)
+        else:
+            # For fractional, negative, or odd exponents, leave unchanged
+            return e
+    return e
+```
+
+## Why This Fix Works
+
+1. **For `sqrt(sin(x)**2)` = `Pow(sin(x), 1)`**: The exponent is `1`, which is odd. The check `n % 2 == 0` fails, so NO reduction is applied. The expression remains as `sqrt(sin(x)**2)` or its simplified form.
+
+2. **For `sin(x)**2`**: The exponent is `2`, which is even and positive. The check passes, so the reduction `(1 - cos(2x))/2` IS applied. This is correct.
+
+3. **For `sin(x)**3`**: The exponent is `3`, which is odd. The check fails, so NO reduction is applied. This is correct because `sin(x)**3` doesn't have a simple power-reduction formula without breaking it into odd and even parts.
+
+4. **For `sin(x)**(-1)` or `1/sin(x)`**: The exponent is negative. The check `n > 0` fails, so NO reduction is applied. This is correct.
+
+## Additional Considerations
+
+### Fallback Behavior for Odd Powers
+
+For odd integer exponents like `sin(x)**3`, the current code might have additional handling (factoring out one power and using reduction on the remaining even power). The fix above doesn't break this—it just prevents incorrect handling of non-integer exponents.
+
+### Edge Cases
+
+- **Zero exponent**: `sin(x)**0 = 1`, not affected by this fix
+- **Negative exponents**: `sin(x)**(-2)` doesn't have a standard power reduction formula; fix correctly leaves it unchanged
+- **Rational exponents**: `sin(x)**(3/2)` or `sin(x)**(1/3)` should not be reduced; fix correctly prevents this
+
+## Implementation Strategy
+
+1. Locate `_TR56`, `TR5`, and `TR6` functions in `sympy/simplify/fu.py`
+2. Find the specific code that checks whether to apply the power reduction rules
+3. Add the condition: `if n.is_integer and n > 0 and n % 2 == 0:` before applying any reduction
+4. Add `else: return e` to leave the expression unchanged for non-compliant exponents
+5. Run tests to verify the fix doesn't break existing functionality
+
+## Expected Outcome
+
+After this fix:
+- `trigsimp(cos(x) + sqrt(sin(x)**2))` will correctly return `cos(x) + Abs(sin(x))` or leave it as `cos(x) + sqrt(sin(x)**2)` (depending on other simplification rules)
+- `trigsimp(sin(x)**2)` will still correctly simplify to `(1 - cos(2x))/2`
+- All existing tests should continue to pass
+- New tests can verify the fix handles fractional exponents correctly

@@ -1,0 +1,50 @@
+diff --git a/sympy/simplify/fu.py b/sympy/simplify/fu.py
+--- a/sympy/simplify/fu.py
++++ b/sympy/simplify/fu.py
+@@ def _TR56(rv, f, g, h, max, pow):
+         if not (rv.is_Pow and rv.base.func == f):
+             return rv
+ 
+-        if not rv.exp.is_integer:
+-            return rv
+-        if rv.exp.is_negative:
++        if not (rv.exp.is_integer and rv.exp.is_positive):
+             return rv
+         if (rv.exp > max) == True:
+             return rv
+         if rv.exp == 2:
+             return h(g(rv.base.args[0])**2)
+         else:
+             if rv.exp == 4:
+                 e = 2
+             elif not pow:
+                 if rv.exp % 2:
+                     return rv
+                 e = rv.exp//2
+             else:
+                 p = perfect_power(rv.exp)
+                 if not p:
+                     return rv
+                 e = rv.exp//2
+             return h(g(rv.base.args[0])**2)**e
+diff --git a/sympy/simplify/tests/test_trigsimp.py b/sympy/simplify/tests/test_trigsimp.py
+--- a/sympy/simplify/tests/test_trigsimp.py
++++ b/sympy/simplify/tests/test_trigsimp.py
+@@ def test_Piecewise():
+     assert trigsimp(Piecewise((s1, x < 1), (s2, x > y)), (s3, True)) == \
+         trigsimp(Piecewise((e1, x < 1), (e2, x > y)), (e3, True))
++
++
++def test_issue_18087():
++    # trigsimp should not simplify sqrt(sin(x)**2) to sin(x) for
++    # general complex x (which would be the case if cos(x) + sqrt(sin(x)**2)
++    # became cos(x) + sin(x)).
++    x = Symbol('x')
++    eq = cos(x) + sqrt(sin(x)**2)
++    assert trigsimp(eq) != cos(x) + sin(x)
++
++    # for a real symbol it is valid for the sqrt to become Abs(sin(x)),
++    # but it should still not become sin(x)
++    xr = Symbol('xr', real=True)
++    eqr = cos(xr) + sqrt(sin(xr)**2)
++    assert trigsimp(eqr) != cos(xr) + sin(xr)

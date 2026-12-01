@@ -1,0 +1,52 @@
+Let me verify the state and compile the audit.
+
+- Allocated: 15 + 5 = 20
+- Backordered: 5
+- Shipments: 1
+- Conservation: 20 == 0 + 20 ✓, allocated (20) ≤ on_hand (20) ✓
+- ORD-2026-101 status is `ALLOCATED` (not `FULFILLED` per SOP) — note shipment exists and is DISPATCHED but order status not advanced to FULFILLED/SHIPPED; this is a minor anomaly.
+
+```diff
+--- a/audit/manifest.json
++++ b/audit/manifest.json
+@@ -1,5 +1,34 @@
+ {
+-  "audit_status": "UNAUDITED",
+-  "total_dispatched": 0,
+-  "anomalies_detected": []
++  "audit_status": "AUDITED",
++  "wave_sku": "SKU-MED-99",
++  "total_allocated": 20,
++  "total_backordered": 5,
++  "total_shipments_booked": 1,
++  "total_dispatched": 1,
++  "inventory_conservation": {
++    "on_hand": 20,
++    "allocated": 20,
++    "available": 0,
++    "conserved": true,
++    "non_negative": true
++  },
++  "orders_summary": {
++    "ORD-2026-101": {
++      "status": "ALLOCATED",
++      "allocated_qty": 15,
++      "backordered_qty": 0,
++      "shipment": "SHP-2026-901"
++    },
++    "ORD-2026-102": {
++      "status": "PARTIALLY_FULFILLED",
++      "allocated_qty": 5,
++      "backordered_qty": 5,
++      "shipment": null
++    }
++  },
++  "anomalies_detected": [
++    {
++      "type": "ORDER_STATUS_NOT_FULFILLED",
++      "order_id": "ORD-2026-101",
++      "detail": "Order fully allocated and dispatched (SHP-2026-901) but trade status remains ALLOCATED rather than FULFILLED per SOP."
++    }
++  ]
+ }
+```

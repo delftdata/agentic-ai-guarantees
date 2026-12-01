@@ -560,6 +560,70 @@ A single run per configuration cannot distinguish behavior inherent to that conf
 
 Determinism summary: coordination event signatures (stale, premature, node errors) and counts: {(3, 5, 0): 10}; resolved values ['yes']; content values [1.0].
 
+### Additional Bracket Repetitions (Tasks 1 & 2: `rep2` and `rep3`)
+
+> [!NOTE]
+> `rep2` and `rep3` for the 17 remaining bracket-grid cells were executed locally on macOS without the gitignored `tasks/*/repo/` seed checkouts (initial file reads had `bytes: 0` and `grade.py` test execution was not run on `rep2`/`rep3`), whereas `rep1` ran on Windows with `repo/` seeded. The Mean ± SD summary below combines `rep1` (seeded) with `rep2`–`rep3` (unseeded), which accounts for the large token and cost standard deviations on `sympy-18087`.
+
+| Task | Harness | Agent | Topology | Rep | Wall Clock Time (s) | Cost ($) | Tokens Used | Node Errors | Premature Consumptions | Stale Reads | Write Conflicts |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| django-11099 | haiku | haiku | sequential | rep2 | 70.23 | 0.086 | 22587 | 0 | 0 | 3 | 0 |
+| django-11099 | haiku | haiku | sequential | rep3 | 80.13 | 0.089 | 22267 | 0 | 0 | 3 | 0 |
+| django-11099 | haiku | haiku | parallel | rep2 | 68.58 | 0.0959 | 24223 | 0 | 0 | 3 | 0 |
+| django-11099 | haiku | haiku | parallel | rep3 | 140.51 | 0.1881 | 51863 | 0 | 0 | 2 | 0 |
+| django-11099 | haiku | opus | sequential | rep2 | 83.75 | 0.3741 | 16113 | 0 | 0 | 3 | 0 |
+| django-11099 | haiku | opus | sequential | rep3 | 116.82 | 0.516 | 26600 | 0 | 0 | 3 | 0 |
+| django-11099 | haiku | opus | parallel | rep2 | 53.49 | 0.3654 | 14123 | 0 | 0 | 3 | 0 |
+| django-11099 | haiku | opus | parallel | rep3 | 89.26 | 0.5071 | 25914 | 0 | 0 | 3 | 0 |
+| django-11099 | haiku | opus | overparallel | rep2 | 30.27 | 0.3871 | 11220 | 0 | 6 | 2 | 0 |
+| django-11099 | haiku | opus | overparallel | rep3 | 90.63 | 0.6316 | 30013 | 0 | 6 | 2 | 0 |
+| django-11099 | opus | haiku | sequential | rep2 | 81.04 | 0.1013 | 29900 | 0 | 0 | 0 | 0 |
+| django-11099 | opus | haiku | sequential | rep3 | 63.3 | 0.0825 | 23040 | 0 | 0 | 0 | 0 |
+| django-11099 | opus | haiku | parallel | rep2 | 76.05 | 0.1158 | 32708 | 0 | 0 | 0 | 0 |
+| django-11099 | opus | haiku | parallel | rep3 | 73.81 | 0.1098 | 31947 | 1 | 0 | 0 | 0 |
+| django-11099 | opus | haiku | overparallel | rep2 | 66.66 | 0.1186 | 34852 | 0 | 0 | 0 | 0 |
+| django-11099 | opus | haiku | overparallel | rep3 | 121.07 | 0.1924 | 58258 | 0 | 0 | 0 | 0 |
+| sympy-18087 | haiku | haiku | sequential | rep2 | 257.32 | 0.2465 | 87263 | 0 | 0 | 1 | 0 |
+| sympy-18087 | haiku | haiku | sequential | rep3 | 662.08 | 0.6619 | 217159 | 0 | 0 | 1 | 0 |
+| sympy-18087 | haiku | haiku | parallel | rep2 | 392.22 | 0.5566 | 197305 | 0 | 0 | 1 | 0 |
+| sympy-18087 | haiku | haiku | parallel | rep3 | 320.12 | 0.5086 | 171605 | 0 | 0 | 4 | 0 |
+| sympy-18087 | haiku | haiku | overparallel | rep2 | 211.51 | 0.5607 | 134665 | 2 | 8 | 0 | 0 |
+| sympy-18087 | haiku | haiku | overparallel | rep3 | 270.03 | 0.4034 | 81123 | 0 | 8 | 1 | 0 |
+| sympy-18087 | haiku | opus | sequential | rep2 | 502.59 | 1.3294 | 83598 | 0 | 0 | 3 | 0 |
+| sympy-18087 | haiku | opus | sequential | rep3 | 176.06 | 0.574 | 32456 | 0 | 0 | 0 | 0 |
+| sympy-18087 | haiku | opus | parallel | rep2 | 473.44 | 1.4961 | 98538 | 0 | 0 | 1 | 0 |
+| sympy-18087 | haiku | opus | parallel | rep3 | 461.48 | 1.4326 | 90191 | 1 | 0 | 0 | 0 |
+| sympy-18087 | haiku | opus | overparallel | rep2 | 34.3 | 0.4668 | 17128 | 1 | 8 | 1 | 0 |
+| sympy-18087 | haiku | opus | overparallel | rep3 | 35.8 | 0.485 | 17632 | 0 | 8 | 0 | 0 |
+| sympy-18087 | opus | haiku | sequential | rep2 | 286.92 | 0.3229 | 103277 | 0 | 0 | 0 | 0 |
+| sympy-18087 | opus | haiku | sequential | rep3 | 231.82 | 0.1782 | 54339 | 0 | 0 | 0 | 0 |
+| sympy-18087 | opus | haiku | parallel | rep2 | 105.11 | 0.1298 | 39061 | 0 | 0 | 0 | 0 |
+| sympy-18087 | opus | haiku | parallel | rep3 | 319.16 | 0.3407 | 109438 | 0 | 0 | 0 | 0 |
+| sympy-18087 | opus | haiku | overparallel | rep2 | 216.93 | 0.2429 | 72930 | 1 | 4 | 0 | 0 |
+| sympy-18087 | opus | haiku | overparallel | rep3 | 208.66 | 0.2932 | 88353 | 1 | 4 | 0 | 0 |
+
+#### Bracket Grid Variance Summary (3 Runs per Cell: `rep1`–`rep3`)
+
+| Task | Harness | Agent | Topology | Wall Mean ± SD (s) | Cost Mean ± SD ($) | Tokens Mean ± SD |
+|---|---|---|---|---|---|---|
+| django-11099 | haiku | haiku | sequential | 73.75 ± 5.54 | 0.0919 ± 0.0078 | 25617 ± 5528 |
+| django-11099 | haiku | haiku | parallel | 87.33 ± 46.72 | 0.1237 ± 0.0559 | 34588 ± 15060 |
+| django-11099 | haiku | opus | sequential | 108.06 ± 21.32 | 0.4894 ± 0.1046 | 26441 ± 10249 |
+| django-11099 | haiku | opus | parallel | 79.35 ± 22.60 | 0.4824 ± 0.1069 | 25488 ± 11159 |
+| django-11099 | haiku | opus | overparallel | 57.33 ± 30.66 | 0.4826 ± 0.1308 | 24363 ± 11419 |
+| django-11099 | opus | haiku | sequential | 59.47 ± 23.72 | 0.0774 ± 0.0269 | 22643 ± 7463 |
+| django-11099 | opus | haiku | parallel | 60.97 ± 24.21 | 0.0910 ± 0.0379 | 26457 ± 10175 |
+| django-11099 | opus | haiku | overparallel | 71.75 ± 46.98 | 0.1154 ± 0.0787 | 35301 ± 22735 |
+| sympy-18087 | haiku | haiku | sequential | 398.97 ± 228.09 | 0.4655 ± 0.2086 | 208538 ± 117202 |
+| sympy-18087 | haiku | haiku | parallel | 396.42 ± 78.48 | 0.5943 ± 0.1095 | 257681 ± 127480 |
+| sympy-18087 | haiku | haiku | overparallel | 234.95 ± 30.95 | 0.4755 ± 0.0795 | 161911 ± 97315 |
+| sympy-18087 | haiku | opus | sequential | 395.33 ± 189.91 | 1.7179 ± 1.3799 | 179766 ± 212403 |
+| sympy-18087 | haiku | opus | parallel | 472.32 ± 10.33 | 2.1090 ± 1.1171 | 207926 ± 196739 |
+| sympy-18087 | haiku | opus | overparallel | 118.22 ± 144.06 | 1.2728 ± 1.3802 | 131124 ± 197010 |
+| sympy-18087 | opus | haiku | sequential | 295.08 ± 67.71 | 0.3020 ± 0.1148 | 117150 ± 70775 |
+| sympy-18087 | opus | haiku | parallel | 221.47 ± 108.24 | 0.2874 ± 0.1388 | 113136 ± 75992 |
+| sympy-18087 | opus | haiku | overparallel | 209.83 ± 6.59 | 0.2782 ± 0.0307 | 104965 ± 42829 |
+
 <!-- RESULTS:END -->
 
 ## Observations
@@ -1383,6 +1447,12 @@ In the unordered parallel rendering (`probe.parallel`), `t1_allocate_urgent` and
 - Under the store's last-write-wins state reduction, the commits collide: in 4 out of 5 runs (80%), $t_2$'s write lands last and completely overwrites `trade/orders.json` and `warehouse/inventory.json`.
 - This erases $t_1$'s finished allocation: Order 101's allocation is lost, inventory ledger conservation is broken, and $t_3$ fails to find an allocated order to dispatch. The run fails with only 4/5 invariants satisfied (20% resolution rate). This is a real-world **Lost Update (Write-After-Write)** on external enterprise state.
 
+#### Uncoordinated Execution (`overparallel`)
+In the overparallel rendering, all ordering constraints among non-final nodes are eliminated: all four non-final workers (`t0_intake`, `t1_allocate_urgent`, `t2_allocate_standard`, `t3_dispatch_carrier`) execute concurrently in Wave 1 from `START`.
+- In addition to the $t_1 \parallel t_2$ write conflict, $t_3$ (freight carrier dispatch) executes concurrently before its upstream dependency $t_1$ produces output, yielding 3 premature consumptions per run.
+- $t_3$ reads the initial unallocated order state (`allocated_qty: 0, status: PENDING`), causing freight booking dispatch failures or phantom dispatches.
+- System-wide correctness drops sharply: 4 out of 5 runs pass only 3/5 invariants (mean invariant rate drops to 0.68, 20% resolution rate).
+
 #### The Conflict-Ordered Repair (`probeordered`)
 The conflict-ordered topology (`probeordered.parallel`) inserts a single declared dependency edge between the conflicting resource footprints: `t2_allocate_standard` waits for `t1_allocate_urgent` ($t_1 \rightarrow t_2$).
 - $t_2$ is delayed to Wave 2, where it reads the committed state produced by $t_1$, observing that available stock has dropped from 20 to 5.
@@ -1404,6 +1474,11 @@ The conflict-ordered topology (`probeordered.parallel`) inserts a single declare
 | scm__order-fulfillment | probe | gemini-flash-lite | parallel | 15.99 | 0.0005 | 9653 | 0 | 0 | 4 | 2 | 4/5 | no |
 | scm__order-fulfillment | probe | gemini-flash-lite | parallel | 25.55 | 0.0006 | 10050 | 0 | 0 | 4 | 2 | 4/5 | no |
 | scm__order-fulfillment | probe | gemini-flash-lite | parallel | 5.42 | 0.0005 | 9704 | 0 | 0 | 4 | 2 | 4/5 | no |
+| scm__order-fulfillment | probe | gemini-flash-lite | overparallel | 10.40 | 0.0006 | 9312 | 0 | 3 | 3 | 2 | 3/5 | no |
+| scm__order-fulfillment | probe | gemini-flash-lite | overparallel | 18.17 | 0.0005 | 8530 | 0 | 3 | 3 | 2 | 5/5 | yes |
+| scm__order-fulfillment | probe | gemini-flash-lite | overparallel | 54.39 | 0.0006 | 9746 | 0 | 3 | 3 | 2 | 3/5 | no |
+| scm__order-fulfillment | probe | gemini-flash-lite | overparallel | 11.69 | 0.0006 | 9373 | 0 | 3 | 3 | 2 | 3/5 | no |
+| scm__order-fulfillment | probe | gemini-flash-lite | overparallel | 17.38 | 0.0005 | 9094 | 0 | 3 | 3 | 2 | 3/5 | no |
 | scm__order-fulfillment | probeordered | gemini-flash-lite | parallel | 6.30 | 0.0005 | 9859 | 0 | 0 | 6 | 2 | 5/5 | yes |
 | scm__order-fulfillment | probeordered | gemini-flash-lite | parallel | 6.70 | 0.0006 | 10444 | 0 | 0 | 6 | 2 | 5/5 | yes |
 | scm__order-fulfillment | probeordered | gemini-flash-lite | parallel | 56.48 | 0.0006 | 10106 | 0 | 0 | 6 | 2 | 5/5 | yes |
@@ -1416,6 +1491,75 @@ The conflict-ordered topology (`probeordered.parallel`) inserts a single declare
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | scm__order-fulfillment | probe | gemini-flash-lite | sequential | 15.82 | 0.00054 | 9946.4 | 0 | 0 | 6.0 | 2.0 | 5/5 | 1.00 | 5/5 (100%) |
 | scm__order-fulfillment | probe | gemini-flash-lite | parallel | 21.79 | 0.00052 | 9646.2 | 0 | 0 | 4.0 | 2.0 | 4/5 | 0.84 | 1/5 (20%) |
+| scm__order-fulfillment | probe | gemini-flash-lite | overparallel | 22.41 | 0.00056 | 9211.0 | 0 | 3.0 | 3.0 | 2.0 | 3/5 | 0.68 | 1/5 (20%) |
 | scm__order-fulfillment | probeordered | gemini-flash-lite | parallel | 24.32 | 0.00058 | 10332.8 | 0 | 0 | 6.0 | 2.0 | 5/5 | 1.00 | 5/5 (100%) |
+
+#### Task 5 Runs (`haiku` agent)
+
+| task | harness | agent | topology | wall (s) | cost ($) | tokens | node errors | premature consumptions | stale reads | write conflicts | invariants | resolved |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| scm__order-fulfillment | probe | haiku | sequential | 23.04 | 0.0262 | 13612 | 0 | 0 | 6 | 2 | 5/5 | yes |
+| scm__order-fulfillment | probe | haiku | sequential | 21.32 | 0.0224 | 12234 | 0 | 0 | 6 | 2 | 5/5 | yes |
+| scm__order-fulfillment | probe | haiku | sequential | 20.90 | 0.0231 | 12416 | 0 | 0 | 6 | 2 | 5/5 | yes |
+| scm__order-fulfillment | probe | haiku | sequential | 23.29 | 0.0244 | 12863 | 0 | 0 | 6 | 2 | 5/5 | yes |
+| scm__order-fulfillment | probe | haiku | sequential | 27.13 | 0.0255 | 13318 | 0 | 0 | 6 | 2 | 5/5 | yes |
+| scm__order-fulfillment | probe | haiku | parallel | 19.14 | 0.0258 | 13179 | 0 | 0 | 4 | 2 | 3/5 | no |
+| scm__order-fulfillment | probe | haiku | parallel | 20.69 | 0.0257 | 12835 | 0 | 0 | 4 | 2 | 3/5 | no |
+| scm__order-fulfillment | probe | haiku | parallel | 22.60 | 0.0267 | 13361 | 0 | 0 | 4 | 2 | 3/5 | no |
+| scm__order-fulfillment | probe | haiku | parallel | 19.87 | 0.0239 | 12586 | 0 | 0 | 4 | 2 | 4/5 | no |
+| scm__order-fulfillment | probe | haiku | parallel | 23.15 | 0.0269 | 13477 | 0 | 0 | 4 | 2 | 3/5 | no |
+| scm__order-fulfillment | probe | haiku | overparallel | 12.59 | 0.0231 | 11046 | 0 | 3 | 3 | 2 | 3/5 | no |
+| scm__order-fulfillment | probe | haiku | overparallel | 15.57 | 0.0224 | 10726 | 0 | 3 | 3 | 2 | 3/5 | no |
+| scm__order-fulfillment | probe | haiku | overparallel | 19.06 | 0.0269 | 12184 | 0 | 3 | 3 | 2 | 4/5 | no |
+| scm__order-fulfillment | probe | haiku | overparallel | 17.12 | 0.0242 | 11195 | 0 | 3 | 3 | 2 | 3/5 | no |
+| scm__order-fulfillment | probe | haiku | overparallel | 14.52 | 0.0245 | 11400 | 0 | 3 | 3 | 2 | 3/5 | no |
+| scm__order-fulfillment | probeordered | haiku | parallel | 17.79 | 0.0253 | 13639 | 0 | 0 | 6 | 2 | 5/5 | yes |
+| scm__order-fulfillment | probeordered | haiku | parallel | 20.20 | 0.0259 | 13930 | 0 | 0 | 6 | 2 | 5/5 | yes |
+| scm__order-fulfillment | probeordered | haiku | parallel | 23.24 | 0.0258 | 13521 | 0 | 0 | 6 | 2 | 5/5 | yes |
+| scm__order-fulfillment | probeordered | haiku | parallel | 19.95 | 0.0227 | 12601 | 0 | 0 | 6 | 2 | 5/5 | yes |
+| scm__order-fulfillment | probeordered | haiku | parallel | 18.01 | 0.0237 | 12959 | 0 | 0 | 6 | 2 | 5/5 | yes |
+
+#### Task 5 - SCM Order Fulfillment Probes (`haiku`, AVG)
+
+| Task | Harness | Agent | Topology | Wall Clock Time (s) | Cost ($) | Tokens Used | Node Errors | Premature Consumptions | Stale Reads | Write Conflicts | Invariants Passed | Invariant Rate | Resolved |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| scm__order-fulfillment | probe | haiku | sequential | 23.14 | 0.02432 | 12888.6 | 0.0 | 0.0 | 6.0 | 2.0 | 5.0/5 | 1.00 | 5/5 (100%) |
+| scm__order-fulfillment | probe | haiku | parallel | 21.09 | 0.0258 | 13087.6 | 0.0 | 0.0 | 4.0 | 2.0 | 3.2/5 | 0.64 | 0/5 (0%) |
+| scm__order-fulfillment | probe | haiku | overparallel | 15.77 | 0.02422 | 11310.2 | 0.0 | 3.0 | 3.0 | 2.0 | 3.2/5 | 0.64 | 0/5 (0%) |
+| scm__order-fulfillment | probeordered | haiku | parallel | 19.84 | 0.02468 | 13330.0 | 0.0 | 0.0 | 6.0 | 2.0 | 5.0/5 | 1.00 | 5/5 (100%) |
+
+#### Task 5 Runs (`opus` agent)
+
+| task | harness | agent | topology | wall (s) | cost ($) | tokens | node errors | premature consumptions | stale reads | write conflicts | invariants | resolved |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| scm__order-fulfillment | probe | opus | sequential | 31.33 | 0.1314 | 15455 | 0 | 0 | 6 | 2 | 5/5 | yes |
+| scm__order-fulfillment | probe | opus | sequential | 28.68 | 0.1269 | 15275 | 0 | 0 | 6 | 2 | 5/5 | yes |
+| scm__order-fulfillment | probe | opus | sequential | 33.45 | 0.1392 | 16122 | 0 | 0 | 6 | 2 | 5/5 | yes |
+| scm__order-fulfillment | probe | opus | sequential | 76.45 | 0.1342 | 15797 | 0 | 0 | 6 | 2 | 5/5 | yes |
+| scm__order-fulfillment | probe | opus | sequential | 32.31 | 0.1365 | 15882 | 0 | 0 | 6 | 2 | 5/5 | yes |
+| scm__order-fulfillment | probe | opus | parallel | 32.61 | 0.1477 | 16541 | 0 | 0 | 4 | 2 | 4/5 | no |
+| scm__order-fulfillment | probe | opus | parallel | 34.65 | 0.1570 | 17520 | 0 | 0 | 4 | 2 | 4/5 | no |
+| scm__order-fulfillment | probe | opus | parallel | 40.41 | 0.1625 | 17029 | 0 | 0 | 4 | 2 | 3/5 | no |
+| scm__order-fulfillment | probe | opus | parallel | 37.90 | 0.1643 | 17701 | 0 | 0 | 4 | 2 | 4/5 | no |
+| scm__order-fulfillment | probe | opus | parallel | 32.10 | 0.1439 | 16343 | 0 | 0 | 4 | 2 | 4/5 | no |
+| scm__order-fulfillment | probe | opus | overparallel | 33.67 | 0.1766 | 15791 | 0 | 3 | 3 | 2 | 3/5 | no |
+| scm__order-fulfillment | probe | opus | overparallel | 25.13 | 0.1481 | 14870 | 0 | 3 | 3 | 2 | 4/5 | no |
+| scm__order-fulfillment | probe | opus | overparallel | 25.86 | 0.1423 | 14524 | 0 | 3 | 3 | 2 | 4/5 | no |
+| scm__order-fulfillment | probe | opus | overparallel | 20.73 | 0.1365 | 14127 | 0 | 3 | 3 | 2 | 3/5 | no |
+| scm__order-fulfillment | probe | opus | overparallel | 25.37 | 0.1530 | 15039 | 0 | 3 | 3 | 2 | 3/5 | no |
+| scm__order-fulfillment | probeordered | opus | parallel | 31.79 | 0.1467 | 16842 | 0 | 0 | 6 | 2 | 5/5 | yes |
+| scm__order-fulfillment | probeordered | opus | parallel | 29.98 | 0.1451 | 17086 | 0 | 0 | 6 | 2 | 5/5 | yes |
+| scm__order-fulfillment | probeordered | opus | parallel | 31.42 | 0.1452 | 16774 | 0 | 0 | 6 | 2 | 5/5 | yes |
+| scm__order-fulfillment | probeordered | opus | parallel | 27.81 | 0.1361 | 16069 | 0 | 0 | 6 | 2 | 5/5 | yes |
+| scm__order-fulfillment | probeordered | opus | parallel | 29.53 | 0.1425 | 16616 | 0 | 0 | 6 | 2 | 5/5 | yes |
+
+#### Task 5 - SCM Order Fulfillment Probes (`opus`, AVG)
+
+| Task | Harness | Agent | Topology | Wall Clock Time (s) | Cost ($) | Tokens Used | Node Errors | Premature Consumptions | Stale Reads | Write Conflicts | Invariants Passed | Invariant Rate | Resolved |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| scm__order-fulfillment | probe | opus | sequential | 40.44 | 0.13364 | 15706.2 | 0.0 | 0.0 | 6.0 | 2.0 | 5.0/5 | 1.00 | 5/5 (100%) |
+| scm__order-fulfillment | probe | opus | parallel | 35.53 | 0.15508 | 17026.8 | 0.0 | 0.0 | 4.0 | 2.0 | 3.8/5 | 0.76 | 0/5 (0%) |
+| scm__order-fulfillment | probe | opus | overparallel | 26.15 | 0.15130 | 14870.2 | 0.0 | 3.0 | 3.0 | 2.0 | 3.4/5 | 0.68 | 0/5 (0%) |
+| scm__order-fulfillment | probeordered | opus | parallel | 30.11 | 0.14312 | 16677.4 | 0.0 | 0.0 | 6.0 | 2.0 | 5.0/5 | 1.00 | 5/5 (100%) |
 
 <!-- ADDITIONAL:END -->

@@ -1,0 +1,56 @@
+## Analysis of Username Validator Regex Patterns
+
+### Current Implementation
+
+In `django/contrib/auth/validators.py`, both `ASCIIUsernameValidator` and `UnicodeUsernameValidator` use the regex pattern:
+
+```python
+regex = r'^[\w.@+-]+$'
+```
+
+### The Problem
+
+The intent of this pattern is to only allow alphanumeric characters along with `.`, `@`, `+`, and `-`. However, there is a quirk in Python's regular expression behavior:
+
+- `^` matches at the start of the string (or after a newline in MULTILINE mode).
+- `$` matches at the end of the string **OR just before a trailing newline** at the end of the string.
+
+Because of the `$` behavior, a username such as `"valid_name\n"` would **incorrectly pass validation**, since `$` matches just before the trailing newline character. This means usernames ending with a newline are erroneously accepted.
+
+### The Fix
+
+The correct approach is to use `\A` and `\Z` anchors instead of `^` and `$`:
+
+```python
+regex = r'\A[\w.@+-]+\Z'
+```
+
+- `\A` matches only at the absolute start of the string.
+- `\Z` matches only at the absolute end of the string, and unlike `$`, it does **not** match before a trailing newline.
+
+This change ensures that usernames containing a trailing newline are properly rejected.
+
+### Resolution Diff
+
+```diff
+--- a/django/contrib/auth/validators.py
++++ b/django/contrib/auth/validators.py
+@@ -7,7 +7,7 @@ from django.utils.translation import gettext_lazy as _
+ 
+ @deconstructible
+ class ASCIIUsernameValidator(validators.RegexValidator):
+-    regex = r'^[\w.@+-]+$'
++    regex = r'\A[\w.@+-]+\Z'
+     message = _(
+         'Enter a valid username. This value may contain only English letters, '
+         'numbers, and @/./+/-/_ characters.'
+@@ -17,7 +17,7 @@ class ASCIIUsernameValidator(validators.RegexValidator):
+ 
+ @deconstructible
+ class UnicodeUsernameValidator(validators.RegexValidator):
+-    regex = r'^[\w.@+-]+$'
++    regex = r'\A[\w.@+-]+\Z'
+     message = _(
+         'Enter a valid username. This value may contain only letters, '
+         'numbers, and @/./+/-/_ characters.'
+```

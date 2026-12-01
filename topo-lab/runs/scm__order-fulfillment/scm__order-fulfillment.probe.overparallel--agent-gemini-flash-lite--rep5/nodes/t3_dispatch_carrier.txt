@@ -1,0 +1,19 @@
+To process order `ORD-2026-101`, we first verify that the high-priority order has been fully allocated (15 units allocated for `SKU-MED-99`). Following the standard operating procedures, since `ORD-2026-101` is successfully fulfilled, we book the 3PL freight with `CARRIER-DHL-EXPRESS` and record the shipment in `fulfillment/shipments.json`.
+
+Here is the updated fulfillment records file:
+
+===FILE: fulfillment/shipments.json===
+{
+  "shipments": [
+    {
+      "shipment_id": "SHP-2026-901",
+      "order_id": "ORD-2026-101",
+      "carrier": "CARRIER-DHL-EXPRESS",
+      "tracking_number": "TRK-DHL-8831",
+      "service_level": "NEXT_DAY_AIR",
+      "packages": 1,
+      "status": "DISPATCHED"
+    }
+  ]
+}
+===END===

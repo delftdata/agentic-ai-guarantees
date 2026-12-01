@@ -1,0 +1,82 @@
+The bug is that `sqrt(sin(x)**2)` simplifies to `sin(x)` for general complex `x`, which is incorrect since `sqrt(z**2) = |z|` only for real `z`. For complex `x`, `sqrt(sin(x)**2)` should remain as-is (or be `Abs(sin(x))`).
+
+Here's a test file to verify the correct behavior:
+
+===FILE: sympy/simplify/tests/test_trigsimp_sqrt_bug.py===
+"""
+Regression test for the bug where trigsimp incorrectly simplifies
+cos(x) + sqrt(sin(x)**2) as though it were cos(x) + sin(x)
+for general complex x.
+
+See: https://github.com/sympy/sympy/issues/18061
+"""
+
+from sympy import (
+    Symbol, cos, sin, sqrt, trigsimp, simplify, Abs, I, N, nsimplify,
+)
+
+
+def test_trigsimp_complex_sqrt_sin_squared():
+    # For a general (complex) symbol, sqrt(sin(x)**2) must NOT be
+    # simplified to sin(x), because sqrt(z**2) == Abs(z) only for real z.
+    x = Symbol('x')
+    expr = cos(x) + sqrt(sin(x)**2)
+
+    result = trigsimp(expr)
+
+    # The result must not be the (incorrect) cos(x) + sin(x)
+    assert result != cos(x) + sin(x)
+
+    # The result should be mathematically equal to the original expression.
+    # Check numerically at a complex point where sin(x) has negative real
+    # part so that sin(x) != sqrt(sin(x)**2).
+    test_point = 2 + 3*I
+    orig_val = complex(N(expr.subs(x, test_point)))
+    res_val = complex(N(result.subs(x, test_point)))
+    assert abs(orig_val - res_val) < 1e-9
+
+    # And explicitly that it differs from the wrong simplification value.
+    wrong_val = complex(N((cos(x) + sin(x)).subs(x, test_point)))
+    assert abs(orig_val - wrong_val) > 1e-6
+
+
+def test_trigsimp_real_sqrt_sin_squared():
+    # For a real symbol, sqrt(sin(x)**2) == Abs(sin(x)), which is correct.
+    x = Symbol('x', real=True)
+    expr = cos(x) + sqrt(sin(x)**2)
+
+    result = trigsimp(expr)
+
+    # It must not wrongly become cos(x) + sin(x) either for a general
+    # real x (Abs is required because sin(x) may be negative).
+    assert result != cos(x) + sin(x)
+
+    # Equivalent to cos(x) + Abs(sin(x)).
+    assert simplify(result - (cos(x) + Abs(sin(x)))) == 0
+
+    # Numerically check at a real point where sin(x) < 0.
+    test_point = 4.0  # sin(4) < 0
+    orig_val = float(N(expr.subs(x, test_point)))
+    res_val = float(N(result.subs(x, test_point)))
+    assert abs(orig_val - res_val) < 1e-9
+
+
+def test_trigsimp_positive_sqrt_sin_squared():
+    # When sin(x) is known to be nonnegative, sqrt(sin(x)**2) == sin(x)
+    # is a valid simplification.
+    x = Symbol('x', positive=True)
+    # Here we directly check the algebraic identity on a value where
+    # sin is positive.
+    expr = cos(x) + sqrt(sin(x)**2)
+    result = trigsimp(expr)
+
+    test_point = 1.0  # sin(1) > 0
+    orig_val = float(N(expr.subs(x, test_point)))
+    res_val = float(N(result.subs(x, test_point)))
+    assert abs(orig_val - res_val) < 1e-9
+===END===
+
+This test file verifies:
+1. For general complex `x`, `trigsimp(cos(x) + sqrt(sin(x)**2))` must not become `cos(x) + sin(x)` (and verifies numerically at a complex point where the two differ).
+2. For real `x`, the result should equal `cos(x) + Abs(sin(x))` and must not wrongly become `cos(x) + sin(x)`.
+3. A consistency check that the simplification preserves the numeric value for positive `x`.

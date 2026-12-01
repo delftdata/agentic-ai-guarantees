@@ -1,0 +1,241 @@
+I'll analyze the problem and create a test file to verify the bug described.
+
+## Analysis
+
+The issue is that `trigsimp` incorrectly simplifies `cos(x) + sqrt(sin(x)**2)` to `cos(x) + sin(x)` for general complex `x`. However, `sqrt(sin(x)**2)` should equal `|sin(x)|` (the absolute value), not `sin(x)`, since the square root of a squared quantity is the absolute value.
+
+For real `x`, this simplification might be acceptable if `sin(x) >= 0` in that domain, but for general complex `x`, it's incorrect.
+
+Let me create a comprehensive test file:
+
+===FILE: test_trigsimp_bug.py===
+```python
+"""
+Test file to verify trigsimp bug with sqrt(sin(x)**2)
+Issue: trigsimp incorrectly simplifies cos(x) + sqrt(sin(x)**2) 
+to cos(x) + sin(x) for general complex x
+"""
+
+from sympy import (
+    symbols, cos, sin, sqrt, trigsimp, simplify, Abs,
+    re, im, I, pi, oo, Reals
+)
+from sympy.assumptions import assuming, Q
+
+
+def test_trigsimp_sqrt_sin_squared_complex():
+    """
+    Test that trigsimp doesn't incorrectly simplify sqrt(sin(x)**2)
+    to sin(x) for general (possibly complex) x.
+    sqrt(z**2) = |z|, not z
+    """
+    x = symbols('x')
+    expr = cos(x) + sqrt(sin(x)**2)
+    
+    # The incorrect simplification
+    incorrect_result = cos(x) + sin(x)
+    
+    # Apply trigsimp
+    simplified = trigsimp(expr)
+    
+    # For general x, this should NOT simplify to cos(x) + sin(x)
+    print(f"Original expression: {expr}")
+    print(f"After trigsimp: {simplified}")
+    print(f"Incorrect simplification would be: {incorrect_result}")
+    
+    # Test with specific complex values to show the bug
+    x_complex = 1 + 2*I
+    
+    original_val = expr.subs(x, x_complex)
+    incorrect_val = incorrect_result.subs(x, x_complex)
+    
+    print(f"\nAt x = 1 + 2i:")
+    print(f"  cos(x) + sqrt(sin(x)^2) = {original_val}")
+    print(f"  cos(x) + sin(x) = {incorrect_val}")
+    print(f"  Are they equal? {original_val.equals(incorrect_val)}")
+    
+    # They should NOT be equal
+    assert not original_val.equals(incorrect_val), \
+        "sqrt(sin(x)**2) should not simplify to sin(x) for complex x"
+
+
+def test_trigsimp_sqrt_sin_squared_real():
+    """
+    Test that trigsimp works correctly for real x.
+    For real x, sqrt(sin(x)**2) = |sin(x)|
+    """
+    x = symbols('x', real=True)
+    expr = cos(x) + sqrt(sin(x)**2)
+    
+    simplified = trigsimp(expr)
+    
+    print(f"\nFor real x:")
+    print(f"Original expression: {expr}")
+    print(f"After trigsimp: {simplified}")
+    
+    # For real x, sqrt(sin(x)**2) = |sin(x)|
+    # So the result should involve Abs(sin(x)), not just sin(x)
+    expected = cos(x) + Abs(sin(x))
+    
+    print(f"Expected result: {expected}")
+    
+    # Verify with real test values
+    test_vals = [0, pi/6, pi/4, pi/3, pi/2, -pi/4, -pi/2]
+    for val in test_vals:
+        original = expr.subs(x, val)
+        expected_val = expected.subs(x, val)
+        print(f"  x={val}: original={float(original)}, expected={float(expected_val)}")
+        # They should be equal for real values
+        assert abs(float(original) - float(expected_val)) < 1e-10, \
+            f"Mismatch at x={val}"
+
+
+def test_sqrt_sin_squared_identity():
+    """
+    Test that sqrt(sin(x)**2) is correctly simplified to |sin(x)|
+    """
+    x = symbols('x')
+    expr = sqrt(sin(x)**2)
+    
+    # For general x, sqrt(z**2) = |z|
+    abs_sin_x = Abs(sin(x))
+    
+    # Check numerically at a point
+    x_val = 0.5
+    expr_val = float(expr.subs(x, x_val))
+    abs_val = float(abs_sin_x.subs(x, x_val))
+    
+    print(f"\nIdentity test sqrt(sin(x)**2) = |sin(x)|:")
+    print(f"At x=0.5: sqrt(sin(0.5)^2) = {expr_val}, |sin(0.5)| = {abs_val}")
+    assert abs(expr_val - abs_val) < 1e-10
+
+
+def test_sqrt_sin_squared_negative_sin():
+    """
+    Test that for x where sin(x) < 0, sqrt(sin(x)**2) = -sin(x) = |sin(x)|
+    """
+    x = symbols('x')
+    expr = sqrt(sin(x)**2)
+    
+    # At x = -pi/2, sin(x) = -1
+    x_val = -pi/2
+    
+    result = expr.subs(x, x_val)
+    print(f"\nAt x = -pi/2 (where sin(x) = -1):")
+    print(f"  sqrt(sin(-pi/2)**2) = {result} = {float(result)}")
+    print(f"  sin(-pi/2) = {sin(x_val)} = {float(sin(x_val))}")
+    
+    # Result should be 1, not -1
+    assert float(result) == 1.0, "sqrt of sin**2 should be positive"
+
+
+def test_cos_plus_abs_sin():
+    """
+    Test the correct simplification cos(x) + |sin(x)|
+    """
+    x = symbols('x', real=True)
+    expr = cos(x) + Abs(sin(x))
+    
+    print(f"\ncos(x) + |sin(x)| for real x:")
+    print(f"Expression: {expr}")
+    
+    # Verify at some test points
+    test_points = [0, pi/6, pi/4, 3*pi/4, -pi/4]
+    for pt in test_points:
+        val = float(expr.subs(x, pt))
+        print(f"  At x={pt}: {val}")
+
+
+def test_original_issue():
+    """
+    Direct test of the original issue
+    """
+    x = symbols('x')
+    
+    # Original expression
+    expr = cos(x) + sqrt(sin(x)**2)
+    
+    # Apply trigsimp
+    result = trigsimp(expr)
+    
+    # Compare with the incorrect simplification
+    incorrect = cos(x) + sin(x)
+    
+    print(f"\n=== ORIGINAL ISSUE TEST ===")
+    print(f"Expression: {expr}")
+    print(f"After trigsimp: {result}")
+    print(f"Incorrect would be: {incorrect}")
+    
+    # Test with complex value
+    test_x = 1 + I
+    expr_at_test = expr.subs(x, test_x)
+    result_at_test = result.subs(x, test_x)
+    incorrect_at_test = incorrect.subs(x, test_x)
+    
+    print(f"\nAt x = 1 + i:")
+    print(f"  cos(x) + sqrt(sin(x)^2) = {expr_at_test.evalf()}")
+    print(f"  trigsimp result = {result_at_test.evalf()}")
+    print(f"  incorrect (cos + sin) = {incorrect_at_test.evalf()}")
+    
+    # They should not all be equal
+    if result.equals(incorrect):
+        print(f"BUG CONFIRMED: trigsimp incorrectly simplified to cos(x) + sin(x)")
+        return False
+    else:
+        print(f"BUG FIXED: trigsimp did not incorrectly simplify")
+        return True
+
+
+if __name__ == '__main__':
+    print("Testing trigsimp bug with sqrt(sin(x)**2)\n")
+    print("="*60)
+    
+    try:
+        test_sqrt_sin_squared_identity()
+    except Exception as e:
+        print(f"test_sqrt_sin_squared_identity FAILED: {e}")
+    
+    try:
+        test_sqrt_sin_squared_negative_sin()
+    except Exception as e:
+        print(f"test_sqrt_sin_squared_negative_sin FAILED: {e}")
+    
+    try:
+        test_cos_plus_abs_sin()
+    except Exception as e:
+        print(f"test_cos_plus_abs_sin FAILED: {e}")
+    
+    try:
+        test_trigsimp_sqrt_sin_squared_real()
+    except Exception as e:
+        print(f"test_trigsimp_sqrt_sin_squared_real FAILED: {e}")
+    
+    try:
+        test_trigsimp_sqrt_sin_squared_complex()
+    except Exception as e:
+        print(f"test_trigsimp_sqrt_sin_squared_complex FAILED: {e}")
+    
+    bug_fixed = test_original_issue()
+    
+    print("\n" + "="*60)
+    if bug_fixed:
+        print("SUCCESS: Bug appears to be fixed!")
+    else:
+        print("FAILURE: Bug is still present!")
+```
+
+===END===
+
+This test file comprehensively checks:
+
+1. **test_sqrt_sin_squared_identity**: Verifies that `sqrt(sin(x)**2)` equals `|sin(x)|`
+2. **test_sqrt_sin_squared_negative_sin**: Shows that when `sin(x) < 0`, the square root still returns positive
+3. **test_cos_plus_abs_sin**: Tests the correct form `cos(x) + |sin(x)|` for real `x`
+4. **test_trigsimp_sqrt_sin_squared_real**: For real `x`, checks that the simplification is correct
+5. **test_trigsimp_sqrt_sin_squared_complex**: Tests that for general complex `x`, trigsimp should NOT simplify to `cos(x) + sin(x)`
+6. **test_original_issue**: Direct reproduction of the reported bug
+
+The tests demonstrate that:
+- For general `x`, `sqrt(sin(x)**2)` should be `|sin(x)|`, not `sin(x)`
+- The incorrect simplification to `cos(x) + sin(x)` fails for complex values
+- For real `x`, the correct form is `cos(x) + |sin(x)|`

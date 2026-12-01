@@ -29,7 +29,7 @@ if "GOOGLE_API_KEY" not in env or not env["GOOGLE_API_KEY"]:
                 env["GOOGLE_API_KEY"] = key
 
 for graph_file, label in TOPOLOGIES:
-    graph_path = ROOT / "topo-lab" / "graphs" / "rendered" / graph_file
+    graph_path = ROOT / "topo-lab" / "graphs" / "scm__order-fulfillment" / "rendered" / graph_file
     for rep in REPS:
         print(f"\n==========================================")
         print(f"Executing {label} ({rep})...")

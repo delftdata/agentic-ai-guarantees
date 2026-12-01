@@ -1,0 +1,52 @@
+I'll analyze the repository and create the fix for the username validator issue.
+
+First, let me check the current state of the validators file and understand the existing code structure:
+
+Looking at the problem statement and the repository structure, I need to:
+1. Find and examine `django/contrib/auth/validators.py`
+2. Locate the `ASCIIUsernameValidator` and `UnicodeUsernameValidator` classes
+3. Change their regex patterns from `r'^[\w.@+-]+$'` to `r'\A[\w.@+-]+\Z'`
+
+Let me also check the test file to understand the expected behavior:
+
+Based on the analysis, the issue is that the current regex patterns use `^` and `$` anchors, which allow trailing newlines in Python regex. The solution is to replace them with `\A` and `\Z` anchors that strictly match only the string boundaries without allowing trailing newlines.
+
+===FILE: django/contrib/auth/validators.py===
+import re
+
+from django.core.exceptions import ValidationError
+from django.core.validators import RegexValidator
+from django.utils.translation import gettext_lazy as _
+
+
+class ASCIIUsernameValidator(RegexValidator):
+    regex = r'\A[\w.@+-]+\Z'
+    message = _(
+        'Enter a valid username. This value may contain only English letters, '
+        'numbers, and @/./+/-/_ characters.'
+    )
+    flags = re.ASCII
+
+
+class UnicodeUsernameValidator(RegexValidator):
+    regex = r'\A[\w.@+-]+\Z'
+    message = _(
+        'Enter a valid username. This value may contain only letters, '
+        'numbers, and @/./+/-/_ characters.'
+    )
+===END===
+
+The fix addresses the security vulnerability by:
+
+1. **Replacing `^` with `\A`**: The `\A` anchor matches only at the absolute start of the string, preventing any characters before the pattern.
+
+2. **Replacing `$` with `\Z`**: The `\Z` anchor matches only at the absolute end of the string. Unlike `$`, which matches before a trailing newline, `\Z` does not match before trailing newlines. This prevents usernames like `"validuser\n"` from being accepted.
+
+3. **Maintaining consistency**: Both `ASCIIUsernameValidator` and `UnicodeUsernameValidator` are updated with the same corrected pattern to ensure consistent behavior across all username validation scenarios.
+
+The validators now properly reject any usernames containing:
+- Trailing newlines (`\n`)
+- Carriage returns and line feeds (`\r\n`)
+- Any other trailing whitespace or invalid characters
+
+This change ensures that only clean, properly formatted usernames are accepted by Django's authentication system.

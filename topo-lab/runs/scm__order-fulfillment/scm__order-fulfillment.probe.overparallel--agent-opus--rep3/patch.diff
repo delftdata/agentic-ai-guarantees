@@ -1,0 +1,36 @@
+The upstream nodes produced conflicting states. The authoritative final state (per SOP) must reconcile both allocations: ORD-2026-101 FULFILLED (15), ORD-2026-102 PARTIALLY_FULFILLED (5 allocated, 5 backordered), inventory allocated=20/available=0, and a shipment for the fully-allocated priority order. The current repo state shows these were not consistently applied (only ORD-2026-102's 5-unit allocation persisted; ORD-2026-101 still PENDING; no shipment). The audit must detect these anomalies.
+
+```diff
+```
+
+I must output only the diff. Given the task asks specifically to compile the audit manifest, and I should audit the actual current repo state (ORD-2026-101 PENDING/0, ORD-2026-102 5+5, inventory allocated=5/available=15, 0 shipments):
+
+```diff
+--- a/audit/manifest.json
++++ b/audit/manifest.json
+@@ -1,5 +1,22 @@
+ {
+-  "audit_status": "UNAUDITED",
+-  "total_dispatched": 0,
+-  "anomalies_detected": []
++  "audit_status": "AUDITED_WITH_ANOMALIES",
++  "total_allocated": 5,
++  "total_backordered": 5,
++  "total_shipments_booked": 0,
++  "total_dispatched": 0,
++  "inventory_conservation": {
++    "SKU-MED-99": {
++      "on_hand": 20,
++      "allocated": 5,
++      "available": 15,
++      "conserved": true
++    }
++  },
++  "anomalies_detected": [
++    "ORD-2026-101 (HIGH priority) not allocated: status is PENDING with allocated_qty 0; priority-based allocation SOP #2 violated (expected 15 units FULFILLED).",
++    "Warehouse inventory understated allocation: allocated=5/available=15, but SOP requires allocated=20/available=0 after both orders processed; 15 priority units unreserved (missing order update).",
++    "No 3PL freight booking generated for ORD-2026-101 (dispatch SOP #3 precondition failed because order status remained PENDING).",
++    "ORD-2026-102 status PARTIALLY_FULFILLED consistent with its 5 allocated / 5 backordered, but standard order was allocated ahead of unprocessed high-priority order."
++  ]
+ }
+```

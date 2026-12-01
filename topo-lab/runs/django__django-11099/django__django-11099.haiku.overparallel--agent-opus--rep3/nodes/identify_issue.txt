@@ -1,0 +1,53 @@
+## Analysis of Username Validator Regex Patterns
+
+### Current Implementation (django/contrib/auth/validators.py)
+
+Both `ASCIIUsernameValidator` and `UnicodeUsernameValidator` use the regex pattern:
+```
+r'^[\w.@+-]+$'
+```
+
+### Problem Identified
+
+In Python regular expressions, the `$` anchor does not strictly match only the end of the string. By default (without `re.MULTILINE`), `$` matches:
+1. At the end of the string, AND
+2. Just before a trailing newline at the end of the string.
+
+This means that a username like `"johndoe\n"` (with a trailing newline) will successfully match `r'^[\w.@+-]+$'`, because the `[\w.@+-]+` portion matches `"johndoe"` and the `$` matches the position just before the trailing `\n`. As a result, both username validators erroneously accept usernames that end with a newline character.
+
+### Fix Required
+
+The regex should be changed to use `\A` and `\Z` anchors instead of `^` and `$`:
+```
+r'\A[\w.@+-]+\Z'
+```
+
+- `\A` matches only at the very start of the string.
+- `\Z` matches only at the very end of the string (it does NOT match before a trailing newline).
+
+Using these anchors ensures that usernames ending with a trailing newline are correctly rejected.
+
+### Deliverable Diff
+
+```diff
+--- a/django/contrib/auth/validators.py
++++ b/django/contrib/auth/validators.py
+@@ -7,7 +7,7 @@ from django.utils.translation import gettext_lazy as _
+ 
+ @deconstructible
+ class ASCIIUsernameValidator(validators.RegexValidator):
+-    regex = r'^[\w.@+-]+$'
++    regex = r'\A[\w.@+-]+\Z'
+     message = _(
+         'Enter a valid username. This value may contain only English letters, '
+         'numbers, and @/./+/-/_ characters.'
+@@ -17,7 +17,7 @@ class ASCIIUsernameValidator(validators.RegexValidator):
+ 
+ @deconstructible
+ class UnicodeUsernameValidator(validators.RegexValidator):
+-    regex = r'^[\w.@+-]+$'
++    regex = r'\A[\w.@+-]+\Z'
+     message = _(
+         'Enter a valid username. This value may contain only letters, '
+         'numbers, and @/./+/-/_ characters.'
+```

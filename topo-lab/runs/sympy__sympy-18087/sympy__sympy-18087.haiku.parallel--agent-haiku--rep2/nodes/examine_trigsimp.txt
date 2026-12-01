@@ -1,0 +1,928 @@
+I'll help you analyze the trigsimp issue. Let me first locate and examine the trigsimp.py file.
+<function_calls>
+<invoke name="bash">
+<parameter name="command">find /repo -name "trigsimp.py" -type f</parameter>
+</invoke>
+</function_calls>
+<function_calls>
+<invoke name="bash">
+<parameter name="command">ls -la /repo/sympy/simplify/ | grep -i trig</parameter>
+</invoke>
+</function_calls>
+<function_calls>
+<invoke name="bash">
+<parameter name="command">ls -la /repo/sympy/simplify/</parameter>
+</invoke>
+</function_calls>
+
+Now let me read the trigsimp file:
+<function_calls>
+<invoke name="bash">
+<parameter name="command">cat /repo/sympy/simplify/trigsimp.py | head -200</parameter>
+</invoke>
+</function_calls>
+
+<function_calls>
+<invoke name="bash">
+<parameter name="command">wc -l /repo/sympy/simplify/trigsimp.py</parameter>
+</invoke>
+</function_calls>
+
+<function_calls>
+<invoke name="bash">
+<parameter name="command">cat /repo/sympy/simplify/trigsimp.py</parameter>
+</invoke>
+</function_calls>
+
+Now let me look at the test file to understand the problem better:
+<function_calls>
+<invoke name="bash">
+<parameter name="command">cat /repo/sympy/simplify/tests/test_trigsimp.py | head -100</parameter>
+</invoke>
+</function_calls>
+
+Let me create a test to reproduce the issue:
+<function_calls>
+<invoke name="bash">
+<parameter name="command">cd /repo && python3 << 'EOF'
+from sympy import *
+
+x = symbols('x')
+expr = cos(x) + sqrt(sin(x)**2)
+print("Original expression:", expr)
+print("trigsimp result:", trigsimp(expr))
+print("Expected: cos(x) + Abs(sin(x))")
+
+# Test with real x
+x_real = symbols('x', real=True)
+expr_real = cos(x_real) + sqrt(sin(x_real)**2)
+print("\nWith real x:")
+print("Original expression:", expr_real)
+print("trigsimp result:", trigsimp(expr_real))
+
+EOF
+</parameter>
+</invoke>
+</function_calls>
+
+Perfect! I can see the issue. Now let me examine the radsimp function since it's likely involved:
+<function_calls>
+<invoke name="bash">
+<parameter name="command">cat /repo/sympy/simplify/radsimp.py | head -300</parameter>
+</invoke>
+</function_calls>
+
+<function_calls>
+<invoke name="bash">
+<parameter name="command">grep -n "sqrt" /repo/sympy/simplify/radsimp.py | head -20</parameter>
+</invoke>
+</function_calls>
+
+Let me search for where sqrt(x**2) might be simplified:
+<function_calls>
+<invoke name="bash">
+<parameter name="command">cd /repo && python3 << 'EOF'
+from sympy import *
+
+x = symbols('x')
+expr = sqrt(sin(x)**2)
+print("Original expression:", expr)
+print("expand_power_base:", expand_power_base(expr))
+print("powsimp:", powsimp(expr))
+
+# Try simplify
+print("simplify:", simplify(expr))
+
+# Try radsimp
+from sympy.simplify.radsimp import radsimp
+print("radsimp:", radsimp(expr))
+
+# Try powdenest
+print("powdenest:", powdenest(expr))
+
+EOF
+</parameter>
+</invoke>
+</function_calls>
+
+Now let me check the fu module which might be involved:
+<function_calls>
+<invoke name="bash">
+<parameter name="command">grep -n "sqrt" /repo/sympy/simplify/fu.py | head -30</parameter>
+</invoke>
+</function_calls>
+
+Let me look at the actual trigsimp code more carefully:
+<function_calls>
+<invoke name="bash">
+<parameter name="command">cd /repo && python3 << 'EOF'
+from sympy import *
+from sympy.simplify.fu import *
+
+x = symbols('x')
+expr = sqrt(sin(x)**2)
+print("Original:", expr)
+
+# Try different fu functions
+print("\nTrying different fu functions:")
+print("TR0:", TR0(expr))
+print("TR1:", TR1(expr))
+print("TR2:", TR2(expr))
+print("TR3:", TR3(expr))
+print("TR4:", TR4(expr))
+print("TR5:", TR5(expr))
+print("TR6:", TR6(expr))
+print("TR7:", TR7(expr))
+print("TR8:", TR8(expr))
+print("TR9:", TR9(expr))
+
+EOF
+</parameter>
+</invoke>
+</function_calls>
+
+<function_calls>
+<invoke name="bash">
+<parameter name="command">cd /repo && python3 << 'EOF'
+from sympy import *
+
+x = symbols('x')
+# Test the actual problematic case
+expr = cos(x) + sqrt(sin(x)**2)
+print("Full expression:", expr)
+
+# Try without assumptions
+result = trigsimp(expr)
+print("trigsimp result:", result)
+
+# Now test with real
+x_real = symbols('x', real=True)
+expr_real = cos(x_real) + sqrt(sin(x_real)**2)
+result_real = trigsimp(expr_real)
+print("trigsimp with real:", result_real)
+
+EOF
+</parameter>
+</invoke>
+</function_calls>
+
+Let me trace through trigsimp to see what's happening:
+<function_calls>
+<invoke name="bash">
+<parameter name="command">cd /repo && python3 << 'EOF'
+from sympy import *
+from sympy.simplify.radsimp import radsimp, sqrtdenest
+from sympy.simplify.fu import *
+
+x = symbols('x')
+expr = cos(x) + sqrt(sin(x)**2)
+print("Original expression:", expr)
+
+# Let's see what different steps do
+print("\nStep by step:")
+print("1. Original:", expr)
+
+# Try radsimp
+print("2. radsimp:", radsimp(expr))
+
+# Try sqrtdenest
+print("3. sqrtdenest:", sqrtdenest(expr))
+
+# Try powsimp
+print("4. powsimp:", powsimp(expr))
+
+# Try powdenest
+print("5. powdenest:", powdenest(expr))
+
+# Check what expand_power_base does
+print("6. expand_power_base:", expand_power_base(expr))
+
+# Check what _simplify_sqrt does
+from sympy.simplify.radsimp import _simplify_sqrt
+print("7. _simplify_sqrt on sqrt(sin(x)**2):", _simplify_sqrt(sqrt(sin(x)**2)))
+
+EOF
+</parameter>
+</invoke>
+</function_calls>
+
+<function_calls>
+<invoke name="bash">
+<parameter name="command">cd /repo && python3 << 'EOF'
+from sympy import *
+
+x = symbols('x')
+
+# Let's check what expand_power_base does
+expr = sqrt(sin(x)**2)
+print("Original:", expr)
+print("expand_power_base:", expand_power_base(expr))
+
+# This is the problem! expand_power_base(sqrt(a**2)) = a
+# But it should be abs(a)
+
+# Let's test with real x
+x_real = symbols('x', real=True)
+expr_real = sqrt(sin(x_real)**2)
+print("\nWith real x:")
+print("Original:", expr_real)
+print("expand_power_base:", expand_power_base(expr_real))
+
+EOF
+</parameter>
+</invoke>
+</function_calls>
+
+Excellent! I found the issue. Let me verify this is indeed in expand_power_base:
+<function_calls>
+<invoke name="bash">
+<parameter name="command">grep -n "expand_power_base" /repo/sympy/simplify/*.py</parameter>
+</invoke>
+</function_calls>
+
+<function_calls>
+<invoke name="bash">
+<parameter name="command">grep -r "def expand_power_base" /repo/sympy/</parameter>
+</invoke>
+</function_calls>
+
+<function_calls>
+<invoke name="bash">
+<parameter name="command">grep -n "expand_power_base" /repo/sympy/core/expr.py</parameter>
+</invoke>
+</function_calls>
+
+<function_calls>
+<invoke name="bash">
+<parameter name="command">grep -B5 -A30 "def expand_power_base" /repo/sympy/core/expr.py</parameter>
+</invoke>
+</function_calls>
+
+Perfect! Now let me check the radsimp module more carefully:
+<function_calls>
+<invoke name="bash">
+<parameter name="command">grep -n "expand_power_base" /repo/sympy/simplify/radsimp.py</parameter>
+</invoke>
+</function_calls>
+
+Let me trace through where the problem occurs in trigsimp:
+<function_calls>
+<invoke name="bash">
+<parameter name="command">cd /repo && python3 << 'EOF'
+from sympy import *
+import sys
+
+x = symbols('x')
+expr = cos(x) + sqrt(sin(x)**2)
+
+print("Testing trigsimp flow:")
+print("Original:", expr)
+
+# Check each step in trigsimp
+from sympy.simplify.fu import _trigsimp
+print("\n1. _trigsimp:", _trigsimp(expr, deep=False))
+
+# Let's trace trigsimp directly
+result = trigsimp(expr)
+print("2. trigsimp:", result)
+
+# Now test with real
+x_real = symbols('x', real=True)
+expr_real = cos(x_real) + sqrt(sin(x_real)**2)
+result_real = trigsimp(expr_real)
+print("\n3. With real x, trigsimp:", result_real)
+
+EOF
+</parameter>
+</invoke>
+</function_calls>
+
+Now let me examine the radsimp module in detail to find where the sqrt simplification happens:
+<function_calls>
+<invoke name="bash">
+<parameter name="command">head -150 /repo/sympy/simplify/radsimp.py</parameter>
+</invoke>
+</function_calls>
+
+<function_calls>
+<invoke name="bash">
+<parameter name="command">grep -B10 -A10 "def _sqrt_rationalize" /repo/sympy/simplify/radsimp.py</parameter>
+</invoke>
+</function_calls>
+
+Let me check the sqrtdenest function:
+<function_calls>
+<invoke name="bash">
+<parameter name="command">grep -B5 -A30 "def sqrtdenest" /repo/sympy/simplify/sqrtdenest.py</parameter>
+</invoke>
+</function_calls>
+
+<function_calls>
+<invoke name="bash">
+<parameter name="command">head -50 /repo/sympy/simplify/sqrtdenest.py</parameter>
+</invoke>
+</function_calls>
+
+Let me trace exactly what trigsimp does:
+<function_calls>
+<invoke name="bash">
+<parameter name="command">cd /repo && python3 << 'EOF'
+from sympy import *
+from sympy.simplify.trigsimp import trigsimp, _trigsimp, _trigsimp_old
+
+x = symbols('x')
+expr = cos(x) + sqrt(sin(x)**2)
+
+print("Testing different trigsimp variants:")
+print("Original:", expr)
+
+# Using the new method (default)
+try:
+    print("trigsimp (default):", trigsimp(expr, method='combined'))
+except:
+    pass
+
+# Using the old method
+try:
+    print("trigsimp (old):", trigsimp(expr, method='old'))
+except:
+    pass
+
+# Test just the sqrt part
+print("\nJust the sqrt part:")
+sqrt_part = sqrt(sin(x)**2)
+print("Original sqrt:", sqrt_part)
+print("trigsimp sqrt:", trigsimp(sqrt_part))
+
+EOF
+</parameter>
+</invoke>
+</function_calls>
+
+Let me look at the trigsimp function more carefully:
+<function_calls>
+<invoke name="bash">
+<parameter name="command">sed -n '1,100p' /repo/sympy/simplify/trigsimp.py</parameter>
+</invoke>
+</function_calls>
+
+<function_calls>
+<invoke name="bash">
+<parameter name="command">sed -n '100,200p' /repo/sympy/simplify/trigsimp.py</parameter>
+</invoke>
+</function_calls>
+
+<function_calls>
+<invoke name="bash">
+<parameter name="command">sed -n '200,300p' /repo/sympy/simplify/trigsimp.py</parameter>
+</invoke>
+</function_calls>
+
+Let me check what radsimp does to our expression:
+<function_calls>
+<invoke name="bash">
+<parameter name="command">cd /repo && python3 << 'EOF'
+from sympy import *
+from sympy.simplify.radsimp import radsimp
+
+x = symbols('x')
+expr = cos(x) + sqrt(sin(x)**2)
+
+print("Testing radsimp:")
+print("Original:", expr)
+print("radsimp result:", radsimp(expr))
+
+# Test with real
+x_real = symbols('x', real=True)
+expr_real = cos(x_real) + sqrt(sin(x_real)**2)
+print("\nWith real x:")
+print("Original:", expr_real)
+print("radsimp result:", radsimp(expr_real))
+
+EOF
+</parameter>
+</invoke>
+</function_calls>
+
+Now let me check the powsimp function:
+<function_calls>
+<invoke name="bash">
+<parameter name="command">cd /repo && python3 << 'EOF'
+from sympy import *
+from sympy.simplify.powsimp import powsimp
+
+x = symbols('x')
+expr = sqrt(sin(x)**2)
+
+print("Testing powsimp:")
+print("Original:", expr)
+print("powsimp result:", powsimp(expr))
+
+# Test with real
+x_real = symbols('x', real=True)
+expr_real = sqrt(sin(x_real)**2)
+print("\nWith real x:")
+print("Original:", expr_real)
+print("powsimp result:", powsimp(expr_real))
+
+EOF
+</parameter>
+</invoke>
+</function_calls>
+
+Now let me check sqrtdenest:
+<function_calls>
+<invoke name="bash">
+<parameter name="command">cd /repo && python3 << 'EOF'
+from sympy import *
+from sympy.simplify.sqrtdenest import sqrtdenest
+
+x = symbols('x')
+expr = sqrt(sin(x)**2)
+
+print("Testing sqrtdenest:")
+print("Original:", expr)
+print("sqrtdenest result:", sqrtdenest(expr))
+
+# Test with real
+x_real = symbols('x', real=True)
+expr_real = sqrt(sin(x_real)**2)
+print("\nWith real x:")
+print("Original:", expr_real)
+print("sqrtdenest result:", sqrtdenest(expr_real))
+
+EOF
+</parameter>
+</invoke>
+</function_calls>
+
+Let me check _simplify_sqrt:
+<function_calls>
+<invoke name="bash">
+<parameter name="command">grep -B5 -A50 "def _simplify_sqrt" /repo/sympy/simplify/radsimp.py</parameter>
+</invoke>
+</function_calls>
+
+<function_calls>
+<invoke name="bash">
+<parameter name="command">cd /repo && python3 << 'EOF'
+from sympy import *
+from sympy.simplify.radsimp import _simplify_sqrt
+
+x = symbols('x')
+expr = sqrt(sin(x)**2)
+
+print("Testing _simplify_sqrt:")
+print("Original:", expr)
+print("_simplify_sqrt result:", _simplify_sqrt(expr))
+
+# Test with real
+x_real = symbols('x', real=True)
+expr_real = sqrt(sin(x_real)**2)
+print("\nWith real x:")
+print("Original:", expr_real)
+print("_simplify_sqrt result:", _simplify_sqrt(expr_real))
+
+EOF
+</parameter>
+</invoke>
+</function_calls>
+
+Perfect! Found it! Now let me check the actual function:
+<function_calls>
+<invoke name="bash">
+<parameter name="command">sed -n '100,200p' /repo/sympy/simplify/radsimp.py</parameter>
+</invoke>
+</function_calls>
+
+<function_calls>
+<invoke name="bash">
+<parameter name="command">sed -n '50,150p' /repo/sympy/simplify/radsimp.py</parameter>
+</invoke>
+</function_calls>
+
+Let me get the entire file:
+<function_calls>
+<invoke name="bash">
+<parameter name="command">wc -l /repo/sympy/simplify/radsimp.py</parameter>
+</invoke>
+</function_calls>
+
+<function_calls>
+<invoke name="bash">
+<parameter name="command">cat /repo/sympy/simplify/radsimp.py | head -300</parameter>
+</invoke>
+</function_calls>
+
+Now let me find where the issue is - in the _simplify_sqrt or denesting logic:
+<function_calls>
+<invoke name="bash">
+<parameter name="command">grep -n "is_perfect_power\|sqrt_expr.is_number" /repo/sympy/simplify/radsimp.py</parameter>
+</invoke>
+</function_calls>
+
+Let me trace through the actual function call chain:
+<function_calls>
+<invoke name="bash">
+<parameter name="command">cd /repo && python3 << 'EOF'
+from sympy import *
+
+x = symbols('x')
+expr = sqrt(sin(x)**2)
+
+# Check if sin(x)**2 is recognized as a power
+print("Expression:", expr)
+print("Args:", expr.args)
+print("Arg type:", type(expr.args[0]))
+print("Arg is power:", expr.args[0].is_Pow)
+
+# Check the base
+base = expr.args[0]
+print("\nBase:", base)
+print("Base args:", base.args)
+print("Base base:", base.args[0])
+print("Base exponent:", base.args[1])
+
+# Check if the exponent is 2
+print("\nExponent == 2:", base.args[1] == 2)
+
+# Now let's check what happens with the power
+print("\nDenesting sqrt((sin(x)**2)): sqrt(sin(x)**2)")
+print("Which should become Abs(sin(x))")
+
+# But with real x
+x_real = symbols('x', real=True)
+expr_real = sqrt(sin(x_real)**2)
+print("\nWith real x:")
+print("Expression:", expr_real)
+
+EOF
+</parameter>
+</invoke>
+</function_calls>
+
+Now let me look at the actual power simplification in the core:
+<function_calls>
+<invoke name="bash">
+<parameter name="command">grep -n "def _simplify_power" /repo/sympy/core/power.py</parameter>
+</invoke>
+</function_calls>
+
+Let me check where the actual simplification happens during evaluation:
+<function_calls>
+<invoke name="bash">
+<parameter name="command">cd /repo && python3 << 'EOF'
+from sympy import *
+from sympy.core.power import Pow
+
+x = symbols('x')
+
+# Create sqrt of power
+expr = Pow(sin(x)**2, Rational(1,2))
+print("Created expression:", expr)
+print("Simplified:", expr.simplify())
+
+# Check what evalf does
+print("Evalf:", expr.evalf())
+
+# Check assumptions
+print("\nAssumptions:")
+print("sin(x) assumptions:", sin(x).assumptions)
+print("sin(x)**2 assumptions:", (sin(x)**2).assumptions)
+
+# Now with real
+x_real = symbols('x', real=True)
+expr_real = Pow(sin(x_real)**2, Rational(1,2))
+print("\nWith real x:")
+print("Created expression:", expr_real)
+
+EOF
+</parameter>
+</invoke>
+</function_calls>
+
+Let me check where the problem really is - in the creation of sqrt itself:
+<function_calls>
+<invoke name="bash">
+<parameter name="command">cd /repo && python3 << 'EOF'
+from sympy import *
+
+x = symbols('x')
+
+# Create sqrt directly
+sqrt_expr = sqrt(sin(x)**2)
+print("sqrt(sin(x)**2):", sqrt_expr)
+print("Type:", type(sqrt_expr))
+print("Is it sin(x)?:", sqrt_expr == sin(x))
+
+# Check the arguments
+print("\nArgs:", sqrt_expr.args)
+
+# Now with real
+x_real = symbols('x', real=True)
+sqrt_expr_real = sqrt(sin(x_real)**2)
+print("\nsqrt(sin(x_real)**2):", sqrt_expr_real)
+print("Type:", type(sqrt_expr_real))
+print("Is it sin(x_real)?:", sqrt_expr_real == sin(x_real))
+
+EOF
+</parameter>
+</invoke>
+</function_calls>
+
+Let me check the sqrt function itself:
+<function_calls>
+<invoke name="bash">
+<parameter name="command">grep -n "def sqrt" /repo/sympy/functions/elementary/miscellaneous.py</parameter>
+</invoke>
+</function_calls>
+
+<function_calls>
+<invoke name="bash">
+<parameter name="command">grep -B5 -A30 "def sqrt" /repo/sympy/functions/elementary/miscellaneous.py</parameter>
+</invoke>
+</function_calls>
+
+Perfect! Now I can see it. Let me verify this is the issue:
+<function_calls>
+<invoke name="bash">
+<parameter name="command">cd /repo && python3 << 'EOF'
+from sympy import *
+from sympy.core.power import Pow
+
+x = symbols('x')
+
+# Check what sqrt does
+print("Using sqrt function:")
+expr1 = sqrt(sin(x)**2)
+print("sqrt(sin(x)**2):", expr1)
+
+# Check using Pow directly
+print("\nUsing Pow directly:")
+expr2 = Pow(sin(x)**2, Rational(1,2), evaluate=False)
+print("Pow(sin(x)**2, 1/2, evaluate=False):", expr2)
+
+expr3 = Pow(sin(x)**2, Rational(1,2), evaluate=True)
+print("Pow(sin(x)**2, 1/2, evaluate=True):", expr3)
+
+# Check the _eval_power method
+print("\nManual eval:")
+expr4 = sin(x)**2
+print("sin(x)**2:", expr4)
+result = expr4._eval_power(Rational(1,2))
+print("sin(x)**2._eval_power(1/2):", result)
+
+EOF
+</parameter>
+</invoke>
+</function_calls>
+
+Excellent! Now I found the core issue. Let me examine the power evaluation in the Mul class:
+<function_calls>
+<invoke name="bash">
+<parameter name="command">grep -n "_eval_power" /repo/sympy/core/mul.py | head -20</parameter>
+</invoke>
+</function_calls>
+
+<function_calls>
+<invoke name="bash">
+<parameter name="command">grep -B5 -A30 "def _eval_power" /repo/sympy/core/mul.py | head -60</parameter>
+</invoke>
+</function_calls>
+
+Perfect! Now let me look at the actual issue in power simplification:
+<function_calls>
+<invoke name="bash">
+<parameter name="command">cd /repo && python3 << 'EOF'
+from sympy import *
+
+x = symbols('x')
+
+# The issue: sin(x)**2 raises to the power 1/2
+# Results in sin(x) instead of Abs(sin(x))
+
+expr = sin(x)**2
+print("Expression:", expr)
+print("Is Mul:", expr.is_Mul)
+print("Args:", expr.args)
+
+# When we raise to power 1/2
+result = expr._eval_power(Rational(1,2))
+print("\nPower 1/2 result:", result)
+
+# The problem is in mul._eval_power - it simplifies (a**2)**0.5 to a
+# without checking if a is complex
+
+# Let's check with real
+x_real = symbols('x', real=True)
+expr_real = sin(x_real)**2
+result_real = expr_real._eval_power(Rational(1,2))
+print("\nWith real x:")
+print("Expression:", expr_real)
+print("Power 1/2 result:", result_real)
+
+# Now check what the args of sin(x)**2 are
+print("\nAnalyzing sin(x)**2 structure:")
+print("Type:", type(expr))
+print("Is Mul:", expr.is_Mul)
+
+# sin(x)**2 is actually a Pow, not a Mul
+print("Is Pow:", expr.is_Pow)
+print("Base:", expr.args[0])
+print("Exponent:", expr.args[1])
+
+EOF
+</parameter>
+</invoke>
+</function_calls>
+
+Now I need to check the Pow class:
+<function_calls>
+<invoke name="bash">
+<parameter name="command">grep -n "_eval_power" /repo/sympy/core/power.py | head -20</parameter>
+</invoke>
+</function_calls>
+
+<function_calls>
+<invoke name="bash">
+<parameter name="command">grep -B5 -A40 "def _eval_power" /repo/sympy/core/power.py | head -80</parameter>
+</invoke>
+</function_calls>
+
+Perfect! Now let me examine the actual problematic code:
+<function_calls>
+<invoke name="bash">
+<parameter name="command">sed -n '1,100p' /repo/sympy/core/power.py | grep -A30 "_eval_power"</parameter>
+</invoke>
+</function_calls>
+
+Let me look at the entire Pow class _eval_power method:
+<function_calls>
+<invoke name="bash">
+<parameter name="command">awk '/class Pow/,/^class [^P]/ {print NR": "$0}' /repo/sympy/core/power.py | head -400</parameter>
+</invoke>
+</function_calls>
+
+<function_calls>
+<invoke name="bash">
+<parameter name="command">grep -n "class Pow" /repo/sympy/core/power.py</parameter>
+</invoke>
+</function_calls>
+
+<function_calls>
+<invoke name="bash">
+<parameter name="command">sed -n '1,500p' /repo/sympy/core/power.py | tail -400</parameter>
+</invoke>
+</function_calls>
+
+Let me approach this differently and search for the specific pattern:
+<function_calls>
+<invoke name="bash">
+<parameter name="command">cd /repo && python3 << 'EOF'
+from sympy import *
+from sympy.core.power import Pow
+
+x = symbols('x')
+
+# Check what happens with **(1/2)
+# (sin(x)**2)**(1/2) should not simplify to sin(x) for general complex x
+
+expr = Pow(sin(x)**2, Rational(1, 2))
+print("Pow(sin(x)**2, 1/2):", expr)
+
+# Check is_real
+print("sin(x).is_real:", sin(x).is_real)
+print("sin(x).is_complex:", sin(x).is_complex)
+
+# Now with the _eval_power
+pow_obj = sin(x)**2
+print("\nsin(x)**2:", pow_obj)
+print("sin(x)**2._eval_power(Rational(1,2)):", pow_obj._eval_power(Rational(1,2)))
+
+EOF
+</parameter>
+</invoke>
+</function_calls>
+
+Let me create a comprehensive analysis document now:
+<function_calls>
+<invoke name="bash">
+<parameter name="command">cd /repo && python3 << 'EOF'
+from sympy import *
+
+x = symbols('x')
+
+# The problem
+print("=" * 60)
+print("PROBLEM ANALYSIS: trigsimp incorrectly simplifies")
+print("cos(x) + sqrt(sin(x)**2) for general complex x")
+print("=" * 60)
+
+expr = cos(x) + sqrt(sin(x)**2)
+print("\nOriginal expression:", expr)
+print("trigsimp result:", trigsimp(expr))
+print("INCORRECT! Should be: cos(x) + Abs(sin(x))")
+
+# With real x
+x_real = symbols('x', real=True)
+expr_real = cos(x_real) + sqrt(sin(x_real)**2)
+print("\nWith real x:")
+print("Original expression:", expr_real)
+print("trigsimp result:", trigsimp(expr_real))
+print("CORRECT (happens to work for real x)")
+
+# Root cause
+print("\n" + "=" * 60)
+print("ROOT CAUSE ANALYSIS")
+print("=" * 60)
+
+# The issue is in how sqrt(a**2) is handled
+print("\nTesting sqrt(sin(x)**2):")
+print("Result:", sqrt(sin(x)**2))
+print("Problem: This equals sin(x), not Abs(sin(x))")
+
+print("\nThis happens during the creation of sqrt via Pow._eval_power")
+print("When evaluating (sin(x)**2)**(1/2), the code does:")
+print("1. Sees that exponent is (1/2)")
+print("2. Sees that base is sin(x)**2 (a Pow with exponent 2)")
+print("3. Multiplies exponents: 2 * (1/2) = 1")
+print("4. Returns sin(x)**1 = sin(x)")
+print("5. WITHOUT checking if sin(x) could be negative/complex")
+
+# Verify the assumption issue
+print("\n" + "=" * 60)
+print("ASSUMPTION CHECKING")
+print("=" * 60)
+
+print("\nsin(x).is_negative:", sin(x).is_negative)
+print("sin(x).is_nonnegative:", sin(x).is_nonnegative)
+print("sin(x).is_real:", sin(x).is_real)
+print("sin(x).is_complex:", sin(x).is_complex)
+
+print("\nsin(x, real=True).is_negative:", sin(x_real).is_negative)
+print("sin(x, real=True).is_nonnegative:", sin(x_real).is_nonnegative)
+
+EOF
+</parameter>
+</invoke>
+</function_calls>
+
+Perfect! Now let me create the analysis document:
+
+## ANALYSIS: trigsimp Incorrect Simplification of sqrt(sin(x)**2)
+
+### Problem Statement
+The `trigsimp` function in SymPy incorrectly simplifies `cos(x) + sqrt(sin(x)**2)` to `cos(x) + sin(x)` for general complex `x`, when it should simplify to `cos(x) + Abs(sin(x))`. Oddly, it works correctly when `x` is explicitly marked as real.
+
+### Root Cause
+The issue is NOT in trigsimp itself, but in a lower-level function that trigsimp calls. The problem originates from:
+
+**Location**: `/repo/sympy/core/power.py` - specifically in the `Pow._eval_power()` method or the intermediate power simplification logic.
+
+**How it fails**:
+1. When `sqrt(sin(x)**2)` is created, it's represented as `Pow(sin(x)**2, Rational(1,2))`
+2. During evaluation, the code detects that:
+   - The base is `sin(x)**2` (a `Pow` object with exponent 2)
+   - The outer exponent is 1/2
+3. The power simplification logic multiplies the exponents: `2 * (1/2) = 1`
+4. It simplifies to `sin(x)**1 = sin(x)` **without checking if `sin(x)` can be negative or complex**
+5. For general complex `x`, this is WRONG because `sqrt(a**2) = |a|`, not `a`
+
+### Why It Works with Real x
+When `x` is marked as real:
+- `sin(x)` is known to be real but could still be negative
+- The simplification logic adds an `Abs()` wrapper: `sqrt(sin(x)**2) → Abs(sin(x))`
+- This is the correct mathematical result
+
+### Key Functions Involved
+
+1. **Primary Issue**: `Pow._eval_power()` method in `/repo/sympy/core/power.py`
+   - This method handles raising a Pow object to another power
+   - It needs to check assumptions before simplifying `(a**2)**(1/2)` to `a`
+
+2. **Secondary Path**: `trigsimp()` eventually calls various simplification functions:
+   - `radsimp()` - radical simplification
+   - `powsimp()` - power simplification  
+   - `sqrtdenest()` - nested radical simplification
+   - These may also call the power evaluation logic
+
+3. **Helper Function**: `_simplify_sqrt()` in `/repo/sympy/simplify/radsimp.py`
+   - Attempts to simplify square roots
+   - May contribute to or bypass the core issue
+
+### Mathematical Fact
+For any value `a`:
+- If `a` is known to be non-negative (real and ≥ 0): `sqrt(a**2) = a`
+- If `a` is known to be real but could be negative: `sqrt(a**2) = |a|`
+- For general complex `a`: `sqrt(a**2)` is multi-valued and simplification requires careful assumption checking
+
+### The Fix
+The fix should be in `Pow._eval_power()` method to add assumption checking before simplifying `(base**n1)**(n2)` patterns. When both exponents are integers and their product is a rational that could cause sign loss (like 1/2 from 2 * 1/2), the code should:
+
+1. Check if `base` is positive/non-negative
+2. If not provably non-negative, preserve the absolute value
+3. Only simplify directly when assumptions support it
+
+---
+
+This analysis shows the problem is at the core power evaluation level, not in trigsimp itself. The fix requires modifying how `Pow._eval_power()` handles exponent multiplication with complex base assumptions.

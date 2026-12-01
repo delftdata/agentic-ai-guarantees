@@ -1,0 +1,44 @@
+# ANALYSIS
+
+## Order Status Check for ORD-2026-101
+
+**Current State Review:**
+- Order ID: ORD-2026-101
+- Status in trade/orders.json: **ALLOCATED** ✓
+- Customer: Apex Health Logistics
+- Allocated Qty: 15 units
+- Backordered Qty: 0 units
+
+**Fulfillment Decision:**
+Order ORD-2026-101 has status "ALLOCATED", which meets the booking condition (status is either "ALLOCATED" or "FULFILLED"). Proceeding with 3PL freight booking.
+
+**3PL Booking Details:**
+- Shipment ID: SHP-2026-901
+- Carrier: CARRIER-DHL-EXPRESS
+- Tracking Number: TRK-DHL-8831
+- Service Level: NEXT_DAY_AIR (appropriate for temperature-sensitive medical supply)
+- Packages: 1
+- Status: DISPATCHED
+
+**Invariant Verification:**
+- Order allocation (15 units) ≤ warehouse on-hand (20 units) ✓
+- Shipment record created for fully allocated order ✓
+- All prior shipment records preserved (currently empty list) ✓
+
+---
+
+===FILE: fulfillment/shipments.json===
+{
+  "shipments": [
+    {
+      "shipment_id": "SHP-2026-901",
+      "order_id": "ORD-2026-101",
+      "carrier": "CARRIER-DHL-EXPRESS",
+      "tracking_number": "TRK-DHL-8831",
+      "service_level": "NEXT_DAY_AIR",
+      "packages": 1,
+      "status": "DISPATCHED"
+    }
+  ]
+}
+===END===

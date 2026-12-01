@@ -1,0 +1,253 @@
+{
+  "graph": "sympy__sympy-18087.haiku.parallel.json",
+  "topology": "parallel",
+  "agent": "haiku",
+  "mock": false,
+  "schedule": [
+    [
+      "create_test",
+      "examine_fu",
+      "examine_radsimp",
+      "examine_trigsimp"
+    ],
+    [
+      "identify_root_cause"
+    ],
+    [
+      "fix_simplification"
+    ],
+    [
+      "run_existing_tests",
+      "verify_fix"
+    ],
+    [
+      "add_regression_test"
+    ],
+    [
+      "generate_diff"
+    ]
+  ],
+  "wall_s": 320.12,
+  "total_cost_usd": 0.5086,
+  "overwrite_events": [],
+  "nodes": [
+    {
+      "node": "create_test",
+      "wall_s": 143.84,
+      "reads": [],
+      "missing_deps": [],
+      "input_tokens": 142,
+      "cache_read_tokens": 17633,
+      "output_tokens": 17162,
+      "cost_usd": 0.08772,
+      "status": "success",
+      "error": null,
+      "files_written": []
+    },
+    {
+      "node": "examine_fu",
+      "wall_s": 129.3,
+      "reads": [
+        {
+          "path": "sympy/simplify/fu.py",
+          "bytes": 0,
+          "writer": null
+        }
+      ],
+      "missing_deps": [],
+      "input_tokens": 65,
+      "cache_read_tokens": 17633,
+      "output_tokens": 25585,
+      "cost_usd": 0.12975,
+      "status": "success",
+      "error": null,
+      "files_written": []
+    },
+    {
+      "node": "examine_radsimp",
+      "wall_s": 31.19,
+      "reads": [
+        {
+          "path": "sympy/simplify/radsimp.py",
+          "bytes": 0,
+          "writer": null
+        }
+      ],
+      "missing_deps": [],
+      "input_tokens": 70,
+      "cache_read_tokens": 17633,
+      "output_tokens": 6344,
+      "cost_usd": 0.03355,
+      "status": "success",
+      "error": null,
+      "files_written": []
+    },
+    {
+      "node": "examine_trigsimp",
+      "wall_s": 37.6,
+      "reads": [
+        {
+          "path": "sympy/simplify/trigsimp.py",
+          "bytes": 0,
+          "writer": null
+        }
+      ],
+      "missing_deps": [],
+      "input_tokens": 85,
+      "cache_read_tokens": 17633,
+      "output_tokens": 7525,
+      "cost_usd": 0.03947,
+      "status": "success",
+      "error": null,
+      "files_written": []
+    },
+    {
+      "node": "identify_root_cause",
+      "wall_s": 11.85,
+      "reads": [
+        {
+          "path": "sympy/simplify/trigsimp.py",
+          "bytes": 0,
+          "writer": null
+        },
+        {
+          "path": "sympy/simplify/fu.py",
+          "bytes": 0,
+          "writer": null
+        },
+        {
+          "path": "sympy/simplify/radsimp.py",
+          "bytes": 0,
+          "writer": null
+        }
+      ],
+      "missing_deps": [],
+      "input_tokens": 35659,
+      "cache_read_tokens": 17633,
+      "output_tokens": 1270,
+      "cost_usd": 0.04377,
+      "status": "success",
+      "error": null,
+      "files_written": []
+    },
+    {
+      "node": "fix_simplification",
+      "wall_s": 114.54,
+      "reads": [
+        {
+          "path": "sympy/simplify/fu.py",
+          "bytes": 0,
+          "writer": null
+        },
+        {
+          "path": "sympy/simplify/trigsimp.py",
+          "bytes": 0,
+          "writer": null
+        }
+      ],
+      "missing_deps": [],
+      "input_tokens": 1487,
+      "cache_read_tokens": 17633,
+      "output_tokens": 13448,
+      "cost_usd": 0.07049,
+      "status": "success",
+      "error": null,
+      "files_written": [
+        "sympy/simplify/fu.py"
+      ]
+    },
+    {
+      "node": "run_existing_tests",
+      "wall_s": 15.1,
+      "reads": [
+        {
+          "path": "sympy/simplify/tests/test_trigsimp.py",
+          "bytes": 0,
+          "writer": null
+        },
+        {
+          "path": "sympy/simplify/fu.py",
+          "bytes": 2748,
+          "writer": "fix_simplification"
+        }
+      ],
+      "missing_deps": [],
+      "input_tokens": 14382,
+      "cache_read_tokens": 17633,
+      "output_tokens": 1480,
+      "cost_usd": 0.02355,
+      "status": "success",
+      "error": null,
+      "files_written": []
+    },
+    {
+      "node": "verify_fix",
+      "wall_s": 10.86,
+      "reads": [
+        {
+          "path": "test_trig_bug.py",
+          "bytes": 0,
+          "writer": null
+        },
+        {
+          "path": "sympy/simplify/fu.py",
+          "bytes": 2748,
+          "writer": "fix_simplification"
+        }
+      ],
+      "missing_deps": [],
+      "input_tokens": 31585,
+      "cache_read_tokens": 17633,
+      "output_tokens": 1460,
+      "cost_usd": 0.04065,
+      "status": "success",
+      "error": null,
+      "files_written": []
+    },
+    {
+      "node": "add_regression_test",
+      "wall_s": 19.14,
+      "reads": [
+        {
+          "path": "sympy/simplify/tests/test_trigsimp.py",
+          "bytes": 0,
+          "writer": null
+        }
+      ],
+      "missing_deps": [],
+      "input_tokens": 1638,
+      "cache_read_tokens": 17633,
+      "output_tokens": 2352,
+      "cost_usd": 0.01516,
+      "status": "success",
+      "error": null,
+      "files_written": [
+        "sympy/simplify/tests/test_trigsimp.py"
+      ]
+    },
+    {
+      "node": "generate_diff",
+      "wall_s": 15.63,
+      "reads": [
+        {
+          "path": "sympy/simplify/fu.py",
+          "bytes": 2748,
+          "writer": "fix_simplification"
+        },
+        {
+          "path": "sympy/simplify/tests/test_trigsimp.py",
+          "bytes": 4730,
+          "writer": "add_regression_test"
+        }
+      ],
+      "missing_deps": [],
+      "input_tokens": 6648,
+      "cache_read_tokens": 17633,
+      "output_tokens": 3218,
+      "cost_usd": 0.0245,
+      "status": "success",
+      "error": null,
+      "files_written": []
+    }
+  ]
+}

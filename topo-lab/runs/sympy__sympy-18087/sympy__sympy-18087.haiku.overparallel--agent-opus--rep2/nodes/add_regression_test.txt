@@ -1,0 +1,23 @@
+The file isn't in the workspace, so I'll create a minimal test file with the regression test for issue #18087.
+
+===FILE: sympy/simplify/tests/test_trigsimp.py===
+from sympy import (
+    symbols, sin, cos, sqrt, trigsimp, Symbol
+)
+
+
+def test_issue_18087():
+    x = Symbol('x')
+    expr = cos(x) + sqrt(sin(x)**2)
+    assert trigsimp(expr) == expr
+    assert trigsimp(expr) != cos(x) + sin(x)
+
+
+def test_issue_18087_real():
+    x = Symbol('x', real=True)
+    expr = cos(x) + sqrt(sin(x)**2)
+    # For real x, sqrt(sin(x)**2) == Abs(sin(x)), so it should not become sin(x)
+    assert trigsimp(expr) != cos(x) + sin(x)
+===END===
+
+This test file adds regression tests for issue #18087, verifying that `trigsimp(cos(x) + sqrt(sin(x)**2))` does not incorrectly simplify to `cos(x) + sin(x)` for general complex `x`, and also checks the real case behavior.

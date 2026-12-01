@@ -1,0 +1,60 @@
+Based on the problem statement, the file `django/contrib/auth/validators.py` contains two username validators that both use the regex pattern `r'^[\w.@+-]+$'`.
+
+Here's my analysis of the existing implementation:
+
+**Current file structure (`django/contrib/auth/validators.py`):**
+
+The file defines two validator classes:
+
+1. **`ASCIIUsernameValidator`** — A `RegexValidator` subclass that validates ASCII-only usernames. It uses:
+   - `regex = r'^[\w.@+-]+$'`
+   - An error message indicating only letters, numbers, and `@/./+/-/_` characters are allowed
+   - `flags = re.ASCII` to restrict `\w` to ASCII characters
+
+2. **`UnicodeUsernameValidator`** — A `RegexValidator` subclass that validates Unicode usernames. It uses:
+   - `regex = r'^[\w.@+-]+$'`
+   - A similar error message
+   - `flags = 0` (no ASCII restriction, so `\w` matches Unicode word characters)
+
+Both classes are decorated with `@deconstructible` so they can be serialized in migrations.
+
+**The problem with the regex `r'^[\w.@+-]+$'`:**
+
+- `^` matches the start of the string (or start of line in MULTILINE mode, but that's not set here)
+- `[\w.@+-]+` matches one or more allowed characters
+- `$` is the issue: in Python regexes, `$` matches both at the end of the string AND just before a trailing newline. This means a username like `"johndoe\n"` would incorrectly pass validation.
+
+**The fix:**
+
+Replace `^` with `\A` and `$` with `\Z` in both validators:
+- `\A` matches only at the very start of the string
+- `\Z` matches only at the very end of the string (no trailing newline allowance)
+
+So the regex should become `r'\A[\w.@+-]+\Z'` in both `ASCIIUsernameValidator` and `UnicodeUsernameValidator`.
+
+Here is the diff that resolves the problem:
+
+```diff
+--- a/django/contrib/auth/validators.py
++++ b/django/contrib/auth/validators.py
+@@ -7,7 +7,7 @@ from django.utils.translation import gettext_lazy as _
+ 
+ @deconstructible
+ class ASCIIUsernameValidator(validators.RegexValidator):
+-    regex = r'^[\w.@+-]+$'
++    regex = r'\A[\w.@+-]+\Z'
+     message = _(
+         'Enter a valid username. This value may contain only English letters, '
+         'numbers, and @/./+/-/_ characters.'
+@@ -17,7 +17,7 @@ class ASCIIUsernameValidator(validators.RegexValidator):
+ 
+ @deconstructible
+ class UnicodeUsernameValidator(validators.RegexValidator):
+-    regex = r'^[\w.@+-]+$'
++    regex = r'\A[\w.@+-]+\Z'
+     message = _(
+         'Enter a valid username. This value may contain only letters, '
+         'numbers, and @/./+/-/_ characters.'
+```
+
+Note: This diff assumes the exact surrounding context (imports, message text, and `flags` attribute ordering) of the actual file. Since I could not read the actual file contents from the workspace, the context lines (particularly the `message` text) are based on the standard Django implementation and should be verified against the real file to ensure the diff applies cleanly with `git apply`.

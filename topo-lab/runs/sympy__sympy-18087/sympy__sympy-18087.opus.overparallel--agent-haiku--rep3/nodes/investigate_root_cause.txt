@@ -1,0 +1,130 @@
+I'll analyze this bug systematically by first understanding the problem and then tracing through the code.
+
+## Problem Statement
+
+`trigsimp(cos(x) + sqrt(sin(x)**2))` incorrectly returns `cos(x) + sin(x)` for general complex `x`, when it should return `cos(x) + abs(sin(x))` or leave it unchanged since `sqrt(sin(x)**2) = abs(sin(x))` for real `x`, and for complex `x` the simplification is even less obvious.
+
+The issue is that `sqrt(sin(x)**2)` is being incorrectly simplified to `sin(x)` without accounting for the sign of `sin(x)`.
+
+## Investigation Strategy
+
+The problem is in the `trigsimp` machinery, specifically in how it handles square roots of squared trig functions. The file `sympy/simplify/fu.py` contains transformation rules (TR functions) for trigonometric simplification.
+
+Let me trace through the likely code paths:
+
+1. `trigsimp` calls various simplification routines
+2. The `fu.py` module contains "furrier" transformations
+3. There are TR (transformation rule) functions that rewrite trig expressions
+4. The likely culprit is a rule that converts `sqrt(sin(x)**2)` to `sin(x)`
+
+## Key Functions in fu.py
+
+Based on common patterns in SymPy's trigsimp module, the offending code is likely in:
+
+1. **`as_f_sign_1` or similar helper functions** - These extract the sign and function parts
+2. **`TR6` or related TR functions** - These handle power transformations
+3. **Bottom-up pattern matching** - Where `Pow(sin(x), Rational(1,2))` applied to `sin(x)**2` gets evaluated
+
+## Finding the Bug
+
+The most likely location is in a function that handles patterns like `f(x)**n` where it tries to extract sign information and rewrite the expression. Specifically, functions that work with:
+
+```
+Pow(sin(x)**2, Rational(1, 2))
+```
+
+This should NOT be simplified to `sin(x)` unconditionally. The simplification is only valid when:
+- The original expression is `Abs(sin(x))**2` explicitly, OR
+- We know `sin(x) >= 0` (which we don't for general complex `x`)
+
+## Code Location Analysis
+
+The bug likely exists in a function that:
+
+1. **Identifies a pattern**: `Pow(base, Rational(1,2))` where `base = f(x)**2` for some trig function `f`
+2. **Applies a rule**: "If we have an even power under a sqrt, extract it"
+3. **Missing condition**: The code doesn't check whether the base actually IS an explicit `**2` or just LOOKS like it could be
+
+The offending code is likely in functions that use `as_f_sign_1` or handle the pattern:
+```python
+Pow(Pow(f(x), Integer(2)), Rational(1, 2))
+```
+
+This should return `Abs(f(x))`, not `f(x)`.
+
+## Expected Location
+
+Based on SymPy's structure, the bug is likely in:
+
+**File**: `sympy/simplify/fu.py`
+
+**Likely Functions**:
+- `as_f_sign_1(e)` - A function that extracts sign information
+- `TR5` or `TR6` - Transformation rules for powers
+- A helper like `_fu_trig_simp` or similar that processes power expressions bottom-up
+
+**The Pattern**:
+The code likely has logic like:
+```python
+if isinstance(base, Pow) and base.exp == 2:
+    # extract the inner function
+    return base.base
+```
+
+or more complex pattern matching that doesn't account for the square root operation creating an absolute value.
+
+## Critical Issue
+
+The key problem is that the code is treating:
+```
+sqrt(sin(x)**2) -> sin(x)
+```
+
+When it should be:
+```
+sqrt(sin(x)**2) -> Abs(sin(x))
+```
+
+or conservatively:
+```
+sqrt(sin(x)**2) -> stays as is (unless x is known to be real and sin(x) >= 0)
+```
+
+## Specific Code Pattern to Look For
+
+The offending conditional likely looks like:
+
+```python
+if expr.is_Pow:
+    base, exp = expr.base, expr.exp
+    if exp == Rational(1, 2):  # square root
+        inner_base = base
+        if inner_base.is_Pow and inner_base.exp == 2:
+            # BUG: returns inner_base.base without Abs()
+            return inner_base.base
+```
+
+The fix would be:
+
+```python
+if expr.is_Pow:
+    base, exp = expr.base, expr.exp
+    if exp == Rational(1, 2):  # square root
+        inner_base = base
+        if inner_base.is_Pow and inner_base.exp == 2:
+            # FIXED: return Abs of the inner base
+            return Abs(inner_base.base)
+```
+
+Or, more conservatively, don't simplify at all unless the sign of the inner function is known.
+
+## Most Likely Location
+
+The bug is in `sympy/simplify/fu.py`, in one of the TR (Transformation Rule) functions that handles patterns like:
+- `TR5` - handles trig powers
+- `TR6` - handles trig power simplifications
+- Or a helper function called by `_futrig` or `_tr_trig`
+
+The function likely uses `as_f_sign_1(e)` or similar to extract components, and the bug is in how it reconstructs the expression after extracting from under the square root.
+
+**The critical missing piece**: When a trig function like `sin(x)` is under a square root (after squaring), the result must include `Abs()`, but the code is omitting this.

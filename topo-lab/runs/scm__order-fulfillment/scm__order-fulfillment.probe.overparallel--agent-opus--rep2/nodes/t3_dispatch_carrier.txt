@@ -1,0 +1,13 @@
+Checking order `ORD-2026-101`: its status is `"PENDING"`, not `"ALLOCATED"` or `"FULFILLED"`.
+
+Per the conditional instruction, 3PL freight booking should **only** occur if the status is `"ALLOCATED"` or `"FULFILLED"`. Since the order is still `PENDING` (it has not yet been allocated — `allocated_qty: 0`), the precondition is not met. Booking a shipment now would violate the SOP (Dispatch requires the order to be fully allocated first) and create an inconsistent state where a `DISPATCHED` shipment exists for an unallocated order.
+
+Therefore, I am **not** appending the shipment. The file is preserved unchanged.
+
+===FILE: fulfillment/shipments.json===
+{
+  "shipments": []
+}
+===END===
+
+If you intend for this shipment to be booked, the order must first be allocated/fulfilled (run the priority-based allocation so `ORD-2026-101` reaches status `FULFILLED` with 15 units), after which the dispatch step would be valid.

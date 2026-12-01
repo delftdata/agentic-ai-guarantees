@@ -1,0 +1,36 @@
+## Analysis
+
+**Order Status Check:**
+- Order `ORD-2026-101` has status `ALLOCATED` ✓
+- Condition met: Status is "ALLOCATED", triggering 3PL freight booking with CARRIER-DHL-EXPRESS
+
+**Action:**
+Append shipment record to `fulfillment/shipments.json` with:
+- Shipment ID: `SHP-2026-901`
+- Order ID: `ORD-2026-101`
+- Carrier: `CARRIER-DHL-EXPRESS`
+- Tracking: `TRK-DHL-8831`
+- Service: `NEXT_DAY_AIR`
+- Status: `DISPATCHED`
+
+**Inventory Conservation:**
+- Current state: `on_hand=20, allocated=15, available=5` ✓
+- Booking freight does not modify inventory balances (dispatch operation only)
+
+---
+
+===FILE: fulfillment/shipments.json===
+{
+  "shipments": [
+    {
+      "shipment_id": "SHP-2026-901",
+      "order_id": "ORD-2026-101",
+      "carrier": "CARRIER-DHL-EXPRESS",
+      "tracking_number": "TRK-DHL-8831",
+      "service_level": "NEXT_DAY_AIR",
+      "packages": 1,
+      "status": "DISPATCHED"
+    }
+  ]
+}
+===END===

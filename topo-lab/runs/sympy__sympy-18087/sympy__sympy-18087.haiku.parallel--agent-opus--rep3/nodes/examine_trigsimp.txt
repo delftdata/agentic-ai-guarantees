@@ -1,0 +1,31 @@
+Based on the problem description, I'll provide my analysis of what's likely causing this issue.
+
+## Analysis
+
+The bug is that `trigsimp(cos(x) + sqrt(sin(x)**2))` incorrectly simplifies to `cos(x) + sin(x)` for general complex `x`. This is invalid because `sqrt(sin(x)**2) = |sin(x)|` only equals `sin(x)` when `sin(x)` is real and non-negative—which cannot be assumed for general complex `x`.
+
+### Where the problem likely lives
+
+The `trigsimp` function in `sympy/simplify/trigsimp.py` dispatches to several methods (`matching`, `groebner`, `combined`, `fu`, `old`). The default method is typically `'matching'` which uses `futrig`.
+
+However, the root cause is almost certainly **not** in the trig-specific logic itself, but in a pattern-matching/Wild substitution step that treats `sin(x)**2` under a square root as if `sqrt(a**2) == a`.
+
+The key suspect is the function that applies the fundamental Pythagorean-identity based rewriting, specifically the `_trigpat` / `__trigsimp` machinery or, more likely, the `_match_div_rewrite` and pattern substitutions using `Wild` symbols combined with the automatic `powsimp`/`sqrt` handling.
+
+### The actual mechanism
+
+When `sqrt(sin(x)**2)` is formed, it is `Pow(sin(x)**2, Rational(1,2))`. The trigsimp pattern machinery (e.g. in `_futrig` or the `__trigsimp` matching rules, and functions like `TR` rules in `fu.py`) can match `sin(x)**2` as a subexpression. But the incorrect reduction `sqrt(sin(x)**2) -> sin(x)` comes from a power-combining step: `(sin(x)**2)**(1/2)` gets simplified to `sin(x)**(2*(1/2)) = sin(x)**1 = sin(x)`.
+
+This `(a**2)**(1/2) -> a` reduction is only valid when `a` is known to be real/non-negative. For a plain `Symbol('x')` (complex by default), `a = sin(x)` is not known to be non-negative, so this reduction should **not** happen.
+
+The telltale behavior ("gets this right if x is real") confirms this: when `x` is real, `sin(x)` is real, but even then `sqrt(sin(x)**2) = |sin(x)|` ≠ `sin(x)` in general—so actually the "correct" behavior for real x is coincidental / also questionable, but the assumptions make `powsimp`/`Pow` auto-evaluation behave differently.
+
+### Conclusion / where to fix
+
+The offending step is a **`powsimp`-style power combination** (`(x**a)**b -> x**(a*b)`) applied inside one of the trigsimp helper routines without checking that the base is non-negative. Specifically, look at:
+
+1. `_futrig` in `trigsimp.py` which calls `TR` transformation rules from `sympy/simplify/fu.py`.
+2. Any call to `powsimp(..., force=True)` or `.rewrite` / `.expand(power_base=True)` that forcibly combines powers, since `force=True` ignores assumptions about sign.
+3. The `__trigsimp` matching that uses `_replace_mul_fpowxgpow` or similar, which may combine the exponents.
+
+The fix should ensure that `sqrt(sin(x)**2)` is **not** rewritten to `sin(x)` unless `sin(x)` is known to be non-negative (i.e. guard the exponent-combining step with a `.is_nonnegative` / `.is_extended_real` check, or avoid `force=True` in a `powsimp` call). This mirrors the correct general-case handling where `sqrt(z**2) = sqrt(z**2)` for complex `z`.

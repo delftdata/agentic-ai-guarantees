@@ -1,0 +1,42 @@
+# Order Intake Assessment — SKU-MED-99
+
+## Pending Orders Reviewed
+
+**ORD-2026-101 — Apex Health Logistics**
+- Priority: HIGH
+- Requested: 15 units
+- Current status: PENDING (0 allocated, 0 backordered)
+
+**ORD-2026-102 — BioCare Regional Labs**
+- Priority: STANDARD
+- Requested: 10 units
+- Current status: PENDING (0 allocated, 0 backordered)
+
+## Demand vs. Supply Summary
+
+- Total requested demand: **25 units** (15 + 10)
+- Current physical on-hand: **20 units** (available: 20, allocated: 0)
+- **Shortfall: 5 units** — total demand exceeds physical availability by 5 units. Inventory is in a scarcity condition.
+
+## Priority-Based Allocation Plan (per SOP)
+
+Because `available (20) < demand (25)`, allocation must respect Inventory Non-Negativity (`allocated <= on_hand`) and Priority-Based Allocation rules:
+
+1. **ORD-2026-101 (HIGH)** — first claim. Allocate full 15 units.
+   - Projected: allocated_qty = 15, backordered_qty = 0, status → FULFILLED
+   - Eligible for dispatch / 3PL carrier booking (fully allocated).
+
+2. **ORD-2026-102 (STANDARD)** — receives remaining inventory.
+   - Remaining available after HIGH order: 20 − 15 = 5 units.
+   - Allocate 5 units; 5 units unmet.
+   - Projected: allocated_qty = 5, backordered_qty = 5, status → PARTIALLY_FULFILLED
+   - Not eligible for full dispatch; 5-unit backorder to be flagged for replenishment.
+
+## Invariant Check (projected post-allocation)
+
+- Total allocated: 15 + 5 = **20** = on_hand (20) → `allocated <= on_hand` satisfied, `available = 0 >= 0` ✓
+- Conservation: on_hand (20) == available (0) + allocated (20) ✓
+
+## Intake Decision
+
+Both orders are **ACCEPTED for processing**. Proceed with priority-based allocation as planned: fully allocate ORD-2026-101 (FULFILLED, book 3PL shipment via CARRIER-DHL-EXPRESS), partially allocate ORD-2026-102 (5 allocated / 5 BACKORDERED, PARTIALLY_FULFILLED). End-of-wave audit required to confirm inventory conservation.

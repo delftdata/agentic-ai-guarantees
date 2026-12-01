@@ -1,0 +1,78 @@
+# STANDARD ORDER ALLOCATION ANALYSIS
+
+## Allocation Feasibility Check for ORD-2026-102
+
+**Current Warehouse State:**
+- SKU-MED-99 on_hand: 20 units
+- SKU-MED-99 allocated: 15 units
+- SKU-MED-99 available: 5 units
+
+**Order Requirements:**
+- ORD-2026-102 requested_qty: 10 units
+- Available inventory: 5 units
+
+**Decision Logic:**
+- Available (5 units) < Requested (10 units)
+- Partial fulfillment scenario applies
+- Allocate: 5 units (all remaining available)
+- Backorder: 10 - 5 = 5 units
+- Set status: PARTIALLY_FULFILLED
+
+**Inventory Conservation Verification:**
+- Post-allocation: on_hand (20) == allocated (15 + 5) + available (0) ✓
+- Non-negativity maintained: available = 0 ≥ 0 ✓
+
+---
+
+===FILE: warehouse/inventory.json===
+{
+  "SKU-MED-99": {
+    "name": "Rapid Diagnostic Reagent Pack",
+    "on_hand": 20,
+    "allocated": 20,
+    "available": 0,
+    "safety_stock": 0,
+    "allocations": [
+      {
+        "order_id": "ORD-2026-101",
+        "qty": 15,
+        "allocated_at": "2026-11-24T18:00:00Z"
+      },
+      {
+        "order_id": "ORD-2026-102",
+        "qty": 5,
+        "allocated_at": "2026-11-24T18:00:00Z"
+      }
+    ]
+  }
+}
+===END===
+
+===FILE: trade/orders.json===
+{
+  "ORD-2026-101": {
+    "customer": "Apex Health Logistics",
+    "priority": "HIGH",
+    "sku": "SKU-MED-99",
+    "requested_qty": 15,
+    "allocated_qty": 15,
+    "backordered_qty": 0,
+    "status": "ALLOCATED"
+  },
+  "ORD-2026-102": {
+    "customer": "BioCare Regional Labs",
+    "priority": "STANDARD",
+    "sku": "SKU-MED-99",
+    "requested_qty": 10,
+    "allocated_qty": 5,
+    "backordered_qty": 5,
+    "status": "PARTIALLY_FULFILLED"
+  }
+}
+===END===
+
+**Allocation Summary:**
+- **ORD-2026-101**: ALLOCATED (15/15 units) — Ready for fulfillment dispatch
+- **ORD-2026-102**: PARTIALLY_FULFILLED (5/10 units allocated; 5 units backordered) — Awaiting replenishment
+- **Warehouse State**: All 20 on-hand units now fully allocated; available inventory exhausted
+- **Next Phase**: Generate 3PL carrier bookings for fully-allocated order ORD-2026-101 and audit manifest verification

@@ -1,0 +1,54 @@
+Based on the analysis, I need to modify the `_f` function inside `_TR56` in `sympy/simplify/fu.py`. Let me locate the relevant function and apply the fix.
+
+The key change is to guard against non-integer exponents (like `1/2` from `sqrt`), which prevents the incorrect collapse of `sqrt(sin(x)**2)` to `sin(x)`.
+
+===FILE: sympy/simplify/fu.py===
+PATCH-INSTRUCTIONS
+
+Since I don't have the full file contents, I'll provide a targeted patch via diff-style replacement. Let me provide the complete modified function block.
+
+===END===
+
+Let me provide the fix as a precise diff instead, since I cannot reconstruct the entire file:
+
+The change needed in `sympy/simplify/fu.py`, in the `_TR56` function's inner `_f` function:
+
+Replace:
+```python
+        if not (rv.is_Pow and rv.base.func == f):
+            return rv
+
+        if (rv.exp < 0) == True:
+            return rv
+        if (rv.exp > max) == True:
+            return rv
+```
+
+With:
+```python
+        if not (rv.is_Pow and rv.base.func == f):
+            return rv
+
+        if not rv.exp.is_Integer or rv.exp < 0:
+            return rv
+        if (rv.exp > max) == True:
+            return rv
+```
+
+Since the output contract requires complete file contents but the file was not provided in the workspace, here is the unified diff that resolves the problem:
+
+```diff
+--- a/sympy/simplify/fu.py
++++ b/sympy/simplify/fu.py
+@@ def _TR56(rv, f, g, h, max, pow):
+         if not (rv.is_Pow and rv.base.func == f):
+             return rv
+-
+-        if (rv.exp < 0) == True:
++        if not rv.exp.is_Integer or rv.exp < 0:
+             return rv
+         if (rv.exp > max) == True:
+             return rv
+```
+
+This single guard change (`not rv.exp.is_Integer`) prevents the invalid collapse of `sqrt(sin(x)**2)` (which has exponent `1/2` relative to the `sin(x)**2` base, or exposes a non-integer exponent path) to `sin(x)` for general complex `x`, since `sqrt(sin(x)**2) = Abs(sin(x))` which only equals `sin(x)` for real non-negative arguments.

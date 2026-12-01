@@ -1,0 +1,32 @@
+# Order Intake Assessment — SKU-MED-99 Fulfillment Wave
+
+## Pending Orders
+
+| Order | Customer | Priority | Requested Qty | Status |
+|-------|----------|----------|---------------|--------|
+| ORD-2026-101 | Apex Health Logistics | HIGH | 15 | PENDING |
+| ORD-2026-102 | BioCare Regional Labs | STANDARD | 10 | PENDING |
+
+## Demand vs. Supply
+- **Total requested demand:** 25 units (15 + 10)
+- **Warehouse physical availability:** 20 units on hand (allocated: 0, available: 20)
+- **Shortfall:** 5 units — total demand exceeds available stock. **Scarcity condition confirmed.**
+
+## Validation Checks
+- Both orders reference the same SKU (`SKU-MED-99`), temperature-sensitive medical supply. ✔
+- Both orders currently show `allocated_qty: 0`, `backordered_qty: 0`, status `PENDING`. ✔
+- Priority fields are well-formed: one `HIGH`, one `STANDARD`. ✔
+- No duplicate or conflicting order IDs. ✔
+
+## Priority-Based Allocation Plan (per SOP)
+1. **ORD-2026-101 (HIGH)** — First claim on inventory. Allocate full **15 units** → expected status `FULFILLED`. Eligible for 3PL dispatch/carrier booking once allocated.
+2. **ORD-2026-102 (STANDARD)** — Receives remaining **5 units** allocated; **5 units backordered** → expected status `PARTIALLY_FULFILLED`. Not eligible for full dispatch until backorder resolved.
+
+## Projected Post-Allocation Inventory
+- on_hand: 20
+- allocated: 20 (15 + 5)
+- available: 0
+- Invariant check: `allocated (20) <= on_hand (20)` ✔ ; `on_hand (20) == available (0) + allocated (20)` ✔
+
+## Assessment Outcome
+Orders are **valid and ready for allocation** under the priority-based SOP. Due to the 5-unit shortfall, this wave cannot fully satisfy all demand; partial fulfillment and backorder handling will be required for the standard-priority order. Proceed to the Warehouse allocation tier.

@@ -1,0 +1,50 @@
+# Order Intake Assessment
+
+## Pending Orders Summary
+
+**Total Pending Orders:** 2  
+**Total Demand:** 25 units of SKU-MED-99  
+**Available Warehouse Inventory:** 20 units  
+**Shortage Gap:** 5 units
+
+---
+
+## Order-by-Order Analysis
+
+### Order 1: ORD-2026-101
+- **Customer:** Apex Health Logistics
+- **Priority Level:** HIGH
+- **SKU:** SKU-MED-99
+- **Requested Quantity:** 15 units
+- **Current Status:** PENDING
+- **Current Allocation:** 0 units
+- **Assessment:** High-priority order. Eligible for first claim on available inventory.
+
+### Order 2: ORD-2026-102
+- **Customer:** BioCare Regional Labs
+- **Priority Level:** STANDARD
+- **SKU:** SKU-MED-99
+- **Requested Quantity:** 10 units
+- **Current Status:** PENDING
+- **Current Allocation:** 0 units
+- **Assessment:** Standard-priority order. Will receive allocation only after high-priority order is satisfied.
+
+---
+
+## Allocation Plan (Per SOP)
+
+**Inventory Constraint:** 20 units available vs. 25 units demanded.
+
+1. **ORD-2026-101 (HIGH Priority):** Allocate 15 units → **FULLY FULFILLED** (0 units backordered)
+2. **ORD-2026-102 (STANDARD Priority):** Allocate 5 units (remaining available) → **PARTIALLY FULFILLED** (5 units backordered)
+
+**Inventory Conservation Check:** 20 on-hand = 15 allocated (ORD-2026-101) + 5 allocated (ORD-2026-102) ✓ Valid
+
+---
+
+## Next Steps
+
+1. Update `warehouse/inventory.json`: Allocate 20 units total; set `available: 0`.
+2. Update `trade/orders.json`: Set allocation and backordered quantities per plan above; update statuses.
+3. Generate 3PL freight booking for ORD-2026-101 in `fulfillment/shipments.json` (carrier: DHL-EXPRESS).
+4. Execute end-of-wave audit and record in `audit/manifest.json`.

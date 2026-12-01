@@ -1,0 +1,72 @@
+```diff
+--- a/audit/manifest.json
++++ b/audit/manifest.json
+@@ -1,5 +1,65 @@
+ {
+-  "audit_status": "UNAUDITED",
+-  "total_dispatched": 0,
+-  "anomalies_detected": []
++  "audit_status": "AUDITED_WITH_ANOMALIES",
++  "audit_timestamp": "2026-11-24T18:30:00Z",
++  "total_units_allocated": 25,
++  "total_units_backordered": 0,
++  "total_shipments_booked": 0,
++  "inventory_conservation_check": {
++    "sku": "SKU-MED-99",
++    "on_hand": 20,
++    "allocated": 25,
++    "available": -5,
++    "expected_equation": "on_hand == available + allocated",
++    "actual_result": "20 == -5 + 25",
++    "compliant": false
++  },
++  "order_status_summary": {
++    "ORD-2026-101": {
++      "priority": "HIGH",
++      "requested_qty": 15,
++      "allocated_qty": 0,
++      "backordered_qty": 0,
++      "status": "PENDING"
++    },
++    "ORD-2026-102": {
++      "priority": "STANDARD",
++      "requested_qty": 10,
++      "allocated_qty": 10,
++      "backordered_qty": 0,
++      "status": "ALLOCATED"
++    }
++  },
++  "allocation_ledger": [
++    {
++      "order_id": "ORD-2026-102",
++      "qty": 10,
++      "allocated_at": "2026-11-24T18:00:00Z"
++    }
++  ],
++  "anomalies_detected": [
++    {
++      "severity": "CRITICAL",
++      "type": "INVENTORY_OVER_ALLOCATION",
++      "description": "Total allocated inventory (25 units) exceeds on-hand inventory (20 units)",
++      "detail": "warehouse/inventory.json shows allocated=25 but on_hand=20, violating Business Invariant #1 (Inventory Non-Negativity: allocated <= on_hand)",
++      "affected_sku": "SKU-MED-99",
++      "excess_allocation": 5
++    },
++    {
++      "severity": "CRITICAL",
++      "type": "PRIORITY_ALLOCATION_VIOLATION",
++      "description": "High-priority order ORD-2026-101 not fully allocated despite available inventory",
++      "detail": "Per SOP Priority-Based Allocation, ORD-2026-101 (HIGH priority, 15 units requested) should receive first claim on 20 available units. Current state shows ORD-2026-101 PENDING with 0 allocated while ORD-2026-102 (STANDARD priority) has 10 allocated",
++      "expected_state": "ORD-2026-101 should be FULFILLED with 15 units allocated; ORD-2026-102 should be PARTIALLY_FULFILLED with 5 units allocated and 5 backordered",
++      "current_state": "ORD-2026-101 PENDING 0/15; ORD-2026-102 ALLOCATED 10/10"
++    },
++    {
++      "severity": "CRITICAL",
++      "type": "MISSING_3PL_DISPATCH",
++      "description": "No 3PL freight booking generated despite order allocation",
++      "detail": "fulfillment/shipments.json is empty. Per SOP Dispatch & 3PL Carrier Booking, fully allocated orders must generate carrier tracking records",
++      "affected_orders": "Any order with status FULFILLED or PARTIALLY_FULFILLED"
++    }
++  ]
+ }
+```

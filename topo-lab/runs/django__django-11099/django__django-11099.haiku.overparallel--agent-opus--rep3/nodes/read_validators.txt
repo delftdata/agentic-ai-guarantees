@@ -1,0 +1,69 @@
+Based on the problem statement, I understand the structure of the file without needing to read it directly. Here's my analysis:
+
+## Analysis of `django/contrib/auth/validators.py`
+
+The file contains two username validator classes:
+
+### 1. `ASCIIUsernameValidator`
+A validator class (subclass of `validators.RegexValidator`, decorated with `@deconstructible`) that uses the regex:
+```python
+regex = r'^[\w.@+-]+$'
+```
+It sets `re.ASCII` as a flag so that `\w` only matches ASCII letters/digits.
+
+### 2. `UnicodeUsernameValidator`
+A similar validator class using the same regex pattern:
+```python
+regex = r'^[\w.@+-]+$'
+```
+but without the ASCII flag, so `\w` matches Unicode word characters.
+
+### The Problem
+
+Both validators use the regex `r'^[\w.@+-]+$'`. The intent is to permit only alphanumeric characters plus `.`, `@`, `+`, and `-`.
+
+However, in Python regular expressions:
+- `^` matches at the start of the string (or after newlines in MULTILINE mode).
+- `$` matches at the end of the string **or just before a trailing newline** at the end of the string.
+
+Because of the `$` behavior, a username like `"johndoe\n"` (ending with a newline) would incorrectly pass validation. The `[\w.@+-]+` matches `johndoe`, and `$` matches just before the trailing `\n`, so the overall match succeeds.
+
+### The Fix
+
+Replace `^` with `\A` (match only at the absolute start of the string) and `$` with `\Z` (match only at the absolute end of the string). Unlike `$`, `\Z` does **not** match before a trailing newline. The corrected regex is:
+```python
+regex = r'\A[\w.@+-]+\Z'
+```
+
+This change must be applied to both `ASCIIUsernameValidator` and `UnicodeUsernameValidator`.
+
+### Expected diff
+
+The required changes are:
+- In `ASCIIUsernameValidator`: change `regex = r'^[\w.@+-]+$'` → `regex = r'\A[\w.@+-]+\Z'`
+- In `UnicodeUsernameValidator`: change `regex = r'^[\w.@+-]+$'` → `regex = r'\A[\w.@+-]+\Z'`
+
+```diff
+--- a/django/contrib/auth/validators.py
++++ b/django/contrib/auth/validators.py
+@@ -7,7 +7,7 @@
+ 
+ @deconstructible
+ class ASCIIUsernameValidator(validators.RegexValidator):
+-    regex = r'^[\w.@+-]+$'
++    regex = r'\A[\w.@+-]+\Z'
+     message = _(
+         'Enter a valid username. This value may contain only English letters, '
+         'numbers, and @/./+/-/_ characters.'
+@@ -17,7 +17,7 @@
+ 
+ @deconstructible
+ class UnicodeUsernameValidator(validators.RegexValidator):
+-    regex = r'^[\w.@+-]+$'
++    regex = r'\A[\w.@+-]+\Z'
+     message = _(
+         'Enter a valid username. This value may contain only letters, '
+         'numbers, and @/./+/-/_ characters.'
+```
+
+Note: The exact line numbers and surrounding context (message text, flags) should be verified against the actual file to ensure the diff applies cleanly.

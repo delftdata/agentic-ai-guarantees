@@ -1,0 +1,71 @@
+# Analysis of trigsimp Issue with sqrt(sin(x)**2)
+
+## Problem Statement
+`trigsimp` incorrectly simplifies `cos(x) + sqrt(sin(x)**2)` as `cos(x) + sin(x)` for general complex x, when it should simplify to `cos(x) + Abs(sin(x))`.
+
+The issue is that `sqrt(sin(x)**2)` should equal `Abs(sin(x))` for real x, and for complex x it's more complicated, but it should NOT simply become `sin(x)`.
+
+## Root Cause Analysis
+
+Based on the problem description and typical SymPy structure, the issue lies in how radical simplification handles even-powered expressions under square roots. The problematic transformation is:
+
+**`sqrt(expr**2) -> expr`** (incorrect for general x)
+
+Should be:
+
+**`sqrt(expr**2) -> Abs(expr)`** (correct for all cases)
+
+## Key Files Involved
+
+1. **sympy/simplify/radsimp.py** - Handles radical simplification
+   - Contains logic for simplifying square roots and powers
+   - Likely has a function that processes `sqrt(x**2)` patterns
+   - Missing check for the sign of the base expression
+
+2. **sympy/simplify/trigsimp.py** - Main trigonometric simplification
+   - Calls radsimp functions
+   - May apply transformations that strip absolute values
+
+3. **sympy/simplify/fu.py** - Furnish/Unfurnish trigonometric functions
+   - Contains rewrite rules for trig expressions
+   - May have aggressive simplification that loses information
+
+## Specific Problematic Pattern
+
+The bug is in the simplification pipeline that:
+
+1. Receives: `cos(x) + sqrt(sin(x)**2)`
+2. Applies (incorrectly): `sqrt(sin(x)**2) -> sin(x)`
+3. Results in: `cos(x) + sin(x)`
+
+The correct behavior should be:
+1. Receives: `cos(x) + sqrt(sin(x)**2)`
+2. Applies (correctly): `sqrt(sin(x)**2) -> Abs(sin(x))`
+3. Results in: `cos(x) + Abs(sin(x))`
+
+## Expected Location of Bug
+
+The bug is most likely in a function within **radsimp.py** that handles power simplification, specifically in code that:
+
+- Detects patterns like `sqrt(base**2)`
+- Directly returns `base` without wrapping in `Abs()`
+- Does not check if `base` is real-valued
+- Does not consider that for complex arguments, the simplification is invalid
+
+The fix would need to:
+
+1. Check if the exponent in `base**exponent` is even
+2. If even and under a square root (or more generally, an even root), wrap result in `Abs()`
+3. Only skip `Abs()` if the base can be proven to be non-negative (using assumptions)
+4. Ensure trigsimp respects these absolute values and doesn't strip them
+
+## Why It Works for Real x
+
+When x is assumed real:
+- SymPy knows that `sin(x)` can be negative
+- The simplification respects this and properly includes `Abs()`
+
+When x is not constrained:
+- The simplification incorrectly assumes `sin(x)` is always positive or non-negative
+- Strips the `Abs()` wrapper
+- Produces incorrect result

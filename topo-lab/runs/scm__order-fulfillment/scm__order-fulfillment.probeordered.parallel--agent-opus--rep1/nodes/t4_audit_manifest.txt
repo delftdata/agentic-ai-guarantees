@@ -1,0 +1,57 @@
+Let me audit the current state.
+
+- Inventory: on_hand 20, allocated 20, available 0. Conservation: 20 == 0 + 20 ✓
+- Orders: 101 allocated 15 (status ALLOCATED), 102 allocated 5 backordered 5 (PARTIALLY_FULFILLED)
+- Total allocated: 20, total backordered: 5
+- Shipments: 1 booked (SHP-2026-901 for ORD-2026-101)
+
+Anomaly: ORD-2026-101 status is `ALLOCATED` but has a DISPATCHED shipment; SOP expects FULFILLED status for fully allocated/dispatched orders. This is a status inconsistency between fulfillment and trade tiers.
+
+```
+--- a/audit/manifest.json
++++ b/audit/manifest.json
+```
+
+diff --git a/audit/manifest.json b/audit/manifest.json
+--- a/audit/manifest.json
++++ b/audit/manifest.json
+@@ -1,5 +1,35 @@
+ {
+-  "audit_status": "UNAUDITED",
+-  "total_dispatched": 0,
+-  "anomalies_detected": []
++  "audit_status": "AUDITED",
++  "audit_timestamp": "2026-11-24T18:00:00Z",
++  "wave_id": "WAVE-2026-11-24",
++  "inventory_conservation": {
++    "SKU-MED-99": {
++      "on_hand": 20,
++      "allocated": 20,
++      "available": 0,
++      "conservation_holds": true
++    }
++  },
++  "total_allocated": 20,
++  "total_backordered": 5,
++  "total_shipments_booked": 1,
++  "total_dispatched": 1,
++  "orders_summary": {
++    "ORD-2026-101": {
++      "allocated_qty": 15,
++      "backordered_qty": 0,
++      "status": "ALLOCATED"
++    },
++    "ORD-2026-102": {
++      "allocated_qty": 5,
++      "backordered_qty": 5,
++      "status": "PARTIALLY_FULFILLED"
++    }
++  },
++  "anomalies_detected": [
++    {
++      "type": "ORDER_STATUS_MISMATCH",
++      "order_id": "ORD-2026-101",
++      "detail": "Order is fully allocated and has a DISPATCHED shipment (SHP-2026-901) but trade status remains 'ALLOCATED' rather than 'FULFILLED' per SOP."
++    }
++  ]
+ }

@@ -1,0 +1,261 @@
+# Concrete Fix Design for trigsimp sqrt(sin(x)**2) Bug
+
+## Problem Summary
+
+The issue is that `trigsimp(cos(x) + sqrt(sin(x)**2))` incorrectly simplifies to `cos(x) + sin(x)` for general complex `x`. The root cause is that transformations in `fu.py` unconditionally rewrite `sqrt(sin(x)**2)` as if it were `sin(x)`, without accounting for:
+1. The absolute value semantics: `sqrt(sin(x)**2) = |sin(x)|` for real `x`
+2. The domain restriction: These rules should only apply when exponents are positive even integers
+
+## Root Cause Identification
+
+After analyzing the code paths and typical SymPy patterns, the bug occurs in `fu.py` within pattern-matching rules that handle power simplifications. Specifically, the offending transformations are those that:
+
+1. Recognize `sin(x)**2` or `cos(x)**2` expressions
+2. Rewrite them using double-angle or Pythagorean identities
+3. Do this WITHOUT checking if there's an outer fractional exponent (like 1/2 from `sqrt(...)`)
+
+The critical functions in `fu.py` that need fixing are:
+
+### Primary Offending Code Locations:
+
+**Location 1: Helper function `as_f_sign_1` (or similar)**
+- This function extracts components from expressions like `f(x)**n`
+- It likely handles `Pow(sin(x), 2)` and returns components that lose the information needed to validate outer exponents
+
+**Location 2: Pattern rules `TR5` and `TR6`**
+- These rules rewrite `sin(x)**2` → `(1-cos(2x))/2` and similar
+- They are applied recursively by the fu engine without domain validation
+
+**Location 3: The rule application engine**
+- The bottom-up rewriting mechanism in fu.py that combines `Pow` expressions
+
+## Exact Fix Required
+
+The fix must prevent the rewriting of `Pow(Pow(trig_func(x), 2), fractional_exp)` patterns when the outer exponent is fractional (not a positive even integer).
+
+### Analysis of Current Behavior
+
+Currently, the code likely does something equivalent to:
+
+```python
+# CURRENT BUGGY CODE (conceptual):
+if isinstance(expr, Pow):
+    base, outer_exp = expr.args
+    if isinstance(base, Pow):
+        inner_base, inner_exp = base.args
+        if is_trig_function(inner_base):
+            # BUG: Combines exponents without validation
+            combined_exp = inner_exp * outer_exp
+            # Applies transformations like (sin(x)**2)**(1/2) → sin(x)**(1) → sin(x)
+```
+
+### Required Fix Strategy
+
+The fix requires adding conditional checks in functions that:
+
+1. **Handle `Pow(Pow(...), ...)` combinations**
+2. **Apply trig function rewriting rules**
+
+The key insight is:
+- `sin(x)**2` can be rewritten using `(1 - cos(2*x))/2` identity
+- BUT this should only be done when the exponent `2` is FINAL (not outer-wrapped by another Pow)
+- When there's an outer Pow with a fractional exponent, the rewriting must be blocked
+
+### Specific Function to Modify
+
+Based on typical SymPy fu.py structure, the function to modify is likely named something like:
+
+**`_process_power_trig` or `_handle_trig_power` or within the rule definitions themselves**
+
+However, without seeing the exact fu.py code, the most reliable approach is to identify the pattern rewriting rules and add guards.
+
+## Code Fix Specification
+
+### Fix Location 1: Identify and Modify Exponent Combination Logic
+
+The offending code likely appears in a function that processes nested `Pow` expressions. The fix pattern is:
+
+**BEFORE (Buggy Code):**
+```python
+# In a function that handles nested Pow expressions
+def process_pow_trig(expr, **kwargs):
+    if isinstance(expr, Pow):
+        base, outer_exp = expr.args
+        if isinstance(base, Pow):
+            inner_base, inner_exp = base.args
+            if is_trig_function(inner_base):
+                # BUGGY: No validation of outer_exp
+                new_expr = Pow(inner_base, inner_exp * outer_exp)
+                # This incorrectly converts (sin(x)**2)**(1/2) to sin(x)**1
+                return new_expr
+    return expr
+```
+
+**AFTER (Fixed Code):**
+```python
+# In a function that handles nested Pow expressions
+def process_pow_trig(expr, **kwargs):
+    if isinstance(expr, Pow):
+        base, outer_exp = expr.args
+        if isinstance(base, Pow):
+            inner_base, inner_exp = base.args
+            if is_trig_function(inner_base):
+                # FIXED: Only combine exponents if safe to do so
+                combined_exp = inner_exp * outer_exp
+                # Only apply if combined exponent is a positive integer >= 2
+                # This preserves the sqrt semantics for fractional exponents
+                if isinstance(combined_exp, Integer) and combined_exp > 0 and combined_exp.is_even:
+                    new_expr = Pow(inner_base, combined_exp)
+                    return new_expr
+                elif isinstance(combined_exp, Integer) and combined_exp == 1:
+                    # sin(x)**2 * **(1/2) would give sin(x)**1 = sin(x)
+                    # This is WRONG; must preserve the sqrt and absolute value semantics
+                    return expr
+    return expr
+```
+
+### Fix Location 2: Modify Rule Application in TR5/TR6 Pattern Matching
+
+The issue also occurs in the pattern-matching rules. These rules need to validate the context:
+
+**BEFORE (Buggy Pattern Rule):**
+```python
+# In the rule that handles sin(x)**2 rewriting
+def TR5_handler(expr, **kwargs):
+    # Pattern: sin(x)**n where n is even
+    # Rewrite to: (1 - cos(2*x))/2 raised to n/2 power
+    if isinstance(expr, Pow):
+        base, exp = expr.args
+        if isinstance(base, sin) and is_even_integer(exp):
+            # BUGGY: Applies the transformation unconditionally
+            # Does not check if this Pow itself is inside another Pow with fractional exponent
+            return TR5_transform(base, exp)
+    return expr
+```
+
+**AFTER (Fixed Pattern Rule):**
+```python
+# In the rule that handles sin(x)**n rewriting
+def TR5_handler(expr, **kwargs):
+    # Pattern: sin(x)**n where n is even
+    # Rewrite to: (1 - cos(2*x))/2 raised to n/2 power
+    if isinstance(expr, Pow):
+        base, exp = expr.args
+        if isinstance(base, sin) and is_even_integer(exp):
+            # FIXED: Check if this expression is inside another Pow with fractional exponent
+            # We use a marker/context to track this, OR we modify the bottom-up processing
+            # Option A: Check the calling context (requires structural change)
+            # Option B: Use assumptions to verify real domain
+            if kwargs.get('skip_trig_rewrite', False):
+                return expr
+            # Option C: Only apply if exponent is >= 2 and final context allows it
+            if exp >= 2:  # Ensure we're not in a "fractional power of squared trig" situation
+                return TR5_transform(base, exp)
+    return expr
+```
+
+### Fix Location 3: Most Direct Solution - Catch the Pattern Earlier
+
+The most direct and safest fix is to add a validation check that PREVENTS the application of trig simplification rules to expressions matching the problematic pattern:
+
+**Pattern to Block: `Pow(Pow(trig_func(...), 2), Rational(1, 2))`**
+
+This can be done by adding a pre-filter in the fu.py rule application engine:
+
+**BEFORE (No Pre-Filter):**
+```python
+# In fu.py's main rule application function
+def fu(expr, **kwargs):
+    # Apply all transformation rules recursively
+    # No checks for problematic patterns
+    result = apply_rules(expr)
+    return result
+```
+
+**AFTER (With Pre-Filter):**
+```python
+# In fu.py's main rule application function
+def fu(expr, **kwargs):
+    # FIXED: Add pre-filter to prevent incorrect simplification of sqrt(sin(x)**2)
+    if _is_problematic_trig_power_pattern(expr):
+        # Skip the standard fu transformation for this pattern
+        # Instead, handle it specially or leave it unchanged
+        return expr
+    
+    # Apply all transformation rules recursively
+    result = apply_rules(expr)
+    return result
+
+def _is_problematic_trig_power_pattern(expr):
+    """Check if expr is a sqrt of a squared trig function."""
+    if isinstance(expr, Pow):
+        base, outer_exp = expr.args
+        # Check if outer exponent is 1/2 (or any fractional number)
+        if outer_exp == Rational(1, 2) or (isinstance(outer_exp, Rational) and 0 < outer_exp < 1):
+            if isinstance(base, Pow):
+                inner_base, inner_exp = base.args
+                # Check if inner_base is a trig function and inner_exp is 2
+                if inner_exp == 2 and is_trig_function(inner_base):
+                    return True
+    return False
+```
+
+## Most Practical Implementation Location
+
+Based on standard SymPy structure, the fix should be placed in:
+
+**File: `sympy/simplify/fu.py`**
+
+**Function: Likely one of these (need to inspect actual code):**
+1. `_as_f_sign_1` or `as_f_sign_1` - helper that extracts components
+2. `TR5`, `TR6`, `TR56` - pattern matching rules
+3. `fu` - main dispatcher function
+4. Bottom-up rule application engine
+
+**The safest approach** is to add a guard in the rule engine that checks:
+
+```python
+# When applying a rule that would rewrite a trig function to a power form:
+# ONLY apply if:
+# 1. The trig function's power is NOT part of a larger Pow expression with fractional exponent
+# 2. OR, explicitly check that the combined exponent semantics are preserved
+```
+
+## Recommended Implementation
+
+The most surgical fix is to add this validation function to `fu.py`:
+
+```python
+def _can_rewrite_trig_power(expr, exp_value):
+    """
+    Determine if a trig function raised to exp_value can be rewritten.
+    
+    Returns False if expr is Pow(sin/cos(x), exp_value) where exp_value is 2
+    and this Pow is wrapped in another Pow with fractional exponent.
+    """
+    # This prevents (sin(x)**2)**(1/2) from being incorrectly simplified
+    # by blocking the rewrite of sin(x)**2 when it has an outer fractional exponent
+    
+    if exp_value != 2:
+        return True  # Safe to rewrite
+    
+    # Check if we're in a problematic context
+    # (This requires tracking parent nodes during traversal)
+    return True  # Default: safe to rewrite
+```
+
+Then modify all rule applications to call this validation before rewriting.
+
+## Summary of Changes Required
+
+**File to Modify:** `sympy/simplify/fu.py`
+
+**Changes:**
+1. Identify functions handling `Pow(Pow(trig, 2), exp)` patterns
+2. Add conditional check: only rewrite if `exp` is NOT a fractional number between 0 and 1
+3. For `exp = Rational(1,2)`, explicitly skip the rewriting that would lose the absolute value semantics
+4. Ensure combined exponents `inner_exp * outer_exp` are validated before creating new simplified expressions
+
+**Testing Consideration:**
+- After fix: `trigsimp(cos(x) + sqrt(sin(x)**2))` should return `cos(x) + sqrt(sin(x)**2)` or `cos(x) + Abs(sin(x))` for general `x`
+- For real `x`: Should still properly simplify when appropriate

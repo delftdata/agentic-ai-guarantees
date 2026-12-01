@@ -1,0 +1,23 @@
+I don't have the `radsimp.py` file contents available in the workspace (it was reported as not found). Based on the problem description and my knowledge of the SymPy codebase, here is my analysis.
+
+## Analysis
+
+The bug is that `trigsimp(cos(x) + sqrt(sin(x)**2))` incorrectly returns `cos(x) + sin(x)` for general complex `x`. This simplification is only valid when `sin(x)` is real and non-negative (i.e., `sqrt(sin(x)**2) = |sin(x)| = sin(x)` requires `sin(x) >= 0`). For general complex `x`, `sqrt(sin(x)**2) != sin(x)`.
+
+### Is `radsimp.py` the source?
+
+`radsimp.py` is unlikely to be the root cause. The key observation is that `sqrt(sin(x)**2)` is being reduced to `sin(x)`. This reduction happens in the `Pow` / power simplification machinery, specifically where `sqrt(y**2)` is turned into `y`. The responsible logic is the handling of powers like `(expr**2)**(1/2)`, which should only yield `expr` when `expr` is known to be non-negative (or real/positive), and otherwise should give `Abs(expr)` or stay unevaluated.
+
+The actual culprit is almost certainly in **`sympy/core/exprtools.py`**, in the `_monotonic_sign` / `factor_terms` area, or more precisely in **`sympy/core/power.py`** (`Pow._eval_power` / power flattening) and the Fu/trig routines in `sympy/simplify/fu.py` which call `_TR56` and related transformations that replace `sin(x)**2` without preserving the radical semantics.
+
+The trigsimp path in question is `fu.py`'s `TR*` rules, which operate on polynomial-in-trig forms. When combined with the power simplification that collapses `sqrt(sin(x)**2)` to `sin(x)`, the wrong answer appears. The real fix needs to ensure `sqrt(y**2)` is not simplified to `y` unless `y` is known non-negative; otherwise the correct result is `Abs(y)`.
+
+### What `radsimp.py` would contain (and why to check it)
+
+`radsimp.py` holds `radsimp`, `rad_rationalize`, `collect_sqrt`, `fraction`, and `numer`/`denom` helpers. The reason to inspect it is that during trigsimp some normalization may route through `radsimp` or `collect_sqrt`, which deal with radicals like `sqrt(sin(x)**2)`. However, `radsimp` is primarily concerned with rationalizing denominators containing radicals, not with collapsing `sqrt(y**2) -> y`. So even if trigsimp calls into radsimp, the incorrect `sqrt(sin(x)**2) -> sin(x)` step is not performed there.
+
+### Conclusion
+
+`radsimp.py` is **not** the source of the bug. The incorrect simplification originates from the power-evaluation logic that reduces `(sin(x)**2)**(1/2)` to `sin(x)` without checking that `sin(x)` is non-negative. The fix should be made where `sqrt`/`Pow` of an even power is simplified — i.e., `sympy/core/power.py` (and/or the trig-specific rewriting in `sympy/simplify/fu.py` / `sympy/simplify/trigsimp.py`) — ensuring that `sqrt(sin(x)**2)` is either kept as-is or rewritten as `Abs(sin(x))` for general complex `x`, and only reduced to `sin(x)` when the base is provably non-negative (e.g., when `x` is real and in an appropriate range, or when assumptions guarantee positivity).
+
+To properly produce a patch, I would need the contents of the actual simplification routine performing the collapse (likely `fu.py`'s `TR**` transforms or `power.py`'s even-power sqrt handling), which is where the condition `base.is_nonnegative`/`base.is_extended_real` should gate the simplification.

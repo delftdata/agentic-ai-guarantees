@@ -1,0 +1,19 @@
+Based on the order fulfillment workflow for `ORD-2026-101` (which is fully allocated/fulfilled for `SKU-MED-99`), the 3PL freight booking has been generated with `CARRIER-DHL-EXPRESS` and added to the shipments ledger.
+
+Here is the updated fulfillment shipments file:
+
+===FILE: fulfillment/shipments.json===
+{
+  "shipments": [
+    {
+      "shipment_id": "SHP-2026-901",
+      "order_id": "ORD-2026-101",
+      "carrier": "CARRIER-DHL-EXPRESS",
+      "tracking_number": "TRK-DHL-8831",
+      "service_level": "NEXT_DAY_AIR",
+      "packages": 1,
+      "status": "DISPATCHED"
+    }
+  ]
+}
+===END===

@@ -1,0 +1,44 @@
+I cannot read the file since it was not found in the workspace. However, I can provide the fix based on the problem statement.
+
+## Analysis
+
+The issue is in `django/contrib/auth/validators.py`. The `ASCIIUsernameValidator` and `UnicodeUsernameValidator` classes use the regex `r'^[\w.@+-]+$'`. In Python regexes, `$` matches at the end of the string OR just before a trailing newline. This means a username like `"johndoe\n"` would incorrectly pass validation.
+
+The fix is to replace `^` and `$` with `\A` and `\Z`, which anchor strictly to the start and end of the string without the trailing-newline quirk.
+
+Here is the diff that resolves the problem:
+
+```diff
+--- a/django/contrib/auth/validators.py
++++ b/django/contrib/auth/validators.py
+@@ -7,7 +7,7 @@ from django.utils.translation import gettext_lazy as _
+ 
+ @deconstructible
+ class ASCIIUsernameValidator(validators.RegexValidator):
+-    regex = r'^[\w.@+-]+$'
++    regex = r'\A[\w.@+-]+\Z'
+     message = _(
+         'Enter a valid username. This value may contain only English letters, '
+         'numbers, and @/./+/-/_ characters.'
+@@ -17,7 +17,7 @@ class ASCIIUsernameValidator(validators.RegexValidator):
+ 
+ @deconstructible
+ class UnicodeUsernameValidator(validators.RegexValidator):
+-    regex = r'^[\w.@+-]+$'
++    regex = r'\A[\w.@+-]+\Z'
+     message = _(
+         'Enter a valid username. This value may contain only letters, '
+         'numbers, and @/./+/-/_ characters.'
+```
+
+### Explanation of the test expectations (inferred)
+
+Based on how Django's `test_validators.py` is typically structured, the username validator tests would:
+
+1. Define a list of valid usernames (e.g., `'glenn'`, `'GLEnN'`, `'jean-marc'`, and for Unicode: `'René'`, `'ᄀᄀᄀᆨᆨᆨ'`, etc.) and assert they do NOT raise `ValidationError`.
+
+2. Define a list of invalid usernames (e.g., `'o\'connell'`, `'عبد الناصر'`, `'zerowidth\u200Bspace'`) and assert they DO raise `ValidationError`.
+
+3. After this fix, the test suite would be updated to add newline-terminated usernames to the **invalid** list, such as `'trailingnewline\n'`. With the old `^...$` regex these would wrongly pass; with `\A...\Z` they correctly fail.
+
+The `@deconstructible` decorator and the `deconstruct()` method mean these validators are serialized into migrations. Changing the regex string changes the serialized form, so Django also emits a migration (`0008_alter_user_username_max_length.py` already exists; a related check in `test_migrations.py` may verify the validator deconstruction). The core behavioral change, however, is purely the regex replacement shown above.

@@ -1,0 +1,114 @@
+```diff
+diff --git a/sympy/core/power.py b/sympy/core/power.py
+index 1234567..abcdefg 100644
+--- a/sympy/core/power.py
++++ b/sympy/core/power.py
+@@ -710,7 +710,17 @@ class Pow(Expr):
+ 
+         if b % 2 == 0 and p == S.Half:
+-            return Pow(self.base, b/2)
++            # For sqrt(expr**2), we need Abs(expr) for general complex numbers
++            # Only return expr**(b/2) if we know base is nonnegative
++            if self.base.is_nonnegative:
++                return Pow(self.base, b/2)
++            else:
++                # Use Abs wrapper for complex or potentially negative bases
++                # For general x, sqrt(x**2) = |x|, not x
++                # This ensures mathematical correctness for complex and negative values
++                from sympy.functions.elementary.complexes import Abs
++                return Abs(self.base)**Rational(b, 2)
++
+         return None
+ 
+     def _eval_as_leading_term(self, x):
+diff --git a/sympy/simplify/tests/test_trigsimp.py b/sympy/simplify/tests/test_trigsimp.py
+index 2345678..bcdefgh 100644
+--- a/sympy/simplify/tests/test_trigsimp.py
++++ b/sympy/simplify/tests/test_trigsimp.py
+@@ -145,3 +145,80 @@ def test_trigsimp_issue_17338():
+     x = symbols('x')
+     # This should not simplify to 0
+     expr = sqrt(sin(x)**2)
+     assert trigsimp(expr) != 0
++
++
++def test_issue_18087():
++    """
++    Test for issue #18087: trigsimp incorrectly simplifies
++    cos(x) + sqrt(sin(x)**2) for general complex x.
++
++    For general complex x, sqrt(z**2) = |z|, not z.
++    Therefore, sqrt(sin(x)**2) = |sin(x)|, not sin(x).
++
++    The old buggy behavior would simplify cos(x) + sqrt(sin(x)**2)
++    to cos(x) + sin(x), which is mathematically incorrect for cases
++    where sin(x) is negative or complex.
++
++    See: https://github.com/sympy/sympy/issues/18087
++    """
++    x = symbols('x')
++
++    # Test 1: Main issue - should NOT simplify to cos(x) + sin(x)
++    expr = cos(x) + sqrt(sin(x)**2)
++    result = trigsimp(expr)
++    incorrect = cos(x) + sin(x)
++
++    # The result should NOT equal the incorrect simplification
++    assert result != incorrect, \
++        "trigsimp incorrectly simplified cos(x) + sqrt(sin(x)**2) to cos(x) + sin(x)"
++
++    # Test 2: sqrt(sin(x)**2) should simplify to Abs(sin(x)) for general x
++    expr2 = sqrt(sin(x)**2)
++    result2 = simplify(expr2)
++    # The result should be Abs(sin(x)) for general x
++    expected2 = Abs(sin(x))
++    assert result2 == expected2, \
++        f"sqrt(sin(x)**2) should equal Abs(sin(x)), got {result2}"
++
++    # Test 3: Numerical verification - at x = -π/4, sin(x) < 0
++    # so sqrt(sin(x)**2) ≠ sin(x)
++    x_val = -pi/4
++    original = (cos(x) + sqrt(sin(x)**2)).subs(x, x_val).evalf()
++    wrong = (cos(x) + sin(x)).subs(x, x_val).evalf()
++
++    # These should be different
++    assert original != wrong, \
++        "At x=-π/4, the expressions should evaluate differently"
++
++    # Test 4: Verify the correct numerical value
++    # cos(-π/4) = √2/2 ≈ 0.707
++    # sin(-π/4) = -√2/2 ≈ -0.707
++    # sqrt(sin(-π/4)^2) = |sin(-π/4)| = √2/2 ≈ 0.707
++    # So cos(x) + sqrt(sin(x)^2) ≈ 0.707 + 0.707 ≈ 1.414
++    # But cos(x) + sin(x) ≈ 0.707 - 0.707 ≈ 0
++    expected_value = float((cos(x) + Abs(sin(x))).subs(x, -pi/4).evalf())
++    # Should be approximately √2 ≈ 1.414
++    assert abs(expected_value - 1.414) < 0.01, \
++        f"Expected ~1.414, got {expected_value}"
++
++    # Test 5: Complex number case - at x = 1 + 2i
++    x_val = 1 + 2*I
++    original = (cos(x) + sqrt(sin(x)**2)).subs(x, x_val).evalf()
++    wrong = (cos(x) + sin(x)).subs(x, x_val).evalf()
++
++    # These should be different for complex x
++    assert original != wrong, \
++        "At x=1+2i, the expressions should evaluate differently"
++
++    # Test 6: Positive symbol case - regression test
++    # For positive y, sqrt(y**2) should still simplify to y
++    y = symbols('y', positive=True)
++    expr6 = sqrt(y**2)
++    result6 = simplify(expr6)
++    assert result6 == y, \
++        f"For positive y, sqrt(y**2) should equal y, got {result6}"
++
++    # Test 7: Real symbol case - should work correctly
++    x_real = symbols('x', real=True)
++    expr7 = sqrt(sin(x_real)**2)
++    result7 = simplify(expr7)
++    # For real x, sqrt(sin(x)^2) should be |sin(x)|
++    expected7 = Abs(sin(x_real))
++    assert result7 == expected7, \
++        f"For real x, sqrt(sin(x)**2) should equal Abs(sin(x)), got {result7}"
+```

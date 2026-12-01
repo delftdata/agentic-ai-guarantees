@@ -1,0 +1,22 @@
+# Analysis
+
+**Current State Assessment:**
+- `ORD-2026-101` status in `trade/orders.json`: **"PENDING"**
+- Instruction condition: Book 3PL freight IF status is "ALLOCATED" or "FULFILLED"
+- Current status is "PENDING" → condition is **NOT met**
+
+**Decision:** The instruction explicitly requires the order status to be either "ALLOCATED" or "FULFILLED" before booking 3PL freight. Since `ORD-2026-101` is currently in "PENDING" status, the freight booking should **NOT** be created at this time.
+
+**Note:** To properly fulfill the business requirements described in the problem statement, the order allocation workflow must first execute:
+1. Allocate 15 units to `ORD-2026-101` (HIGH priority) → update status to "FULFILLED"
+2. Allocate 5 units to `ORD-2026-102` (STANDARD priority) → update status to "PARTIALLY_FULFILLED", with 5 units backordered
+3. Update `warehouse/inventory.json` to reflect allocations
+4. Only then would `ORD-2026-101` qualify for 3PL freight booking
+
+**Current Action:** Since the condition is not satisfied, `fulfillment/shipments.json` remains unchanged.
+
+===FILE: fulfillment/shipments.json===
+{
+  "shipments": []
+}
+===END===

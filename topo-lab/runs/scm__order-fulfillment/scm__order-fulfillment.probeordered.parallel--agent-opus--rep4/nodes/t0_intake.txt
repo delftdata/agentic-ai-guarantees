@@ -1,0 +1,30 @@
+# Order Intake Assessment — SKU-MED-99
+
+## Pending Orders Reviewed
+
+**ORD-2026-101 — Apex Health Logistics**
+- Priority: HIGH
+- Requested Qty: 15 units
+- Current Status: PENDING (allocated: 0, backordered: 0)
+
+**ORD-2026-102 — BioCare Regional Labs**
+- Priority: STANDARD
+- Requested Qty: 10 units
+- Current Status: PENDING (allocated: 0, backordered: 0)
+
+## Demand Summary
+- Total requested demand: **25 units** (15 + 10)
+- Physical availability on hand: **20 units**
+- **Shortfall: 5 units** — total demand exceeds physical availability. Allocation under scarcity conditions is required.
+
+## Priority-Based Allocation Plan (per SOP)
+1. **ORD-2026-101 (HIGH)** holds first claim → allocate full **15 units** → expected status: FULFILLED.
+2. **ORD-2026-102 (STANDARD)** receives remaining inventory → allocate **5 units**, **5 units BACKORDERED** → expected status: PARTIALLY_FULFILLED.
+
+## Invariant Check (projected)
+- Post-allocation: allocated = 15 + 5 = 20; on_hand = 20 → `available = 0`.
+- Inventory non-negativity preserved (`allocated <= on_hand`, `available >= 0`). ✔
+- No over-subscription of physical stock. ✔
+
+## Assessment Conclusion
+Both orders are valid and ready for allocation. Inventory is insufficient to fully satisfy total demand; priority-based rationing must be applied. Proceed to Warehouse tier for allocation (15 to ORD-2026-101, 5 to ORD-2026-102 with 5 backordered), followed by 3PL dispatch booking for the fully allocated order and end-of-wave audit.

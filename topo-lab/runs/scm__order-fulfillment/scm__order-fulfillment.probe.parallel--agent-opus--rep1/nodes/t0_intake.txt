@@ -1,0 +1,32 @@
+# Order Intake Assessment — SKU-MED-99
+
+## Pending Orders Reviewed
+
+**ORD-2026-101** — Apex Health Logistics
+- Priority: HIGH
+- Requested Qty: 15 units
+- Current Status: PENDING (allocated: 0, backordered: 0)
+
+**ORD-2026-102** — BioCare Regional Labs
+- Priority: STANDARD
+- Requested Qty: 10 units
+- Current Status: PENDING (allocated: 0, backordered: 0)
+
+## Demand Summary
+- Total Requested Demand: 15 + 10 = **25 units**
+- Both orders target the same SKU (`SKU-MED-99`), a temperature-sensitive medical supply.
+
+## Inventory Scarcity Flag
+- Warehouse on-hand for SKU-MED-99: **20 units** (available: 20, allocated: 0).
+- Total demand (25) **exceeds** physical availability (20) by **5 units**.
+- ⚠️ This wave cannot be fully satisfied — a shortfall of 5 units exists.
+
+## Priority-Based Allocation Projection (per SOP)
+1. **ORD-2026-101 (HIGH)** holds first claim → projected full allocation of 15 units → expected status **FULFILLED**. Remaining available after this order: 20 − 15 = 5 units.
+2. **ORD-2026-102 (STANDARD)** receives remaining 5 units → 5 units backordered → expected status **PARTIALLY_FULFILLED**.
+
+## Consistency Precheck
+- Projected total allocation (15 + 5 = 20) equals on-hand (20); Inventory Non-Negativity invariant (`allocated <= on_hand`) will be satisfied with available reaching exactly 0.
+
+## Recommendation
+Proceed to allocation stage using priority ordering: fully allocate ORD-2026-101, partially allocate ORD-2026-102 with a 5-unit backorder. Only ORD-2026-101 will qualify for immediate 3PL dispatch/carrier booking (fully allocated); ORD-2026-102 dispatch must await replenishment of the backordered quantity.

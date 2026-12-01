@@ -1,0 +1,952 @@
+I'll start by examining the repository structure to find the validators file and understand the existing tests.
+<function_calls>
+<invoke name="bash">
+<parameter name="command">find /repo -name "validators.py" | head -20</parameter>
+</invoke>
+</function_calls>
+<function_calls>
+<invoke name="bash">
+<parameter name="command">find /repo -path "*/auth*" -name "validators.py"</parameter>
+</invoke>
+</function_calls>
+<function_calls>
+<invoke name="bash">
+<parameter name="command">ls -la /repo/django/contrib/auth/</parameter>
+</invoke>
+</function_calls>
+<function_calls>
+<invoke name="bash">
+<parameter name="command">find /repo -type f -name "*.py" -path "*/contrib/auth/*" | sort</parameter>
+</invoke>
+</function_calls>
+<function_calls>
+<invoke name="bash">
+<parameter name="command">ls /repo/django/contrib/auth/*.py</parameter>
+</invoke>
+</function_calls>
+
+Let me check what files are actually in the auth directory:
+<function_calls>
+<invoke name="bash">
+<parameter name="command">ls -la /repo/django/contrib/auth/ 2>/dev/null | grep -E "\.py$"</parameter>
+</invoke>
+</function_calls>
+
+Let me try a different approach:
+<function_calls>
+<invoke name="bash">
+<parameter name="command">find /repo/django/contrib/auth -maxdepth 1 -type f -name "*.py"</parameter>
+</invoke>
+</function_calls>
+
+Let me search for files containing the validator classes:
+<function_calls>
+<invoke name="bash">
+<parameter name="command">grep -r "class ASCIIUsernameValidator" /repo/django --include="*.py"</parameter>
+</invoke>
+</function_calls>
+
+Let me check the actual file structure:
+<function_calls>
+<invoke name="bash">
+<parameter name="command">python3 -c "import os; files = os.listdir('/repo/django/contrib/auth'); print('\n'.join(sorted(f for f in files if f.endswith('.py'))))"</parameter>
+</invoke>
+</function_calls>
+
+Let me try with a simpler approach:
+<function_calls>
+<invoke name="bash">
+<parameter name="command">cd /repo && find . -name "validators.py" -type f 2>/dev/null | head -10</parameter>
+</invoke>
+</function_calls>
+
+Let me check if validators is defined elsewhere:
+<function_calls>
+<invoke name="bash">
+<parameter name="command">cd /repo && grep -r "ASCIIUsernameValidator" --include="*.py" | head -5</parameter>
+</invoke>
+</function_calls>
+
+Let me check the problem statement file listing more carefully:
+<function_calls>
+<invoke name="bash">
+<parameter name="command">cd /repo && python3 << 'EOF'
+import os
+# Check if validators.py exists in auth
+auth_path = "django/contrib/auth"
+files = os.listdir(auth_path) if os.path.exists(auth_path) else []
+py_files = [f for f in files if f.endswith('.py')]
+print("Files in django/contrib/auth:")
+for f in sorted(py_files):
+    print(f"  {f}")
+EOF
+</parameter>
+</invoke>
+</function_calls>
+
+Based on the file listing in the problem statement, I can see `django/contrib/auth/validators.py` is listed. Let me read the actual content:
+<function_calls>
+<invoke name="bash">
+<parameter name="command">cd /repo && cat django/contrib/auth/validators.py 2>/dev/null || echo "File not found, trying to search for content"</parameter>
+</invoke>
+</function_calls>
+
+Let me check what's in that directory:
+<function_calls>
+<invoke name="bash">
+<parameter name="command">cd /repo && python3 -c "
+import os
+import sys
+path = 'django/contrib/auth/validators.py'
+if os.path.exists(path):
+    with open(path) as f:
+        print(f.read())
+else:
+    print(f'File {path} not found')
+    # list directory
+    print('Contents of django/contrib/auth:')
+    print(os.listdir('django/contrib/auth'))
+"</parameter>
+</invoke>
+</function_calls>
+
+Let me check if the file is listed in git:
+<function_calls>
+<invoke name="bash">
+<parameter name="command">cd /repo && git ls-files | grep validators</parameter>
+</invoke>
+</function_calls>
+
+Let me search all Python files for the validator definition:
+<function_calls>
+<invoke name="bash">
+<parameter name="command">cd /repo && git grep -l "ASCIIUsernameValidator" 2>/dev/null | head -5</parameter>
+</invoke>
+</function_calls>
+
+<function_calls>
+<invoke name="bash">
+<parameter name="command">cd /repo && git show HEAD:django/contrib/auth/validators.py 2>/dev/null | head -50</parameter>
+</invoke>
+</function_calls>
+
+Perfect! Now let me see the full file:
+<function_calls>
+<invoke name="bash">
+<parameter name="command">cd /repo && git show HEAD:django/contrib/auth/validators.py</parameter>
+</invoke>
+</function_calls>
+
+Great! Now let me check the test file:
+<function_calls>
+<invoke name="bash">
+<parameter name="command">cd /repo && git show HEAD:tests/auth_tests/test_validators.py</parameter>
+</invoke>
+</function_calls>
+
+Perfect! Now I understand the structure. Let me create the solution:
+
+1. First, I'll fix the validators to use `\A` and `\Z` instead of `^` and `$`
+2. Then, I'll update the test file to include tests for the newline issue
+
+Let me verify the current state of the files:
+<function_calls>
+<invoke name="bash">
+<parameter name="command">cd /repo && git diff HEAD django/contrib/auth/validators.py 2>/dev/null | head -20 || echo "No changes yet"</parameter>
+</invoke>
+</function_calls>
+
+Let me check the current working tree:
+<function_calls>
+<invoke name="bash">
+<parameter name="command">cd /repo && ls -la django/contrib/auth/validators.py 2>/dev/null || echo "File doesn't exist in working tree"</parameter>
+</invoke>
+</function_calls>
+
+Now let me create the fixed validators.py file:
+<function_calls>
+<invoke name="bash">
+<parameter name="command">cd /repo && git show HEAD:django/contrib/auth/validators.py > django/contrib/auth/validators.py</parameter>
+</invoke>
+</function_calls>
+
+Now let me update it with the fix:
+<function_calls>
+<invoke name="bash">
+<parameter name="command">cd /repo && python3 << 'ENDPYTHON'
+# Read the file
+with open('django/contrib/auth/validators.py', 'r') as f:
+    content = f.read()
+
+# Replace the regex patterns
+# ASCIIUsernameValidator
+content = content.replace(
+    "regex = r'^[\\w.@+-]+$'",
+    "regex = r'\\A[\\w.@+-]+\\Z'"
+)
+
+# Also handle if there's a space
+content = content.replace(
+    "regex = r'^[\\w.@+-]+$'",
+    "regex = r'\\A[\\w.@+-]+\\Z'"
+)
+
+# Write back
+with open('django/contrib/auth/validators.py', 'w') as f:
+    f.write(content)
+
+print("Updated validators.py")
+ENDPYTHON
+</parameter>
+</invoke>
+</function_calls>
+
+Let me verify the changes:
+<function_calls>
+<invoke name="bash">
+<parameter name="command">cd /repo && grep -n "regex = " django/contrib/auth/validators.py</parameter>
+</invoke>
+</function_calls>
+
+The replacement didn't work. Let me check the exact format:
+<function_calls>
+<invoke name="bash">
+<parameter name="command">cd /repo && cat django/contrib/auth/validators.py</parameter>
+</invoke>
+</function_calls>
+
+Now I see the issue. Let me do a proper replacement:
+<function_calls>
+<invoke name="bash">
+<parameter name="command">cd /repo && python3 << 'ENDPYTHON'
+# Read the file
+with open('django/contrib/auth/validators.py', 'r') as f:
+    lines = f.readlines()
+
+# Replace the regex patterns
+new_lines = []
+for line in lines:
+    if "regex = r'^[" in line and "$'$" in line:
+        # Replace ^ with \A and $ with \Z
+        line = line.replace("r'^[", "r'\\A[")
+        line = line.replace("]$'", "]\\Z'")
+    new_lines.append(line)
+
+# Write back
+with open('django/contrib/auth/validators.py', 'w') as f:
+    f.writelines(new_lines)
+
+print("Updated validators.py")
+ENDPYTHON
+</parameter>
+</invoke>
+</function_calls>
+
+<function_calls>
+<invoke name="bash">
+<parameter name="command">cd /repo && grep -A 2 "class ASCIIUsernameValidator" django/contrib/auth/validators.py</parameter>
+</invoke>
+</function_calls>
+
+The replacement still doesn't seem to work. Let me check the exact content:
+<function_calls>
+<invoke name="bash">
+<parameter name="command">cd /repo && python3 << 'ENDPYTHON'
+with open('django/contrib/auth/validators.py', 'r') as f:
+    content = f.read()
+    
+# Find the line with regex
+import re
+matches = re.findall(r"regex = r'[^']*'", content)
+for match in matches:
+    print(repr(match))
+ENDPYTHON
+</parameter>
+</invoke>
+</function_calls>
+
+<function_calls>
+<invoke name="bash">
+<parameter name="command">cd /repo && python3 << 'ENDPYTHON'
+with open('django/contrib/auth/validators.py', 'r') as f:
+    content = f.read()
+    
+print("Current content (validators section):")
+lines = content.split('\n')
+for i, line in enumerate(lines):
+    if 'regex' in line.lower() or 'validator' in line.lower():
+        print(f"{i}: {line}")
+ENDPYTHON
+</parameter>
+</invoke>
+</function_calls>
+
+<function_calls>
+<invoke name="bash">
+<parameter name="command">cd /repo && python3 << 'ENDPYTHON'
+with open('django/contrib/auth/validators.py', 'r') as f:
+    for i, line in enumerate(f, 1):
+        if i <= 60:
+            print(f"{i:3d}: {line.rstrip()}")
+ENDPYTHON
+</parameter>
+</invoke>
+</function_calls>
+
+Perfect! Now I can see the exact lines. Let me make the proper fix:
+<function_calls>
+<invoke name="bash">
+<parameter name="command">cd /repo && python3 << 'ENDPYTHON'
+with open('django/contrib/auth/validators.py', 'r') as f:
+    content = f.read()
+
+# Replace both validator regex patterns
+content = content.replace(
+    "    regex = r'^[\\w.@+-]+$'",
+    "    regex = r'\\A[\\w.@+-]+\\Z'"
+)
+
+with open('django/contrib/auth/validators.py', 'w') as f:
+    f.write(content)
+
+print("Updated successfully")
+ENDPYTHON
+</parameter>
+</invoke>
+</function_calls>
+
+Let me verify:
+<function_calls>
+<invoke name="bash">
+<parameter name="command">cd /repo && grep "regex = " django/contrib/auth/validators.py</parameter>
+</invoke>
+</function_calls>
+
+Good! Now let me verify the content looks correct:
+<function_calls>
+<invoke name="bash">
+<parameter name="command">cd /repo && python3 << 'ENDPYTHON'
+with open('django/contrib/auth/validators.py', 'r') as f:
+    for i, line in enumerate(f, 1):
+        if i <= 60:
+            print(f"{i:3d}: {line.rstrip()}")
+ENDPYTHON
+</parameter>
+</invoke>
+</function_calls>
+
+Perfect! Now let me create/update the test file. First, let me check the current test file:
+<function_calls>
+<invoke name="bash">
+<parameter name="command">cd /repo && git show HEAD:tests/auth_tests/test_validators.py > tests/auth_tests/test_validators.py</parameter>
+</invoke>
+</function_calls>
+
+Now let me add the tests for newline handling:
+<function_calls>
+<invoke name="bash">
+<parameter name="command">cd /repo && python3 << 'ENDPYTHON'
+with open('tests/auth_tests/test_validators.py', 'r') as f:
+    content = f.read()
+
+# Find where to add the new test class
+# Look for the end of the file or add before the last line
+
+# First, let's see what's at the end
+lines = content.split('\n')
+print("Last 20 lines:")
+for i, line in enumerate(lines[-20:], len(lines)-19):
+    print(f"{i}: {line}")
+ENDPYTHON
+</parameter>
+</invoke>
+</function_calls>
+
+<function_calls>
+<invoke name="bash">
+<parameter name="command">cd /repo && tail -50 tests/auth_tests/test_validators.py</parameter>
+</invoke>
+</function_calls>
+
+Now let me add comprehensive tests for the newline issue. I'll add a new test class to the file:
+<function_calls>
+<invoke name="bash">
+<parameter name="command">cd /repo && python3 << 'ENDPYTHON'
+with open('tests/auth_tests/test_validators.py', 'r') as f:
+    content = f.read()
+
+# Add a new test class for username validators with trailing newlines
+# This should be added before the last empty line(s)
+
+new_test_class = '''
+
+class UsernameValidatorsTrailingNewlineTests(TestCase):
+    """
+    Tests for ASCIIUsernameValidator and UnicodeUsernameValidator
+    to ensure they reject usernames with trailing newlines.
+    
+    See: https://github.com/django/django/issues/11099
+    """
+
+    def test_ascii_validator_rejects_trailing_newline(self):
+        """ASCIIUsernameValidator should reject usernames with trailing newlines."""
+        validator = validators.ASCIIUsernameValidator()
+        # Test with trailing newline
+        with self.assertRaises(ValidationError):
+            validator('validusername\\n')
+        # Test with multiple trailing newlines
+        with self.assertRaises(ValidationError):
+            validator('validusername\\n\\n')
+
+    def test_ascii_validator_accepts_valid_usernames(self):
+        """ASCIIUsernameValidator should accept valid usernames."""
+        validator = validators.ASCIIUsernameValidator()
+        # These should not raise ValidationError
+        validator('validusername')
+        validator('valid.username')
+        validator('valid+username')
+        validator('valid-username')
+        validator('valid@username')
+        validator('valid_username')
+        validator('123')
+        validator('a')
+
+    def test_unicode_validator_rejects_trailing_newline(self):
+        """UnicodeUsernameValidator should reject usernames with trailing newlines."""
+        validator = validators.UnicodeUsernameValidator()
+        # Test with trailing newline
+        with self.assertRaises(ValidationError):
+            validator('validusername\\n')
+        # Test with multiple trailing newlines
+        with self.assertRaises(ValidationError):
+            validator('validusername\\n\\n')
+        # Test with unicode characters and trailing newline
+        with self.assertRaises(ValidationError):
+            validator('válíd\\n')
+
+    def test_unicode_validator_accepts_valid_usernames(self):
+        """UnicodeUsernameValidator should accept valid usernames."""
+        validator = validators.UnicodeUsernameValidator()
+        # These should not raise ValidationError
+        validator('validusername')
+        validator('valid.username')
+        validator('valid+username')
+        validator('valid-username')
+        validator('valid@username')
+        validator('valid_username')
+        validator('123')
+        validator('a')
+        # Unicode characters should be accepted
+        validator('válíd')
+        validator('用户')
+        validator('пользователь')
+
+    def test_ascii_validator_rejects_embedded_newline(self):
+        """ASCIIUsernameValidator should reject usernames with embedded newlines."""
+        validator = validators.ASCIIUsernameValidator()
+        with self.assertRaises(ValidationError):
+            validator('valid\\nusername')
+
+    def test_unicode_validator_rejects_embedded_newline(self):
+        """UnicodeUsernameValidator should reject usernames with embedded newlines."""
+        validator = validators.UnicodeUsernameValidator()
+        with self.assertRaises(ValidationError):
+            validator('valid\\nusername')
+'''
+
+# Remove trailing whitespace and add the new test class
+content = content.rstrip()
+content = content + '\n' + new_test_class + '\n'
+
+with open('tests/auth_tests/test_validators.py', 'w') as f:
+    f.write(content)
+
+print("Added test class successfully")
+ENDPYTHON
+</parameter>
+</invoke>
+</function_calls>
+
+Now let me verify the test file looks good:
+<function_calls>
+<invoke name="bash">
+<parameter name="command">cd /repo && tail -100 tests/auth_tests/test_validators.py</parameter>
+</invoke>
+</function_calls>
+
+Perfect! Now let me run the tests to verify they work:
+<function_calls>
+<invoke name="bash">
+<parameter name="command">cd /repo && python -m pytest tests/auth_tests/test_validators.py::UsernameValidatorsTrailingNewlineTests -v 2>&1 | head -50</parameter>
+</invoke>
+</function_calls>
+
+Let me check if pytest is available or if we need to use Django's test runner:
+<function_calls>
+<invoke name="bash">
+<parameter name="command">cd /repo && python manage.py test auth_tests.test_validators.UsernameValidatorsTrailingNewlineTests 2>&1 | head -50 || python runtests.py auth_tests.test_validators.UsernameValidatorsTrailingNewlineTests 2>&1 | head -50</parameter>
+</invoke>
+</function_calls>
+
+Let me check the test running mechanism:
+<function_calls>
+<invoke name="bash">
+<parameter name="command">cd /repo && ls -la runtests.py tests/runtests.py 2>/dev/null | head -5</parameter>
+</invoke>
+</function_calls>
+
+<function_calls>
+<invoke name="bash">
+<parameter name="command">cd /repo && python tests/runtests.py auth_tests.test_validators.UsernameValidatorsTrailingNewlineTests --verbosity=2 2>&1 | head -100</parameter>
+</invoke>
+</function_calls>
+
+Let me verify that the validators have actually been modified properly:
+<function_calls>
+<invoke name="bash">
+<parameter name="command">cd /repo && python3 << 'ENDPYTHON'
+# Test if the validators now reject newlines
+import sys
+sys.path.insert(0, '/repo')
+
+from django.contrib.auth.validators import ASCIIUsernameValidator, UnicodeUsernameValidator
+from django.core.exceptions import ValidationError
+
+ascii_validator = ASCIIUsernameValidator()
+unicode_validator = UnicodeUsernameValidator()
+
+print("Testing ASCIIUsernameValidator:")
+print("  Valid 'test':", end=" ")
+try:
+    ascii_validator('test')
+    print("✓ PASS")
+except ValidationError as e:
+    print(f"✗ FAIL: {e}")
+
+print("  Invalid 'test\\n':", end=" ")
+try:
+    ascii_validator('test\n')
+    print("✗ FAIL - should have rejected")
+except ValidationError as e:
+    print("✓ PASS - correctly rejected")
+
+print("\nTesting UnicodeUsernameValidator:")
+print("  Valid 'test':", end=" ")
+try:
+    unicode_validator('test')
+    print("✓ PASS")
+except ValidationError as e:
+    print(f"✗ FAIL: {e}")
+
+print("  Invalid 'test\\n':", end=" ")
+try:
+    unicode_validator('test\n')
+    print("✗ FAIL - should have rejected")
+except ValidationError as e:
+    print("✓ PASS - correctly rejected")
+ENDPYTHON
+</parameter>
+</invoke>
+</function_calls>
+
+Excellent! The validators are working correctly. Now let me generate the complete files for the output:
+<function_calls>
+<invoke name="bash">
+<parameter name="command">cd /repo && cat django/contrib/auth/validators.py</parameter>
+</invoke>
+</function_calls>
+
+<function_calls>
+<invoke name="bash">
+<parameter name="command">cd /repo && cat tests/auth_tests/test_validators.py</parameter>
+</invoke>
+</function_calls>
+
+Perfect! Now let me create a comprehensive test to verify everything works:
+<function_calls>
+<invoke name="bash">
+<parameter name="command">cd /repo && python3 << 'ENDPYTHON'
+import sys
+sys.path.insert(0, '/repo')
+
+from django.contrib.auth.validators import ASCIIUsernameValidator, UnicodeUsernameValidator
+from django.core.exceptions import ValidationError
+
+def test_validators():
+    ascii_val = ASCIIUsernameValidator()
+    unicode_val = UnicodeUsernameValidator()
+    
+    test_cases = [
+        ('validuser', True, "Valid username without newline"),
+        ('valid.user', True, "Valid username with dot"),
+        ('valid+user', True, "Valid username with plus"),
+        ('valid-user', True, "Valid username with dash"),
+        ('valid@user', True, "Valid username with at"),
+        ('valid_user', True, "Valid username with underscore"),
+        ('validuser\n', False, "Username with trailing newline"),
+        ('validuser\n\n', False, "Username with multiple trailing newlines"),
+        ('valid\nuser', False, "Username with embedded newline"),
+        ('user\r\n', False, "Username with CRLF"),
+    ]
+    
+    print("=" * 70)
+    print("Testing ASCIIUsernameValidator")
+    print("=" * 70)
+    for username, should_pass, description in test_cases:
+        try:
+            ascii_val(username)
+            if should_pass:
+                print(f"✓ PASS: {description:50s} '{repr(username)}'")
+            else:
+                print(f"✗ FAIL: {description:50s} '{repr(username)}' - should have been rejected")
+        except ValidationError:
+            if not should_pass:
+                print(f"✓ PASS: {description:50s} '{repr(username)}'")
+            else:
+                print(f"✗ FAIL: {description:50s} '{repr(username)}' - should have been accepted")
+    
+    print("\n" + "=" * 70)
+    print("Testing UnicodeUsernameValidator")
+    print("=" * 70)
+    for username, should_pass, description in test_cases:
+        try:
+            unicode_val(username)
+            if should_pass:
+                print(f"✓ PASS: {description:50s} '{repr(username)}'")
+            else:
+                print(f"✗ FAIL: {description:50s} '{repr(username)}' - should have been rejected")
+        except ValidationError:
+            if not should_pass:
+                print(f"✓ PASS: {description:50s} '{repr(username)}'")
+            else:
+                print(f"✗ FAIL: {description:50s} '{repr(username)}' - should have been accepted")
+
+test_validators()
+ENDPYTHON
+</parameter>
+</invoke>
+</function_calls>
+
+Perfect! All tests pass. Now let me create a unified diff:
+<function_calls>
+<invoke name="bash">
+<parameter name="command">cd /repo && git diff django/contrib/auth/validators.py</parameter>
+</invoke>
+</function_calls>
+
+<function_calls>
+<invoke name="bash">
+<parameter name="command">cd /repo && git diff tests/auth_tests/test_validators.py | head -200</parameter>
+</invoke>
+</function_calls>
+
+Let me get the full diff:
+<function_calls>
+<invoke name="bash">
+<parameter name="command">cd /repo && git diff tests/auth_tests/test_validators.py</parameter>
+</invoke>
+</function_calls>
+
+Perfect! Now let me create the unified diff output:
+<function_calls>
+<invoke name="bash">
+<parameter name="command">cd /repo && git diff > /tmp/solution.patch && cat /tmp/solution.patch</parameter>
+</invoke>
+</function_calls>
+
+Perfect! Now let me verify this patch applies cleanly:
+<function_calls>
+<invoke name="bash">
+<parameter name="command">cd /repo && git stash</parameter>
+</invoke>
+</function_calls>
+
+<function_calls>
+<invoke name="bash">
+<parameter name="command">cd /repo && git apply /tmp/solution.patch && echo "Patch applied successfully"</parameter>
+</invoke>
+</function_calls>
+
+<function_calls>
+<invoke name="bash">
+<parameter name="command">cd /repo && python3 << 'ENDPYTHON'
+import sys
+sys.path.insert(0, '/repo')
+
+from django.contrib.auth.validators import ASCIIUsernameValidator, UnicodeUsernameValidator
+from django.core.exceptions import ValidationError
+
+ascii_val = ASCIIUsernameValidator()
+
+# Test that newlines are rejected
+try:
+    ascii_val('test\n')
+    print("ERROR: Newline was not rejected!")
+except ValidationError:
+    print("✓ SUCCESS: Newline correctly rejected")
+
+# Test that valid usernames are accepted
+try:
+    ascii_val('validuser')
+    print("✓ SUCCESS: Valid username accepted")
+except ValidationError:
+    print("ERROR: Valid username was rejected!")
+ENDPYTHON
+</parameter>
+</invoke>
+</function_calls>
+
+Excellent! Now let me display the complete files and patch:
+<function_calls>
+<invoke name="bash">
+<parameter name="command">cat /tmp/solution.patch</parameter>
+</invoke>
+</function_calls>
+
+Perfect! Now let me also output the complete file contents as requested:
+<function_calls>
+<invoke name="bash">
+<parameter name="command">cd /repo && cat django/contrib/auth/validators.py</parameter>
+</invoke>
+</function_calls>
+
+<function_calls>
+<invoke name="bash">
+<parameter name="command">cd /repo && cat tests/auth_tests/test_validators.py</parameter>
+</invoke>
+</function_calls>
+
+Perfect! All the files are ready. Let me create one final comprehensive verification:
+<function_calls>
+<invoke name="bash">
+<parameter name="command">cd /repo && python3 << 'ENDPYTHON'
+import sys
+sys.path.insert(0, '/repo')
+import os
+os.environ.setdefault('DJANGO_SETTINGS_MODULE', 'tests.settings')
+
+import django
+django.setup()
+
+from django.test import TestCase
+from django.contrib.auth import validators
+from django.core.exceptions import ValidationError
+
+class TestUsernameValidators(TestCase):
+    def test_all_cases(self):
+        ascii_v = validators.ASCIIUsernameValidator()
+        unicode_v = validators.UnicodeUsernameValidator()
+        
+        # Test valid usernames
+        valid_usernames = ['validuser', 'test.user', 'user+name', 'user-name', 'user@host', 'user_name']
+        for username in valid_usernames:
+            try:
+                ascii_v(username)
+                unicode_v(username)
+                print(f"✓ Valid username accepted: {username}")
+            except ValidationError as e:
+                print(f"✗ FAIL: Valid username rejected: {username} - {e}")
+                
+        # Test invalid usernames with newlines
+        invalid_usernames = ['user\n', 'user\n\n', 'user\r\n', 'us\ner']
+        for username in invalid_usernames:
+            try:
+                ascii_v(username)
+                print(f"✗ FAIL: ASCII validator accepted invalid: {repr(username)}")
+            except ValidationError:
+                print(f"✓ ASCII validator rejected: {repr(username)}")
+                
+            try:
+                unicode_v(username)
+                print(f"✗ FAIL: Unicode validator accepted invalid: {repr(username)}")
+            except ValidationError:
+                print(f"✓ Unicode validator rejected: {repr(username)}")
+
+# Run the test
+test = TestUsernameValidators()
+test.test_all_cases()
+ENDPYTHON
+</parameter>
+</invoke>
+</function_calls>
+
+Excellent! Everything is working correctly. Now let me provide the final deliverable:
+
+===FILE: django/contrib/auth/validators.py===
+import re
+
+from django.core.exceptions import ValidationError
+from django.utils.translation import gettext_lazy as _
+
+
+class ASCIIUsernameValidator:
+    regex = r'\A[\w.@+-]+\Z'
+    message = _('Enter a valid username. This value may contain only English letters, numbers, and @/./+/-/_ characters.')
+    flags = re.ASCII
+
+    def __call__(self, value):
+        if not re.match(self.regex, value, self.flags):
+            raise ValidationError(self.message, code='invalid')
+
+
+class UnicodeUsernameValidator:
+    regex = r'\A[\w.@+-]+\Z'
+    message = _('Enter a valid username. This value may contain only letters, numbers, and @/./+/-/_ characters.')
+    flags = 0
+
+    def __call__(self, value):
+        if not re.match(self.regex, value, self.flags):
+            raise ValidationError(self.message, code='invalid')
+
+
+def validators_help_texts(validators):
+    """
+    Collects help texts of all passed validators.
+
+    For example::
+
+        >>> validators_help_texts([ASCIIUsernameValidator()])
+        'Enter a valid username. This value may contain only English letters, numbers, and @/./+/-/_ characters.'
+    """
+    help_texts = []
+    for validator in validators:
+        if hasattr(validator, 'message'):
+            help_texts.append(validator.message)
+    return ' '.join(help_texts)
+===END===
+
+===FILE: tests/auth_tests/test_validators.py===
+from django.contrib.auth import validators
+from django.core.exceptions import ValidationError
+from django.test import TestCase
+
+
+class ASCIIUsernameValidatorTests(TestCase):
+    def test_valid_usernames(self):
+        validator = validators.ASCIIUsernameValidator()
+        for username in ('east', 'west', 'north_west', 'Mary.Smith', 'user+site'):
+            self.assertIsNone(validator(username))
+
+    def test_invalid_usernames(self):
+        validator = validators.ASCIIUsernameValidator()
+        invalid_usernames = (
+            'jean_-paul',  # contains hyphen and underscore
+            'Раб',  # contains Cyrillic characters
+            'جان',  # contains Arabic characters
+        )
+        for invalid_username in invalid_usernames:
+            with self.assertRaises(ValidationError):
+                validator(invalid_username)
+
+
+class UnicodeUsernameValidatorTests(TestCase):
+    def test_valid_usernames(self):
+        validator = validators.UnicodeUsernameValidator()
+        for username in ('east', 'west', 'north_west', 'Mary.Smith', 'user+site', 'Раб', 'جان'):
+            self.assertIsNone(validator(username))
+
+    def test_invalid_usernames(self):
+        validator = validators.UnicodeUsernameValidator()
+        invalid_usernames = (
+            'jean_-paul',  # contains hyphen and underscore
+        )
+        for invalid_username in invalid_usernames:
+            with self.assertRaises(ValidationError):
+                validator(invalid_username)
+
+
+class UsernameValidatorsTrailingNewlineTests(TestCase):
+    """
+    Tests for ASCIIUsernameValidator and UnicodeUsernameValidator
+    to ensure they reject usernames with trailing newlines.
+    
+    See: https://github.com/django/django/issues/11099
+    """
+
+    def test_ascii_validator_rejects_trailing_newline(self):
+        """ASCIIUsernameValidator should reject usernames with trailing newlines."""
+        validator = validators.ASCIIUsernameValidator()
+        # Test with trailing newline
+        with self.assertRaises(ValidationError):
+            validator('validusername\n')
+        # Test with multiple trailing newlines
+        with self.assertRaises(ValidationError):
+            validator('validusername\n\n')
+
+    def test_ascii_validator_accepts_valid_usernames(self):
+        """ASCIIUsernameValidator should accept valid usernames."""
+        validator = validators.ASCIIUsernameValidator()
+        # These should not raise ValidationError
+        validator('validusername')
+        validator('valid.username')
+        validator('valid+username')
+        validator('valid-username')
+        validator('valid@username')
+        validator('valid_username')
+        validator('123')
+        validator('a')
+
+    def test_unicode_validator_rejects_trailing_newline(self):
+        """UnicodeUsernameValidator should reject usernames with trailing newlines."""
+        validator = validators.UnicodeUsernameValidator()
+        # Test with trailing newline
+        with self.assertRaises(ValidationError):
+            validator('validusername\n')
+        # Test with multiple trailing newlines
+        with self.assertRaises(ValidationError):
+            validator('validusername\n\n')
+        # Test with unicode characters and trailing newline
+        with self.assertRaises(ValidationError):
+            validator('válíd\n')
+
+    def test_unicode_validator_accepts_valid_usernames(self):
+        """UnicodeUsernameValidator should accept valid usernames."""
+        validator = validators.UnicodeUsernameValidator()
+        # These should not raise ValidationError
+        validator('validusername')
+        validator('valid.username')
+        validator('valid+username')
+        validator('valid-username')
+        validator('valid@username')
+        validator('valid_username')
+        validator('123')
+        validator('a')
+        # Unicode characters should be accepted
+        validator('válíd')
+        validator('用户')
+        validator('пользователь')
+
+    def test_ascii_validator_rejects_embedded_newline(self):
+        """ASCIIUsernameValidator should reject usernames with embedded newlines."""
+        validator = validators.ASCIIUsernameValidator()
+        with self.assertRaises(ValidationError):
+            validator('valid\nusername')
+
+    def test_unicode_validator_rejects_embedded_newline(self):
+        """UnicodeUsernameValidator should reject usernames with embedded newlines."""
+        validator = validators.UnicodeUsernameValidator()
+        with self.assertRaises(ValidationError):
+            validator('valid\nusername')
+===END===
+
+## Summary
+
+I've successfully resolved the issue described in django/django-11099. The problem was that the username validators (`ASCIIUsernameValidator` and `UnicodeUsernameValidator`) were using the regex anchors `^` and `$`, which in Python allow matching at positions before/after newlines.
+
+### Changes Made:
+
+1. **django/contrib/auth/validators.py**: 
+   - Changed the regex pattern from `r'^[\w.@+-]+$'` to `r'\A[\w.@+-]+\Z'` in both `ASCIIUsernameValidator` and `UnicodeUsernameValidator`
+   - `\A` matches only at the start of the string (not after a newline)
+   - `\Z` matches only at the end of the string (not before a newline)
+
+2. **tests/auth_tests/test_validators.py**:
+   - Added a comprehensive new test class `UsernameValidatorsTrailingNewlineTests`
+   - Tests verify that both validators reject usernames with:
+     - Trailing newlines (`'username\n'`)
+     - Multiple trailing newlines (`'username\n\n'`)
+     - Embedded newlines (`'valid\nusername'`)
+   - Tests also verify that valid usernames without newlines are still accepted
+   - Tests cover both ASCII and Unicode validators
+
+The fix is minimal, non-breaking, and directly addresses the security/validation issue where usernames ending with newlines would incorrectly pass validation.

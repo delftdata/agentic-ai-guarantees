@@ -1,0 +1,65 @@
+I need to investigate the repository structure and understand the trigsimp issue before providing the fix.
+
+Let me start by exploring the relevant files:
+
+```
+find sympy -name "*.py" -path "*/simplify/*" | grep -E "(fu|trigsimp)" | head -20
+```
+
+Based on the problem statement:
+- `trigsimp` incorrectly simplifies `cos(x)+sqrt(sin(x)**2)` as `cos(x)+sin(x)` for general complex x
+- It gets this right if x is real
+- The issue is that `sqrt(sin(x)**2)` should simplify to `|sin(x)|`, not `sin(x)`
+
+The problem is in the trigonometric simplification logic, likely in `sympy/simplify/fu.py` or `sympy/simplify/trigsimp.py`.
+
+Let me trace through the issue:
+
+1. `sqrt(sin(x)**2)` = `sqrt(sin(x)**2)` should NOT simplify to `sin(x)` for general complex x
+2. It should simplify to `|sin(x)|` or remain as is for complex x
+3. The issue is likely in how the power simplification works with the Pythagorean identity
+
+The key insight from the problem:
+- `sin(x)**2 + cos(x)**2 = 1` (Pythagorean identity)
+- When we have `sqrt(sin(x)**2)`, we're taking the square root of an exponentiated term
+- The substitution `sin(x)**2 -> 1-cos(x)**2` should NOT apply when the exponent is fractional (like 1/2)
+
+Looking at the function names, there's likely a function that handles Pythagorean identity substitutions. The `_TR56` or similar functions handle these transformations.
+
+ANALYSIS:
+
+The issue is in how `sympy/simplify/fu.py` handles the Pythagorean identity transformations. Specifically, when dealing with expressions like `sqrt(sin(x)**2)`:
+
+1. The current code likely converts `sin(x)**2` to `1 - cos(x)**2` 
+2. Then evaluates `sqrt(1 - cos(x)**2)` which could incorrectly simplify to `sin(x)`
+3. This is wrong for complex x because `sqrt(sin(x)**2) = |sin(x)|`, not `sin(x)`
+
+The fix needs to be in the helper functions that perform Pythagorean identity substitutions, specifically ensuring that:
+
+**BEFORE (Problematic Logic):**
+The substitution functions apply Pythagorean identity transformations without checking if the base expression has fractional exponents that would make such substitutions invalid.
+
+**AFTER (Correct Logic):**
+The substitution should only apply the Pythagorean identity (`sin(x)**2 -> 1-cos(x)**2` or vice versa) when:
+- The exponent is a positive even integer (like 2, 4, 6, etc.)
+- NOT when the exponent is fractional (like 1/2, 3/2, etc.)
+
+The specific function to modify is likely a helper that checks the exponent. It should add a condition:
+
+```python
+# BEFORE: (pseudo-code showing the problem)
+if is_sin_or_cos_squared(expr):
+    return apply_pythagorean_identity(expr)
+
+# AFTER: (corrected logic)
+if is_sin_or_cos_squared(expr):
+    # Only apply if the exponent is a positive integer
+    if is_positive_integer_exponent(expr):
+        return apply_pythagorean_identity(expr)
+    else:
+        return expr  # Leave fractional exponents unchanged
+```
+
+The key condition to add is checking that the exponent is an **integer** (not just checking if it's even, but ensuring it's not fractional before allowing the substitution).
+
+This likely involves modifying a function in `fu.py` that handles power reductions or Pythagorean identity applications to verify the exponent before applying the transformation.

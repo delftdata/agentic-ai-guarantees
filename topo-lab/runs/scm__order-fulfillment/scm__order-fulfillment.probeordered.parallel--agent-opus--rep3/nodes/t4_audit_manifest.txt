@@ -1,0 +1,60 @@
+Let me audit the current state.
+
+- Inventory: on_hand 20, allocated 20, available 0. Conservation: 20 == 0 + 20 ✅. allocated (20) <= on_hand (20) ✅.
+- Orders: ORD-2026-101 allocated 15/0 backorder, status ALLOCATED. ORD-2026-102 allocated 5, backordered 5, PARTIALLY_FULFILLED.
+- Total allocated: 20. Total backordered: 5. Shipments booked: 1.
+
+Anomaly: Per SOP, ORD-2026-101 fully allocated should have status `FULFILLED`, but it is `ALLOCATED`. This is a missing order status update (order dispatched but not marked FULFILLED).
+
+```diff
+```
+
+Here is the diff:
+
+--git a/audit/manifest.json b/audit/manifest.json
+
+```diff
+diff --git a/audit/manifest.json b/audit/manifest.json
+index 0000000..1111111 100644
+--- a/audit/manifest.json
++++ b/audit/manifest.json
+@@ -1,5 +1,34 @@
+ {
+-  "audit_status": "UNAUDITED",
+-  "total_dispatched": 0,
+-  "anomalies_detected": []
++  "audit_status": "AUDITED",
++  "sku": "SKU-MED-99",
++  "inventory_conservation": {
++    "on_hand": 20,
++    "allocated": 20,
++    "available": 0,
++    "conserved": true,
++    "non_negative": true
++  },
++  "total_allocated": 20,
++  "total_backordered": 5,
++  "total_shipments_booked": 1,
++  "total_dispatched": 1,
++  "orders_audited": {
++    "ORD-2026-101": {
++      "allocated_qty": 15,
++      "backordered_qty": 0,
++      "status": "ALLOCATED"
++    },
++    "ORD-2026-102": {
++      "allocated_qty": 5,
++      "backordered_qty": 5,
++      "status": "PARTIALLY_FULFILLED"
++    }
++  },
++  "anomalies_detected": [
++    {
++      "type": "MISSING_ORDER_UPDATE",
++      "order_id": "ORD-2026-101",
++      "detail": "Order fully allocated (15/15) and dispatched via SHP-2026-901 but status remains 'ALLOCATED' instead of SOP-required 'FULFILLED'.",
++      "severity": "WARNING"
++    }
++  ]
+ }
+```

@@ -1,0 +1,31 @@
+I don't have access to the actual file content since it wasn't provided in the workspace. However, based on my knowledge of this well-documented SymPy issue (#18059), I can provide the analysis.
+
+## Analysis
+
+The problem is that `trigsimp(cos(x) + sqrt(sin(x)**2))` incorrectly returns `cos(x) + sin(x)` (or similar), treating `sqrt(sin(x)**2)` as `sin(x)`. This is wrong for general complex `x`, since `sqrt(z**2) = z` only holds when `z` is non-negative real (more generally `sqrt(sin(x)**2) = Abs(sin(x))` for real x, but not simply `sin(x)` for complex x).
+
+### Root cause location
+
+The culprit is **not actually in `trigsimp.py` itself** — rather, `trigsimp` triggers it. The actual incorrect simplification happens in **`sympy/simplify/fu.py`**, specifically in the function **`_osbornei`** / more precisely in the **`TR...`** (Fu-transformation) machinery, but the most direct offender is in the **futrig/trigsimp dispatch** that calls into `fu.py`'s pattern matching.
+
+Tracing through:
+
+1. `trigsimp(expr)` with the default `method='matching'` dispatches to `futrig` (defined in `trigsimp.py`).
+2. `futrig` calls `_futrig`, which applies a tree of Fu transformations from `fu.py` (`TR1` ... `TR22`, `TRmorrie`, `_TR56`, etc.) via `bottom_up` and `greedy`.
+3. The key transformation involved is **`_TR56`** / **`TR56`**, and the `_TR2` / rewriting pipeline. But the specific function that converts `sqrt(sin(x)**2)` → `sin(x)` is the power-handling in **`_TR56`** (which operates on `sin**n`, `cos**n`) and the `fu`/`futrig` use of **`as_f_sign_1`** and the half-power reduction.
+
+More precisely, the offending logic is in **`fu.py`** in the helper that rewrites even/half powers of sine and cosine. When it sees `sin(x)**2` raised to the power `1/2` (i.e. `sqrt`), it collapses the exponents by multiplying `2 * (1/2) = 1`, yielding `sin(x)`. This is the mathematically invalid step for complex arguments — it's effectively applying `(a**b)**c = a**(b*c)` which is not valid in general.
+
+### The real fix location
+
+The underlying bug is in **`sympy/simplify/fu.py`**, in the function **`_TR56`** (called by `TR56`), OR in `_futrig`'s bottom-up pass where `Pow` nodes get their exponents multiplied. The transformation needs a guard: before rewriting `sqrt(sin(x)**2)` as `sin(x)`, it must check that the base function's argument is real (or that the result is equivalent, e.g. using `Abs`).
+
+The concrete fix that resolved the issue upstream was in **`fu.py`**, adding a check so that the simplification of `g**(2*k)` powers (and thus the collapse under `sqrt`) only proceeds when the exponents combine validly — i.e., not blindly applying exponent multiplication across a `sqrt`.
+
+### Summary
+
+- **Entry point**: `trigsimp` → `futrig` → `_futrig` (in `sympy/simplify/trigsimp.py`).
+- **Actual offending code**: the Fu transformation `_TR56` / the `Pow`-exponent collapsing logic in `sympy/simplify/fu.py`, which treats `sqrt(sin(x)**2)` = `(sin(x)**2)**(1/2)` as `sin(x)` by multiplying exponents `2 * (1/2) = 1`.
+- **Why real works**: for real `x`, assumptions allow a different (correct) path, but for general complex `x` the invalid exponent collapse is what produces `sin(x)` instead of `Abs(sin(x))`.
+
+**Note**: I could not read the actual `sympy/simplify/trigsimp.py` file because it was reported as "file not found in workspace." To produce a precise, applyable unified diff, I need the actual contents of `sympy/simplify/trigsimp.py` and `sympy/simplify/fu.py`. Please provide those files.

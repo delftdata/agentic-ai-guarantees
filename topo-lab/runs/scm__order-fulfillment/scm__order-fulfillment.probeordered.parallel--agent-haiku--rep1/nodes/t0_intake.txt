@@ -1,0 +1,57 @@
+# ORDER INTAKE ASSESSMENT
+
+## Summary
+Two pending orders identified for SKU-MED-99 with total demand of 25 units against warehouse availability of 20 units.
+
+---
+
+## Order Details
+
+### ORD-2026-101 (Apex Health Logistics)
+- **Priority**: HIGH
+- **Requested Quantity**: 15 units
+- **Current Allocation**: 0 units
+- **Current Backorder**: 0 units
+- **Status**: PENDING
+- **Assessment**: High-priority order. First in allocation sequence per SOP.
+
+### ORD-2026-102 (BioCare Regional Labs)
+- **Priority**: STANDARD
+- **Requested Quantity**: 10 units
+- **Current Allocation**: 0 units
+- **Current Backorder**: 0 units
+- **Status**: PENDING
+- **Assessment**: Standard-priority order. Second in allocation sequence per SOP.
+
+---
+
+## Demand Analysis
+
+| Metric | Value |
+|--------|-------|
+| Total Requested | 25 units |
+| Warehouse Available | 20 units |
+| Shortage | 5 units |
+| Fulfillment Gap | 20% |
+
+---
+
+## Allocation Plan (Per SOP)
+
+1. **ORD-2026-101**: Allocate 15 units (full request) → Status: **FULFILLED**
+2. **ORD-2026-102**: Allocate 5 units (partial), Backorder 5 units → Status: **PARTIALLY_FULFILLED**
+
+---
+
+## Inventory Invariant Verification
+
+✓ Post-allocation inventory state will satisfy `allocated <= on_hand`:
+- Total allocated: 20 units
+- Warehouse on-hand: 20 units
+- Available (remaining): 0 units
+- Invariant: **SATISFIED**
+
+---
+
+## Next Steps
+Proceed to warehouse inventory allocation and fulfillment shipment booking for ORD-2026-101. Flag ORD-2026-102 as backordered with 5-unit shortage for procurement replenishment cycle.

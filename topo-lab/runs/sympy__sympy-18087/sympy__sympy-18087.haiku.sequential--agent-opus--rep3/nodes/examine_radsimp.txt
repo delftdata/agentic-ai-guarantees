@@ -1,0 +1,34 @@
+I don't have access to the file contents in this workspace (the file `sympy/simplify/radsimp.py` was reported as not found). Based on my knowledge of the sympy codebase and this specific issue (sympy__sympy-18087), let me provide my analysis.
+
+## Analysis
+
+The issue is that `trigsimp(cos(x) + sqrt(sin(x)**2))` incorrectly returns `cos(x) + sin(x)` for general complex `x`, when it should only do this when `x` is known to be real (since `sqrt(sin(x)**2) = Abs(sin(x))` in general, which equals `sin(x)` only when `sin(x) >= 0`).
+
+**radsimp.py is NOT the source of this issue.** The bug lies elsewhere:
+
+1. **The actual root cause** is in `sympy/simplify/fu.py`, specifically in the `_TR56` helper function used by `TR6` and related transformations. `_TR56` handles rewriting even powers of sin/cos (like `sin(x)**2 -> 1 - cos(x)**2`). The problem is that this function matches on expressions of the form `f(x)**n` and applies the Pythagorean identity. When applied to `sqrt(sin(x)**2)` (which is `(sin(x)**2)**(1/2)`), or during the chain of simplifications, the exponent handling is flawed.
+
+2. More precisely, in `_TR56`, there is a check `h(rv.exp)` where `h` tests the exponent. The condition only rejected non-integer or odd exponents imperfectly. The fix involves ensuring that `_TR56` does **not** fire when the exponent `rv.exp` is a half-integer / rational such that the rewrite is invalid — i.e., it should bail out when `(rv.exp < 0) == True` or when the exponent is not a positive even integer in a way that would make the Pythagorean substitution produce an invalid simplification.
+
+The canonical fix for this issue modified the `_f` inner function of `_TR56` in `fu.py` to add a guard:
+
+```python
+def _f(rv):
+    # avoid rewriting under a radical/negative/fractional power that would
+    # change the value for complex arguments
+    if not (rv.is_Pow and rv.base.func == f):
+        return rv
+    if not rv.exp.is_real:
+        return rv
+    if (rv.exp < 0) == True:
+        return rv
+    if (rv.exp > max) == True:
+        return rv
+    ...
+```
+
+The key addition is the `if (rv.exp < 0) == True: return rv` style guard (and ensuring half-integer exponents like 1/2 are not treated as if the identity holds), so that `sqrt(sin(x)**2) = (sin(x)**2)**Rational(1,2)` is not rewritten into something equivalent to `sin(x)`.
+
+## Conclusion regarding radsimp.py
+
+Reading `radsimp.py` would **not** reveal the source of this bug. `radsimp.py` handles rationalization of denominators and radical collection/combination, not the trig-power identity substitution responsible for the incorrect `sqrt(sin(x)**2) -> sin(x)` behavior. The fix belongs in `sympy/simplify/fu.py` (the `_TR56` function), not in `radsimp.py`. If a diff is to be produced, it should target `fu.py` to add the exponent guard, plus a regression test in `sympy/simplify/tests/test_fu.py` or `test_trigsimp.py` verifying that `trigsimp(cos(x) + sqrt(sin(x)**2))` is left unchanged for a general (complex) symbol `x`.

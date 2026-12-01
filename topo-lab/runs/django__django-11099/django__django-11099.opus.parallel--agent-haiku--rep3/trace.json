@@ -1,0 +1,78 @@
+{
+  "graph": "django__django-11099.opus.parallel.json",
+  "topology": "parallel",
+  "agent": "haiku",
+  "mock": false,
+  "schedule": [
+    [
+      "add_tests",
+      "fix_validators"
+    ],
+    [
+      "make_diff"
+    ]
+  ],
+  "wall_s": 73.81,
+  "total_cost_usd": 0.1098,
+  "overwrite_events": [],
+  "nodes": [
+    {
+      "node": "add_tests",
+      "wall_s": 65.29,
+      "reads": [
+        {
+          "path": "tests/auth_tests/test_validators.py",
+          "bytes": 0,
+          "writer": null
+        },
+        {
+          "path": "django/contrib/auth/validators.py",
+          "bytes": 0,
+          "writer": null
+        }
+      ],
+      "missing_deps": [],
+      "input_tokens": 224,
+      "cache_read_tokens": 32175,
+      "output_tokens": 14346,
+      "cost_usd": 0.07517,
+      "status": "failure",
+      "error": "declared writes but no parseable FILE blocks in output",
+      "files_written": []
+    },
+    {
+      "node": "fix_validators",
+      "wall_s": 5.58,
+      "reads": [
+        {
+          "path": "django/contrib/auth/validators.py",
+          "bytes": 0,
+          "writer": null
+        }
+      ],
+      "missing_deps": [],
+      "input_tokens": 178,
+      "cache_read_tokens": 32175,
+      "output_tokens": 653,
+      "cost_usd": 0.00666,
+      "status": "success",
+      "error": null,
+      "files_written": [
+        "django/contrib/auth/validators.py"
+      ]
+    },
+    {
+      "node": "make_diff",
+      "wall_s": 8.52,
+      "reads": [],
+      "missing_deps": [],
+      "input_tokens": 14505,
+      "cache_read_tokens": 32175,
+      "output_tokens": 2041,
+      "cost_usd": 0.02793,
+      "status": "success",
+      "error": null,
+      "files_written": []
+    }
+  ]
+}

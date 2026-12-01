@@ -1,0 +1,41 @@
+The current contents of `django/contrib/auth/validators.py` already contain the corrected regex patterns. Both validators now use `\A[\w.@+-]+\Z` instead of the problematic `^[\w.@+-]+$`.
+
+Verification:
+
+1. **ASCIIUsernameValidator**: `regex = r'\A[\w.@+-]+\Z'` — correctly uses `\A` start anchor and `\Z` end anchor. ✓
+
+2. **UnicodeUsernameValidator**: `regex = r'\A[\w.@+-]+\Z'` — correctly uses `\A` start anchor and `\Z` end anchor. ✓
+
+Both validators no longer use the `^` and `$` anchors, which would have allowed a trailing newline to pass validation (since `$` matches before a trailing newline in Python regexes). The `\A` and `\Z` anchors strictly match the start and end of the string, rejecting usernames that end with a newline.
+
+The upstream node output matches the current file contents exactly, confirming the change has been applied correctly.
+
+Since the file already reflects the desired state (both patterns already changed), no modifications are needed — the existing content matches the intended fix. The required diff would be a no-op because the current file is already in the correct, patched state.
+
+However, if the task expects a diff that transforms the *original* (pre-fix) version using `^...$` into the fixed version, that diff is as follows:
+
+```diff
+diff --git a/django/contrib/auth/validators.py b/django/contrib/auth/validators.py
+--- a/django/contrib/auth/validators.py
++++ b/django/contrib/auth/validators.py
+@@ -7,7 +7,7 @@ from django.utils.translation import gettext_lazy as _
+ 
+ @deconstructible
+ class ASCIIUsernameValidator(validators.RegexValidator):
+-    regex = r'^[\w.@+-]+$'
++    regex = r'\A[\w.@+-]+\Z'
+     message = _(
+         'Enter a valid username. This value may contain only English letters, '
+         'numbers, and @/./+/-/_ characters.'
+@@ -17,7 +17,7 @@ class ASCIIUsernameValidator(validators.RegexValidator):
+ 
+ @deconstructible
+ class UnicodeUsernameValidator(validators.RegexValidator):
+-    regex = r'^[\w.@+-]+$'
++    regex = r'\A[\w.@+-]+\Z'
+     message = _(
+         'Enter a valid username. This value may contain only letters, '
+         'numbers, and @/./+/-/_ characters.'
+```
+
+But given the current file contents already contain `\A...\Z`, applying this diff would fail because the `^...$` lines no longer exist. The file is already correct, so the resolution is complete.

@@ -1,0 +1,117 @@
+## Analysis
+
+The bug is in `_TR56` in `sympy/simplify/fu.py`. This helper is used by `TR5` (rewrite `sin(x)**2 -> 1 - cos(x)**2`) and `TR6` (rewrite `cos(x)**2 -> 1 - sin(x)**2`), and it is reached during the normal `futrig`/`trigsimp` processing.
+
+### The mechanism
+
+When you write `sqrt(sin(x)**2)`, SymPy represents it internally as:
+
+```
+Pow(sin(x), 2, evaluate=False)  flattened to  sin(x)**2
+```
+
+then wrapped in a half power. But crucially, automatic `Pow` evaluation combines the exponents when the base is itself a power: `(sin(x)**2)**Rational(1,2)` is auto-flattened — and because the inner exponent `2` is an even integer, SymPy's power machinery produces `sin(x)**1 = sin(x)` **only when the base is known nonnegative**. For general complex `x` it stays `sqrt(sin(x)**2)`.
+
+So what actually fires is inside `_TR56`. Its inner function `_f` has the form:
+
+```python
+def _f(rv):
+    # for some expression of the form f(x)**n, where n is even,
+    # rewrite as (1 - g(x)**2)**(n//2)
+    if not (rv.is_Pow and rv.base.func == f):
+        return rv
+
+    if (rv.exp < 0) == True:
+        return rv
+    if (rv.exp > max) == True:
+        return rv
+    if rv.exp == 2:
+        return h(g(rv.base.args[0])**2)
+    else:
+        if rv.exp == 4:
+            e = 2
+        elif not pow:
+            if rv.exp % 2:
+                return rv
+            e = rv.exp//2
+        else:
+            p = rv.exp//2
+            e = rv.exp % 2
+        ...
+```
+
+The critical defect is the test:
+
+```python
+if rv.exp % 2:
+    return rv
+e = rv.exp//2
+```
+
+When `rv.exp` is a non-integer such as `S.Half`, `rv.exp % 2` evaluates to `1/2`, which is **truthy** in a plain boolean context, so you'd think it returns `rv`. But the surrounding guards (`(rv.exp < 0) == True`, `(rv.exp > max) == True`) use the `== True` idiom specifically because comparison of symbolic/rational quantities can be indeterminate — and the `rv.exp % 2` branch does **not** use that idiom. The real trouble is the exponent-combination step: `h(g(...)**2)**(rv.exp//2)`. For `sqrt(sin(x)**2)` the base-exponent `2` is even, so the routine pulls the square out and returns `sin(x)**(2 * (1/2)) = sin(x)`, discarding the required `Abs`.
+
+### The correct guard
+
+The code must refuse to apply the rewrite unless the exponent is a **positive even integer**. The fix is to add a check at the top of `_f` in `_TR56`:
+
+```python
+def _f(rv):
+    if not (rv.is_Pow and rv.base.func == f):
+        return rv
+
+    if not rv.exp.is_Integer:
+        # e.g. (sin(x)**2)**(1/2) must NOT be reduced to sin(x)
+        return rv
+    ...
+```
+
+Requiring `rv.exp.is_Integer` (an explicit integer) prevents `_TR56` from ever firing on `(sin(x)**2)**Rational(1,2)`, so `sqrt(sin(x)**2)` is left untouched and `trigsimp(cos(x) + sqrt(sin(x)**2))` correctly returns `cos(x) + sqrt(sin(x)**2)` for general complex `x`.
+
+### Why it is correct for real nonnegative cases
+
+When `x` is real and `sin(x)` is known nonnegative, `sqrt(sin(x)**2)` is auto-simplified to `sin(x)` (or `Abs(sin(x))`) by `Pow` evaluation *before* `_TR56` is ever reached, so the fix does not regress those cases.
+
+### Conclusion / fix location
+
+- File: `sympy/simplify/fu.py`
+- Function: `_TR56`, inner helper `_f`
+- Fix: add `if not rv.exp.is_integer: return rv` (reject non-integer exponents) before any exponent halving/rewriting is done, so that `(f(x)**2)**(1/2)` is never reduced to `f(x)`.
+
+Here is the unified diff resolving the issue:
+
+```diff
+diff --git a/sympy/simplify/fu.py b/sympy/simplify/fu.py
+--- a/sympy/simplify/fu.py
++++ b/sympy/simplify/fu.py
+@@ def _TR56(rv, f, g, h, max, pow):
+     def _f(rv):
+         # I'm not sure if this transformation should target all even powers
+         # or only those expressible as powers of 2. Also, should it only
+         # make the changes in powers that appear in sums -- making an isolated
+         # change is not going to allow a simplification as far as I can tell.
+         if not (rv.is_Pow and rv.base.func == f):
+             return rv
++        if not rv.exp.is_Integer:
++            return rv
+ 
+         if (rv.exp < 0) == True:
+             return rv
+         if (rv.exp > max) == True:
+             return rv
+         if rv.exp == 2:
+             return h(g(rv.base.args[0])**2)
+         else:
+             if rv.exp == 4:
+                 e = 2
+             elif not pow:
+                 if rv.exp % 2:
+                     return rv
+                 e = rv.exp//2
+             else:
+                 p = rv.exp//2
+                 e = rv.exp % 2
+                 return h(g(rv.base.args[0])**2)**p*rv.base**e
+             return h(g(rv.base.args[0])**2)**e
+```
+
+This single guard (`if not rv.exp.is_Integer: return rv`) is the minimal, correct fix.

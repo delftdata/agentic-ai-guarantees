@@ -1,0 +1,138 @@
+# Detailed Analysis of trigsimp Bug: cos(x)+sqrt(sin(x)**2) Incorrectly Simplified
+
+## Problem Summary
+The issue is that `trigsimp(cos(x) + sqrt(sin(x)**2))` incorrectly returns `cos(x) + sin(x)` for general complex `x`, when it should return `cos(x) + Abs(sin(x))` (or leave it unchanged). This occurs because the simplification logic treats `sqrt(sin(x)**2)` as equivalent to `sin(x)`, which is only valid when `sin(x) >= 0` or when x is real and sin(x) has a known sign.
+
+## Root Cause Analysis
+
+### Location: sympy/simplify/fu.py
+
+The bug is in the **TR5 and TR6 functions** (and related helper functions) that handle trigonometric power reductions. These functions are part of the "Full Rewrite" (fu) module that applies various trigonometric identities.
+
+### Key Function: `_TR56` and `TR5`/`TR6`
+
+**File:** `sympy/simplify/fu.py`
+
+**Problem Functions:**
+1. `_TR56` - Helper function that processes expressions with sine/cosine powers
+2. `TR5` - Applies sin(x)**n reductions
+3. `TR6` - Applies cos(x)**n reductions
+4. Supporting functions like `as_f_sign_1` and power handling logic
+
+### Specific Bug Location
+
+The problematic behavior occurs in how powers of trigonometric functions are handled. When we have `sin(x)**2` under a square root (which is `(sin(x)**2)**(1/2)`), the simplification logic incorrectly treats this as `sin(x)`.
+
+The issue is in the **power handling code** that attempts to simplify expressions like:
+- `sin(x)**(n)` where `n` could be a fraction like `1/2`
+
+### The Offending Logic Pattern
+
+Looking at the structure of `fu.py`, the problem lies in functions that:
+
+1. **Identify when a trig function is raised to a power** - `Pow(sin(x), n)` or `Pow(cos(x), n)`
+2. **Apply reduction rules** - e.g., `sin(x)**2 = (1 - cos(2x))/2`
+3. **Handle fractional exponents** - Here's where the bug is
+
+The root cause is that the code applies reduction rules for `sin(x)**n` without properly checking whether the exponent `n` is:
+- An even integer (can be safely reduced)
+- An odd integer (can be safely reduced)
+- A half-integer or general rational/real number (CANNOT be safely reduced without introducing absolute values or domain restrictions)
+
+### Exact Problematic Pattern
+
+In `fu.py`, the power reduction functions (`_TR56`, `TR5`, `TR6`) likely contain code similar to:
+
+```python
+def _TR56(expr, f):
+    """
+    Apply reduction rules for sin(x)**n or cos(x)**n
+    """
+    # This finds patterns like sin(x)**n or cos(x)**n
+    # and applies reduction identities
+    
+    # The bug is here: when n = 1/2 (from sqrt of sin(x)**2)
+    # the code incorrectly treats it the same as integer exponents
+```
+
+The problematic area is where the code:
+1. Extracts the base function (sin or cos) and exponent from `Pow(sin(x), n)`
+2. Applies transformations assuming the exponent is an integer
+3. Fails to check if the exponent is fractional
+
+### Specific Conditional That Needs Fixing
+
+The bug is in expressions that handle power exponents in trigonometric reductions. The condition should be:
+
+**BEFORE (Buggy):**
+```python
+# Pseudocode of the current logic
+if is_trig_function(base) and exponent_is_numeric(n):
+    # Apply reduction rules directly
+    return apply_trig_reduction(base, n)
+```
+
+**AFTER (Correct):**
+```python
+# Pseudocode of the correct logic
+if is_trig_function(base) and is_integer(n):
+    # Only apply reduction rules for integer exponents
+    return apply_trig_reduction(base, n)
+elif is_trig_function(base) and is_half_integer(n):
+    # For half-integer exponents like 1/2, do NOT apply reductions
+    # or handle specially with absolute values
+    return expr  # Leave unchanged or convert to Abs form
+elif is_trig_function(base) and is_rational(n) and not is_integer(n):
+    # For other rational non-integer exponents, do NOT apply reductions
+    return expr  # Leave unchanged
+```
+
+## Connection to sqrt(sin(x)**2)
+
+When we write `sqrt(sin(x)**2)`, SymPy represents this as `Pow(sin(x)**2, Rational(1,2))` or equivalently `Pow(sin(x), 1)` with an outer `Pow(..., Rational(1,2))`.
+
+Actually, more precisely: `sqrt(sin(x)**2)` is `Pow(Pow(sin(x), 2), Rational(1,2))`, which simplifies to `Pow(sin(x), 1)` = `sin(x)` at the basic level, but this needs to account for the sign of sin(x).
+
+The bug is that the TR5/TR6 reduction functions or the power simplification logic is simplifying this without recognizing that we're taking an even root (the 2nd root/square root) of a potentially negative quantity.
+
+## Functions to Investigate in fu.py
+
+1. **`_TR56(expr, f)`** - Main dispatcher for handling trig power reductions
+2. **`TR5(expr)`** - Applies reduction for sin(x)**n  
+3. **`TR6(expr)`** - Applies reduction for cos(x)**n
+4. **`as_f_sign_1(f)`** - Possibly handles sign extraction from trig functions
+5. **Power handling in pattern matching** - Bottom-up rule application that processes `Pow` nodes
+
+## The Fix
+
+The fix requires adding a check in the power reduction logic:
+
+**Add a conditional check that ensures:**
+- Only apply trigonometric power reductions when the exponent is an **integer**
+- For fractional exponents (like 1/2 from square roots), **do not apply** trigonometric power reduction identities
+- Optionally, convert `Pow(sin(x)**2, Rational(1,2))` to `Abs(sin(x))` explicitly, or leave it as-is
+
+**Specific location in fu.py where this check should be added:**
+
+The check should be in the `_TR56` function or in the pattern matching rule that identifies `Pow(trig_func, n)` expressions. The condition should be:
+
+```python
+# In _TR56 or TR5/TR6:
+if exponent.is_integer:
+    # Safe to apply trig reduction identities
+    ... apply identities ...
+else:
+    # Fractional or non-integer exponent
+    # Do not apply trigonometric reductions
+    return expr  # or handle specially
+```
+
+## Summary
+
+**Location:** `sympy/simplify/fu.py` - Functions `_TR56`, `TR5`, `TR6`
+
+**Problem:** These functions apply trigonometric power reduction identities to `Pow(sin(x), n)` and `Pow(cos(x), n)` without checking whether `n` is an integer.
+
+**Root Issue:** When `n = 1/2` (from `sqrt(sin(x)**2)`), the reduction identities should NOT be applied because `sqrt(x**2) ≠ x` in general; it equals `Abs(x)`.
+
+**Required Fix:** Add an `is_integer` check on the exponent before applying power reduction identities. Only proceed with reductions if the exponent is an integer (which includes negative integers and zero).

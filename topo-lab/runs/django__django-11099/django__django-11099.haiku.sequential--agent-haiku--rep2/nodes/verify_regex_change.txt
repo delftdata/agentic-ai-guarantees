@@ -1,0 +1,50 @@
+# Analysis of Username Validator Regex Changes
+
+## Current State Verification
+
+Examining the provided content of `django/contrib/auth/validators.py`:
+
+### ASCIIUsernameValidator
+- **Current regex pattern**: `r'\A[\w.@+-]+\Z'`
+- **Status**: ✓ CORRECT - Uses `\A` and `\Z` anchors
+
+### UnicodeUsernameValidator
+- **Current regex pattern**: `r'\A[\w.@+-]+\Z'`
+- **Status**: ✓ CORRECT - Uses `\A` and `\Z` anchors
+
+## Pattern Analysis
+
+Both validators have been correctly updated from the problematic patterns:
+- **Old pattern** (problematic): `r'^[\w.@+-]+$'`
+- **New pattern** (correct): `r'\A[\w.@+-]+\Z'`
+
+### Anchor Behavior Comparison
+
+| Anchor | Behavior | Trailing Newline Match |
+|--------|----------|------------------------|
+| `^` and `$` | Anchors at line boundaries | YES - `$` matches before `\n` |
+| `\A` and `\Z` | Absolute string boundaries | NO - `\Z` does not match before `\n` |
+
+## Security Impact Verification
+
+The change successfully addresses the reported vulnerability:
+
+**Before fix (vulnerable)**:
+- Username `"john\n"` would match `r'^[\w.@+-]+$'` → ACCEPTED (incorrect)
+- Reason: `$` matches at the position before the trailing newline
+
+**After fix (secure)**:
+- Username `"john\n"` will NOT match `r'\A[\w.@+-]+\Z'` → REJECTED (correct)
+- Reason: `\Z` only matches at absolute end of string, not before newlines
+
+## Validation Rules Preserved
+
+Both validators maintain their intended behavior for valid usernames:
+- Accepts alphanumeric characters (via `\w`)
+- Accepts special characters: `.`, `@`, `+`, `-`
+- Requires at least one character (via `+` quantifier)
+- Rejects all other characters including whitespace, newlines, and control characters
+
+## Conclusion
+
+✓ **VERIFIED**: Both `ASCIIUsernameValidator` and `UnicodeUsernameValidator` have been correctly updated to use `\A` and `\Z` anchors instead of `^` and `$`. The fix properly eliminates the security vulnerability that allowed trailing newlines in usernames while preserving all legitimate username validation behavior.

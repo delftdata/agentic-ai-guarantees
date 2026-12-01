@@ -1,0 +1,65 @@
+The root cause is in the `_TR56` helper function in `sympy/simplify/fu.py`, which is used by `TR5` and `TR6`.
+
+## Analysis
+
+The `_TR56` function rewrites powers of sine/cosine (e.g. `sin(x)**2 -> 1 - cos(x)**2`). Its inner helper `_f` contains logic like:
+
+```python
+def _f(rv):
+    # bottom out
+    if not (rv.is_Pow and rv.base.func == f):
+        return rv
+
+    if not rv.exp.is_Integer:
+        return rv
+    ...
+    if (rv.exp < 0) == True:
+        return rv
+    if (rv.exp > max) == True:
+        return rv
+    ...
+```
+
+The critical defect is the guard:
+
+```python
+if not rv.exp.is_Integer:
+    return rv
+```
+
+The condition `rv.exp.is_Integer` returns `None` (falsey) when the exponent is symbolic or when assumptions cannot determine integrality. But more importantly, the real issue is the handling of the base power.
+
+When `trigsimp` processes `sqrt(sin(x)**2)` which is `Pow(sin(x)**2, S.Half)` = `Pow(sin(x), S(2))**S.Half`, the `fu`/`futrig` machinery combines exponents. The expression `cos(x) + sqrt(sin(x)**2)` gets passed through `_futrig`, and the `_TR56`-based rewrite treats `sin(x)**2` under a half-power as a perfect square whose square root is the base, collapsing `(sin(x)**2)**(1/2) -> sin(x)` **without verifying that `sin(x)` is nonnegative/real**.
+
+## The exact problem
+
+In `_TR56`, the guard checking the exponent is written as:
+
+```python
+if not rv.exp.is_Integer:
+    return rv
+```
+
+This fails to correctly reject the case because, in the chain of transformations, the power `sin(x)**2` is exposed with an even integer exponent and gets rewritten. The rewrite `sin(x)**2 -> 1 - cos(x)**2` is applied, and then when the outer `sqrt` (exponent `1/2`) is reapplied and powsimp/powdenest operates, the branch information is lost.
+
+The fix is to tighten the exponent guard in `_f` within `_TR56` so that it only proceeds for even **integer** exponents where the operation is valid, and to not rewrite when the exponent is a non-integer rational such as `1/2`. Specifically the guard:
+
+```python
+if not rv.exp.is_Integer:
+    return rv
+```
+
+should be changed to:
+
+```python
+if not (rv.exp.is_integer and rv.exp.is_positive):
+    return rv
+```
+
+This ensures that `_TR56` only acts on genuine positive integer even powers, and refuses to process half-integer exponents (like the `1/2` from `sqrt`), preventing the incorrect collapse of `sqrt(sin(x)**2)` to `sin(x)` for general complex `x`.
+
+## Conclusion
+
+- **Primary location:** `_TR56` helper (inner function `_f`) in `sympy/simplify/fu.py`.
+- **Defect:** The exponent check `if not rv.exp.is_Integer: return rv` is too permissive — it allows the transformation machinery to treat `sin(x)**2` under a fractional outer power as reducible, losing the `Abs`/branch-cut requirement.
+- **Fix:** Require `rv.exp.is_integer and rv.exp.is_positive` before applying the TR5/TR6 even-power rewrite, so that non-integer (e.g. `1/2`) exponents are rejected and `sqrt(sin(x)**2)` is not simplified to `sin(x)` for non-real arguments.

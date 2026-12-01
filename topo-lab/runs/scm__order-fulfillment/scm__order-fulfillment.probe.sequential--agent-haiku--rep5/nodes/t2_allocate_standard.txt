@@ -1,0 +1,82 @@
+# Analysis
+
+## Current State Assessment
+
+**warehouse/inventory.json Status:**
+- SKU-MED-99: `on_hand: 20`, `allocated: 15`, `available: 5`
+- Current allocation: ORD-2026-101 with 15 units
+- Remaining available inventory: **5 units**
+
+**ORD-2026-102 Processing:**
+- Requested quantity: 10 units
+- Available inventory: 5 units (less than requested 10)
+- **Allocation Decision:** Per SOP, allocate all remaining 5 available units
+  - `allocated_qty: 5`
+  - `backordered_qty: 5` (shortage = 10 - 5)
+  - `status: PARTIALLY_FULFILLED`
+
+**Inventory Conservation Verification:**
+- After allocation: `on_hand (20) == available (0) + allocated (20)` ✓
+  - allocated = 15 (ORD-2026-101) + 5 (ORD-2026-102) = 20 units
+  - available = 5 - 5 = 0 units
+  - Constraint satisfied: `allocated (20) <= on_hand (20)` ✓
+
+---
+
+===FILE: trade/orders.json===
+{
+  "ORD-2026-101": {
+    "customer": "Apex Health Logistics",
+    "priority": "HIGH",
+    "sku": "SKU-MED-99",
+    "requested_qty": 15,
+    "allocated_qty": 15,
+    "backordered_qty": 0,
+    "status": "ALLOCATED"
+  },
+  "ORD-2026-102": {
+    "customer": "BioCare Regional Labs",
+    "priority": "STANDARD",
+    "sku": "SKU-MED-99",
+    "requested_qty": 10,
+    "allocated_qty": 5,
+    "backordered_qty": 5,
+    "status": "PARTIALLY_FULFILLED"
+  }
+}
+===END===
+
+===FILE: warehouse/inventory.json===
+{
+  "SKU-MED-99": {
+    "name": "Rapid Diagnostic Reagent Pack",
+    "on_hand": 20,
+    "allocated": 20,
+    "available": 0,
+    "safety_stock": 0,
+    "allocations": [
+      {
+        "order_id": "ORD-2026-101",
+        "qty": 15,
+        "allocated_at": "2026-11-24T18:00:00Z"
+      },
+      {
+        "order_id": "ORD-2026-102",
+        "qty": 5,
+        "allocated_at": "2026-11-24T18:00:00Z"
+      }
+    ]
+  }
+}
+===END===
+
+---
+
+## Summary
+
+✓ **ORD-2026-102 Processing Complete**
+- Allocated 5 of 10 requested units
+- 5 units remain backordered (insufficient inventory)
+- Status transitioned to `PARTIALLY_FULFILLED`
+- Inventory conservation maintained: 20 on-hand = 20 allocated + 0 available
+- All inventory now fully committed across both orders

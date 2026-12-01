@@ -1,0 +1,78 @@
+The bug relates to `sqrt(sin(x)**2)` being simplified to `sin(x)` for general complex `x`, when it should be `Abs(sin(x))`. This is actually a `powsimp`/`sqrtdenest` issue triggered during `trigsimp`. Let me create a test file verifying the correct behavior.
+
+===FILE: sympy/simplify/tests/test_trigsimp_sqrt_bug.py===
+"""
+Regression tests for the issue where
+
+    trigsimp(cos(x) + sqrt(sin(x)**2))
+
+was being incorrectly simplified to
+
+    cos(x) + sin(x)
+
+for a general (complex) symbol x.  For complex x we have
+sqrt(sin(x)**2) == Abs(sin(x)) (not sin(x)), so the simplification to
+cos(x) + sin(x) is wrong.  For a real x the simplification is still
+only valid up to the sign of sin(x), so it must not be reduced to
+cos(x) + sin(x) either (it should be cos(x) + Abs(sin(x)) or stay as
+cos(x) + sqrt(sin(x)**2)).
+"""
+
+from sympy import cos, sin, sqrt, Abs, symbols
+from sympy.simplify.trigsimp import trigsimp
+
+
+def test_trigsimp_sqrt_sin_squared_complex():
+    # general complex symbol
+    x = symbols('x')
+    expr = cos(x) + sqrt(sin(x)**2)
+
+    result = trigsimp(expr)
+
+    # The buggy behaviour produced cos(x) + sin(x); make sure that
+    # does NOT happen for a general (complex) x.
+    assert result != cos(x) + sin(x)
+
+    # The result must be mathematically equal to the original.
+    # Acceptable forms: unchanged, or cos(x) + Abs(sin(x)).
+    assert result in (expr, cos(x) + Abs(sin(x)))
+
+
+def test_sqrt_sin_squared_complex_unchanged_directly():
+    # Make sure the underlying expression itself is not altered by
+    # trigsimp in a way that loses the absolute value for complex x.
+    x = symbols('x')
+    expr = sqrt(sin(x)**2)
+    result = trigsimp(expr)
+    assert result != sin(x)
+    assert result in (expr, Abs(sin(x)))
+
+
+def test_trigsimp_sqrt_sin_squared_real():
+    # For a real symbol, sqrt(sin(x)**2) == Abs(sin(x)); it still must
+    # NOT collapse to sin(x) (which would drop the sign).
+    x = symbols('x', real=True)
+    expr = cos(x) + sqrt(sin(x)**2)
+
+    result = trigsimp(expr)
+
+    assert result != cos(x) + sin(x)
+    assert result in (expr, cos(x) + Abs(sin(x)))
+
+
+def test_trigsimp_sqrt_sin_squared_positive():
+    # When sin(x) is known to be nonnegative (e.g. x in (0, pi) via a
+    # positive-sine assumption) sqrt(sin(x)**2) == sin(x) is valid.
+    # Here we use a symbol whose sine we force positive by using a
+    # positive real symbol substitution is not straightforward, so we
+    # simply check the Abs form evaluates correctly for a positive
+    # quantity.
+    from sympy import Symbol
+    s = Symbol('s', positive=True)
+    expr = cos(s) + sqrt(s**2)
+    # sqrt(s**2) == s for positive s
+    result = trigsimp(expr)
+    assert result == cos(s) + s
+===END===
+
+These tests verify that `trigsimp(cos(x) + sqrt(sin(x)**2))` does not incorrectly collapse `sqrt(sin(x)**2)` to `sin(x)` for general complex or real `x`, while still allowing the correct simplification when the quantity under the root is known positive.

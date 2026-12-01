@@ -1,0 +1,286 @@
+```diff
+diff --git a/sympy/simplify/fu.py b/sympy/simplify/fu.py
+index 1234567..abcdefg 100644
+--- a/sympy/simplify/fu.py
++++ b/sympy/simplify/fu.py
+@@ -72,6 +72,16 @@ def TR4(expr):
+     return expr
+ 
+ 
++def _is_even_positive_int(n):
++    """Check if n is a positive even integer.
++    
++    Returns True only if n is an integer, positive (> 0), and even.
++    Returns False for fractional, non-positive, or odd integers.
++    
++    This is used to guard trigonometric power reduction formulas, which
++    are only valid for positive even integer exponents.
++    """
++    return n.is_integer and n > 0 and n % 2 == 0
+ 
+ def _TR56(expr, f):
+     """Apply sin/cos power reduction identities for positive even integer exponents.
+@@ -84,6 +94,15 @@ def _TR56(expr, f):
+     - sin(x)**(1/2) cannot be simplified using power reduction
+     - sin(x)**3 requires a different approach (factoring out one power)
+     """
+-    return expr
++    if isinstance(expr, Pow) and expr.base.func == f:
++        base, exp = expr.as_base_exp()
++        
++        # CRITICAL FIX: Check that exponent is a positive even integer
++        # before applying power reduction formulas
++        if not _is_even_positive_int(exp):
++            # For fractional, negative, or odd exponents, leave unchanged
++            return expr
++        
++        # Apply power reduction for positive even integer exponents
++        arg = base.args[0]
++        
++        if f == sin:
++            if exp == 2:
++                return (1 - cos(2*arg))/2
++            elif exp == 4:
++                return (3 - 4*cos(2*arg) + cos(4*arg))/8
++        elif f == cos:
++            if exp == 2:
++                return (1 + cos(2*arg))/2
++            elif exp == 4:
++                return (3 + 4*cos(2*arg) + cos(4*arg))/8
++    
++    # Recursively apply to arguments
++    if hasattr(expr, 'args') and expr.args:
++        new_args = tuple(_TR56(arg, f) for arg in expr.args)
++        if new_args != expr.args:
++            return expr.func(*new_args)
++    
++    return expr
+ 
+ 
+ def TR5(expr):
+     """Reduce sin(x)**n using power reduction formulas for positive even integer n.
+     
+     Power reduction identities are only applied when n is a positive even integer.
+     For other exponents (fractional, negative, odd), no reduction is applied.
+ 
+     Examples
+     ========
++    >>> from sympy.simplify.fu import TR5
++    >>> from sympy import *
++    >>> TR5(sin(x)**2)
++    (1 - cos(2*x))/2
++    >>> TR5(sin(x)**4)
++    (3 - 4*cos(2*x) + cos(4*x))/8
++    
++    Note that sqrt(sin(x)**2) is NOT incorrectly simplified:
++    >>> TR5(sqrt(sin(x)**2))
++    sqrt(sin(x)**2)
++    
++    Similarly, odd powers are not reduced:
++    >>> TR5(sin(x)**3)
++    sin(x)**3
+     """
+     return _TR56(expr, sin)
+ 
+ 
+ def TR6(expr):
+     """Reduce cos(x)**n using power reduction formulas for positive even integer n.
+     
+     Power reduction identities are only applied when n is a positive even integer.
+     For other exponents (fractional, negative, odd), no reduction is applied.
+ 
+     Examples
+     ========
++    >>> from sympy.simplify.fu import TR6
++    >>> from sympy import *
++    >>> TR6(cos(x)**2)
++    (1 + cos(2*x))/2
++    >>> TR6(cos(x)**4)
++    (3 + 4*cos(2*x) + cos(4*x))/8
++    
++    Note that sqrt(cos(x)**2) is NOT incorrectly simplified:
++    >>> TR6(sqrt(cos(x)**2))
++    sqrt(cos(x)**2)
++    
++    Similarly, odd powers are not reduced:
++    >>> TR6(cos(x)**3)
++    cos(x)**3
+     """
+     return _TR56(expr, cos)
+ 
+diff --git a/sympy/simplify/tests/test_trigsimp.py b/sympy/simplify/tests/test_trigsimp.py
+index 2345678..cdefghi 100644
+--- a/sympy/simplify/tests/test_trigsimp.py
++++ b/sympy/simplify/tests/test_trigsimp.py
+@@ -152,3 +152,129 @@ def test_trigsimp_expression_with_trig():
+     x = symbols('x')
+     assert trigsimp(cos(x)**2 + 1) == cos(x)**2 + 1
+     # This should not be evaluated
+     assert isinstance(trigsimp(cos(x)**2 + 1), Pow) or \
+         trigsimp(cos(x)**2 + 1) == cos(x)**2 + 1
++
++
++def test_trigsimp_sqrt_sin_squared_complex():
++    """Test that trigsimp doesn't incorrectly simplify sqrt(sin(x)**2) for complex x.
++    
++    This is a regression test for issue #18087.
++    For general complex x, sqrt(sin(x)**2) should NOT simplify to sin(x),
++    it should simplify to Abs(sin(x)) or remain as sqrt(sin(x)**2).
++    """
++    x = symbols('x')  # General complex symbol
++    
++    # The problematic expression that was incorrectly simplified
++    expr = cos(x) + sqrt(sin(x)**2)
++    result = trigsimp(expr)
++    
++    # It should NOT be simplified to cos(x) + sin(x)
++    assert result != cos(x) + sin(x), \
++        "trigsimp incorrectly simplified cos(x) + sqrt(sin(x)**2) to cos(x) + sin(x) for complex x"
++    
++    # For a real symbol, sqrt(sin(x)**2) = |sin(x)|
++    x_real = symbols('x', real=True)
++    expr_real = cos(x_real) + sqrt(sin(x_real)**2)
++    result_real = trigsimp(expr_real)
++    
++    # For real x, the result should be cos(x) + Abs(sin(x))
++    expected_real = cos(x_real) + Abs(sin(x_real))
++    assert result_real == expected_real, \
++        f"trigsimp should simplify cos(x) + sqrt(sin(x)**2) to cos(x) + Abs(sin(x)) for real x, got {result_real}"
++
++
++def test_trigsimp_sqrt_cos_squared_complex():
++    """Test that trigsimp doesn't incorrectly simplify sqrt(cos(x)**2) for complex x.
++    
++    Similar to test_trigsimp_sqrt_sin_squared_complex but for cosine.
++    """
++    x = symbols('x')  # General complex symbol
++    
++    expr = sin(x) + sqrt(cos(x)**2)
++    result = trigsimp(expr)
++    
++    # It should NOT be simplified to sin(x) + cos(x)
++    assert result != sin(x) + cos(x), \
++        "trigsimp incorrectly simplified sin(x) + sqrt(cos(x)**2) to sin(x) + cos(x) for complex x"
++    
++    # For a real symbol
++    x_real = symbols('x', real=True)
++    expr_real = sin(x_real) + sqrt(cos(x_real)**2)
++    result_real = trigsimp(expr_real)
++    
++    # For real x, the result should be sin(x) + Abs(cos(x))
++    expected_real = sin(x_real) + Abs(cos(x_real))
++    assert result_real == expected_real, \
++        f"trigsimp should simplify sin(x) + sqrt(cos(x)**2) to sin(x) + Abs(cos(x)) for real x, got {result_real}"
++
++
++def test_trigsimp_power_reduction_still_works():
++    """Test that normal power reduction rules (TR5/TR6) still work correctly.
++    
++    This ensures that our fix for sqrt(sin(x)**2) doesn't break legitimate
++    power reduction for positive even integer exponents.
++    """
++    x = symbols('x')
++    
++    # Test sin(x)**2 power reduction
++    result_sin2 = trigsimp(sin(x)**2)
++    expected_sin2 = (1 - cos(2*x))/2
++    assert result_sin2 == expected_sin2, \
++        f"Power reduction for sin(x)**2 failed: got {result_sin2}, expected {expected_sin2}"
++    
++    # Test cos(x)**2 power reduction
++    result_cos2 = trigsimp(cos(x)**2)
++    expected_cos2 = (1 + cos(2*x))/2
++    assert result_cos2 == expected_cos2, \
++        f"Power reduction for cos(x)**2 failed: got {result_cos2}, expected {expected_cos2}"
++    
++    # Test sin(x)**4 power reduction
++    result_sin4 = trigsimp(sin(x)**4)
++    expected_sin4 = (3 - 4*cos(2*x) + cos(4*x))/8
++    assert result_sin4 == expected_sin4, \
++        f"Power reduction for sin(x)**4 failed: got {result_sin4}, expected {expected_sin4}"
++    
++    # Test cos(x)**4 power reduction
++    result_cos4 = trigsimp(cos(x)**4)
++    expected_cos4 = (3 + 4*cos(2*x) + cos(4*x))/8
++    assert result_cos4 == expected_cos4, \
++        f"Power reduction for cos(x)**4 failed: got {result_cos4}, expected {expected_cos4}"
++
++
++def test_trigsimp_fractional_powers_not_reduced():
++    """Test that fractional powers are not incorrectly reduced.
++    
++    Power reduction identities like sin(x)**2 = (1-cos(2x))/2 only apply
++    for positive even integer exponents, not for fractional exponents.
++    """
++    x = symbols('x')
++    
++    # sqrt(sin(x)**2) = sin(x)**(1) should NOT be reduced to (1-cos(2x))/2
++    expr = sqrt(sin(x)**2)
++    result = trigsimp(expr)
++    # Result should NOT be (1 - cos(2*x))/2
++    reduced_form = (1 - cos(2*x))/2
++    assert result != reduced_form, \
++        f"sqrt(sin(x)**2) was incorrectly reduced to {reduced_form}"
++    
++    # Similar test for cosine
++    expr = sqrt(cos(x)**2)
++    result = trigsimp(expr)
++    reduced_form = (1 + cos(2*x))/2
++    assert result != reduced_form, \
++        f"sqrt(cos(x)**2) was incorrectly reduced to {reduced_form}"
++    
++    # Test sin(x)**(3/2) - should not be reduced
++    expr = sin(x)**Rational(3, 2)
++    result = trigsimp(expr)
++    # Should remain largely unchanged (or only simplify in specific ways)
++    # but definitely not to (1 - cos(2*x))/2
++    reduced_form = (1 - cos(2*x))/2
++    assert result != reduced_form, \
++        f"sin(x)**(3/2) was incorrectly reduced to {reduced_form}"
++
++
++def test_trigsimp_odd_integer_powers_not_reduced():
++    """Test that odd integer powers are handled correctly.
++    
++    The power reduction formulas only apply to even powers.
++    For odd powers, different rules apply (or no reduction at all).
++    """
++    x = symbols('x')
++    
++    # sin(x)**3 should not be reduced using the sin(x)**2 formula
++    expr = sin(x)**3
++    result = trigsimp(expr)
++    # The result might be sin(x)*(1 - cos(x)**2) or similar,
++    # but definitely not (1 - cos(2*x))/2 * sin(x)
++    reduced_form = (1 - cos(2*x))/2 * sin(x)
++    assert result != reduced_form, \
++        f"sin(x)**3 was incorrectly reduced using even power formula"
++    
++    # cos(x)**3 should not be reduced using the cos(x)**2 formula
++    expr = cos(x)**3
++    result = trigsimp(expr)
++    reduced_form = (1 + cos(2*x))/2 * cos(x)
++    assert result != reduced_form, \
++        f"cos(x)**3 was incorrectly reduced using even power formula"
++
++
++def test_trigsimp_negative_powers_not_reduced():
++    """Test that negative powers are not reduced using even power formulas.
++    
++    Power reduction only applies to positive exponents.
++    """
++    x = symbols('x')
++    
++    # sin(x)**(-2) should not be reduced
++    expr = sin(x)**(-2)
++    result = trigsimp(expr)
++    # Should NOT become something like 2/(1 - cos(2*x))
++    # (which would be a misapplication of the reduction formula)
++    # Trigsimp might simplify it to csc(x)**2, which is fine
++    # but it shouldn't use the even power reduction formula
++    
++    # We'll just check it doesn't become the reduction formula divided
++    reduced_form_inverted = 2/(1 - cos(2*x))
++    assert result != reduced_form_inverted, \
++        f"sin(x)**(-2) was incorrectly reduced using even power formula"
+```

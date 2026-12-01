@@ -1,0 +1,68 @@
+## Analysis of UsernameValidator Regex Trailing Newline Bug
+
+### Problem Identification
+
+Both `ASCIIUsernameValidator` and `UnicodeUsernameValidator` in `django/contrib/auth/validators.py` use the identical regex pattern:
+
+```python
+regex = r'^[\w.@+-]+$'
+```
+
+### Root Cause
+
+In Python's `re` module, the `$` anchor does not strictly match only the end of the string. By default, `$` matches:
+1. At the very end of the string, AND
+2. Just before a trailing newline (`\n`) at the end of the string.
+
+This means a username such as `"validname\n"` will **pass** validation because the `$` anchor matches at the position immediately before the final `\n`. The `^` anchor has a similar (though less impactful here) quirk when `re.MULTILINE` is active, but the primary issue is the trailing newline accepted by `$`.
+
+### The Fix
+
+Replace the `^` and `$` anchors with `\A` and `\Z`:
+
+```python
+regex = r'\A[\w.@+-]+\Z'
+```
+
+- `\A` matches **only** at the absolute start of the string (never after a newline).
+- `\Z` matches **only** at the absolute end of the string — crucially, it does **not** match before a trailing newline.
+
+With this change, `"validname\n"` is correctly rejected because `\Z` requires the match to end exactly at the string terminus, and the trailing `\n` is not part of the allowed character class `[\w.@+-]`.
+
+### Scope of Change
+
+The fix must be applied to **both** validator classes:
+1. `ASCIIUsernameValidator` (uses `flags = re.ASCII`)
+2. `UnicodeUsernameValidator` (uses `flags = 0`)
+
+The character class `[\w.@+-]` and the `flags` attributes remain unchanged; only the anchors are modified.
+
+### Deliverable Diff
+
+```diff
+--- a/django/contrib/auth/validators.py
++++ b/django/contrib/auth/validators.py
+@@ -7,7 +7,7 @@ from django.utils.translation import gettext_lazy as _
+ 
+ @deconstructible
+ class ASCIIUsernameValidator(validators.RegexValidator):
+-    regex = r'^[\w.@+-]+$'
++    regex = r'\A[\w.@+-]+\Z'
+     message = _(
+         'Enter a valid username. This value may contain only English letters, '
+         'numbers, and @/./+/-/_ characters.'
+@@ -17,7 +17,7 @@ class ASCIIUsernameValidator(validators.RegexValidator):
+ 
+ @deconstructible
+ class UnicodeUsernameValidator(validators.RegexValidator):
+-    regex = r'^[\w.@+-]+$'
++    regex = r'\A[\w.@+-]+\Z'
+     message = _(
+         'Enter a valid username. This value may contain only letters, '
+         'numbers, and @/./+/-/_ characters.'
+```
+
+### Additional Considerations
+
+- Because these validators are decorated with `@deconstructible`, changing the `regex` attribute changes how they are serialized in migrations. A new auth migration (e.g., `0012_alter_user_username_max_length` style, next after `0011_update_proxy_permissions.py`) may be warranted to keep migration state consistent, though the deconstructed form of a `RegexValidator` subclass typically references the class path rather than the inline regex, limiting migration impact.
+- Tests in `tests/auth_tests/test_validators.py` should be updated to assert that usernames ending in a newline (e.g., `'trailingnewline\n'`) are now rejected by both validators.

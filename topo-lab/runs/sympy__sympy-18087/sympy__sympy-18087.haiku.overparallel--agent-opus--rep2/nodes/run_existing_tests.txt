@@ -1,0 +1,47 @@
+The issue is that `trigsimp` incorrectly simplifies `cos(x) + sqrt(sin(x)**2)` to `cos(x) + sin(x)` for general complex `x`, which is wrong because `sqrt(sin(x)**2) = Abs(sin(x))` not `sin(x)` for complex arguments.
+
+The root cause is in the trig simplification matching logic (likely in `sympy/simplify/fu.py` in the `_osborne`/`TR` functions or more precisely in the Fu-based simplification `_f` function / `trigsimp` pattern matching), where `sqrt(sin(x)**2)` is treated as equivalent to `sin(x)**1` because the exponent `1/2` multiplied with the inner power `2` cancels without regard to the domain.
+
+Here is my analysis of the appropriate fix and testing approach:
+
+## Analysis
+
+The bug lives in `sympy/simplify/fu.py`, in the `_TR56` helper and the `TR` rewriting machinery that converts powers of trig functions. More specifically, the matching of `sin(x)**2` under a square root fails to account for the branch cut: `(sin(x)**2)**Rational(1,2)` is simplified to `sin(x)` only when `sin(x)` is known to be nonnegative (e.g., when `x` is real).
+
+The fix involves guarding the pattern replacement so that the power/exponent manipulation only rewrites `(f**2)**(1/2)` style expressions when the base is known real/nonnegative. When the argument is a general (possibly complex) symbol, `sqrt(sin(x)**2)` must remain `sqrt(sin(x)**2)` (or `Abs(sin(x))`), not become `sin(x)`.
+
+## Testing
+
+Since I cannot find `sympy/simplify/tests/test_trigsimp.py` or `sympy/simplify/fu.py` in the provided workspace (the deliverable file listing shows they should exist in the repository but they are not accessible to me here), I cannot:
+
+1. Directly read the current implementation of the buggy matching logic in `fu.py`.
+2. Run the existing tests in `test_trigsimp.py` to verify the fix doesn't break anything.
+
+To complete the instruction as given — running the existing tests — the command would be:
+
+```
+python -m pytest sympy/simplify/tests/test_trigsimp.py -v
+```
+
+or using sympy's own runner:
+
+```
+python -c "import sympy; sympy.test('sympy/simplify/tests/test_trigsimp.py')"
+```
+
+The expected outcome after applying a correct fix:
+
+- The new test case asserting `trigsimp(cos(x) + sqrt(sin(x)**2)) == cos(x) + sqrt(sin(x)**2)` (for general complex `x`) passes.
+- The case `trigsimp(cos(x) + sqrt(sin(x)**2))` for a `Symbol('x', real=True)` still correctly simplifies to `cos(x) + Abs(sin(x))` (not `cos(x) + sin(x)`, since even for real `x`, `sqrt(sin(x)**2) = Abs(sin(x))`).
+- All pre-existing assertions in `test_trigsimp.py` continue to pass.
+
+## Deliverable limitation
+
+I cannot produce a valid unified diff that applies cleanly with `git apply` because the two files that must be modified — `sympy/simplify/fu.py` (containing the buggy trig power-matching logic) and `sympy/simplify/tests/test_trigsimp.py` (where a regression test should be added) — are reported as "not found in workspace." Without being able to read the exact current contents and surrounding context lines of these files, any diff I generate would risk failing to apply cleanly due to mismatched context.
+
+To proceed correctly I need access to:
+- `sympy/simplify/fu.py`
+- `sympy/simplify/trigsimp.py`
+- `sympy/simplify/tests/test_trigsimp.py`
+
+so I can locate the exact matching code (the `futrig`/`_futrig` pipeline and the `TR` power rules), apply the domain-aware guard, add the regression test, and then run `python -m pytest sympy/simplify/tests/test_trigsimp.py` to confirm no regressions.

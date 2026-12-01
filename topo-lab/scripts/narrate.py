@@ -23,7 +23,8 @@ def wave_of(trace):
 
 
 def narrate(run_name: str) -> str:
-    trace = json.loads((RUNS / run_name / "trace.json")
+    run_dir = next(RUNS.glob(f"*/{run_name}"), RUNS / run_name)
+    trace = json.loads((run_dir / "trace.json")
                        .read_text(encoding="utf-8"))
     waves = wave_of(trace)
     nodes = {n["node"]: n for n in trace["nodes"]}

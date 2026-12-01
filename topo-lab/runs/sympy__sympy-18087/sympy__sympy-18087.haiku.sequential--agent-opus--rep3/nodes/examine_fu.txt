@@ -1,0 +1,59 @@
+The file `sympy/simplify/fu.py` wasn't found in the workspace, so I can't read it directly. However, based on the problem statement and my understanding of SymPy's trigonometric simplification machinery, here is my analysis of where the bug likely originates.
+
+## Analysis
+
+The problem: `trigsimp(cos(x) + sqrt(sin(x)**2))` incorrectly returns `cos(x) + sin(x)` for general complex `x`, which is wrong because `sqrt(sin(x)**2) = Abs(sin(x))` only equals `sin(x)` when `sin(x)` is non-negative (true for real `x` in appropriate ranges, but not for general complex `x`).
+
+### Likely root cause
+
+The issue is almost certainly **not** primarily in `fu.py`'s trig transformations, but in the `_osborne`/`_eval_power` or pattern-matching logic that treats `sqrt(sin(x)**2)` as `sin(x)`. The key suspects are:
+
+1. **`TR` transformation functions in `fu.py`** — Functions like `TR5`, `TR6`, `TR7`, `TR8`, etc., operate on powers of sin/cos. In particular, transformations that use pattern matching on `sin(x)**2`/`cos(x)**2` can incorrectly match inside `(sin(x)**2)**Rational(1,2)`.
+
+2. **The `_futrig` / `futrig` driver and `bottom_up` traversal** — When `sqrt(sin(x)**2)` is represented as `Pow(Pow(sin(x), 2), Rational(1,2))`, the simplification may collapse the nested powers.
+
+3. **The actual culprit (most probable):** In `sympy/simplify/trigsimp.py`, the `trigsimp` function calls out to `fu` and to `_match_div_rewrite` / `__trigsimp`. But the real power-collapse `(sin(x)**2)**(1/2) -> sin(x)` typically happens because of a pattern like matching `a**(2*e)` and rewriting to `(a**2)**e` or vice versa without checking the domain/assumptions.
+
+### Where to look specifically in `fu.py`
+
+In `fu.py`, the suspect is the function that builds and applies `_TR56` (the helper shared by `TR5` and `TR6`), which rewrites powers of `sin`/`cos`. Its logic:
+
+```python
+def _TR56(rv, f, g, h, max, pow):
+    def _f(rv):
+        # make sure we are dealing with a Pow of a trig function f
+        if not (rv.is_Pow and rv.base.func == f):
+            return rv
+        if (rv.exp < 0) == True:
+            return rv
+        if (rv.exp > max) == True:
+            return rv
+        if rv.exp == 2:
+            return h(g(rv.base.args[0])**2)
+        else:
+            ...
+            e = rv.exp//2  # <-- integer division
+            ...
+```
+
+The critical bug: `rv.exp//2` and the check `if rv.exp == 2` do not account for **fractional** exponents resulting from the nested `sqrt`. When `rv = (sin(x)**2)**(1/2)`, `rv.base` is `sin(x)**2`, `rv.exp` is `1/2`. This isn't directly a `Pow` of `sin`, so `_TR56` should skip it — but the issue is the automatic flattening of `Pow(Pow(sin(x),2), 1/2)` into `Pow(sin(x), 1)` via `Pow._eval_power` when `sin(x)` is wrongly assumed real/nonnegative, or when `bottom_up` evaluation re-creates the power.
+
+### The real fix location
+
+The correct fix (which SymPy ultimately applied) is in **`fu.py`'s `_TR56`** and the guard conditions. The condition checking the exponent must require it to be an **integer** before applying the half-angle power reductions:
+
+```python
+if not (rv.exp.is_integer and rv.base.func == f):
+    return rv
+```
+
+Adding `rv.exp.is_integer` ensures that fractional exponents like `1/2` (from `sqrt`) are not treated as even/odd integer powers that can be reduced. Without this check, `rv.exp == 2` style comparisons and `rv.exp//2` operations misbehave for `sqrt`-type exponents, leading to the invalid `sqrt(sin(x)**2) -> sin(x)` collapse.
+
+### Summary
+
+- **File to fix:** `sympy/simplify/fu.py`
+- **Function:** `_TR56` (helper for `TR5` and `TR6`)
+- **Problem:** The exponent check does not ensure the exponent is an integer, so `(sin(x)**2)**(1/2)` gets erroneously simplified as if `sqrt(sin(x)**2) == sin(x)`, dropping the needed `Abs`.
+- **Fix:** Add `rv.exp.is_integer` (and ensure the base is the expected trig function) to the guard so non-integer exponents are left untouched.
+
+Since the file itself wasn't provided in the workspace, I cannot produce an exact unified diff with correct line context. To generate a cleanly-applying patch, I would need the actual contents of `sympy/simplify/fu.py`.

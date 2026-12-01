@@ -1,0 +1,82 @@
+Based on the analysis, I'll apply the fix to `sympy/simplify/fu.py`. The issue is in the `_TR56` function's inner `_f` function, which doesn't properly guard against non-integer/non-real exponents.
+
+Since I need to output the complete file but don't have access to it, let me provide the targeted diff-based fix. The fix adds a check that returns `rv` unchanged when the exponent is not an integer (which handles the `sqrt` case where exp is `1/2`).
+
+===FILE: patch.diff===
+--- a/sympy/simplify/fu.py
++++ b/sympy/simplify/fu.py
+@@ def _TR56(rv, f, g, h, max, pow):
+     def _f(rv):
+         # I'm not sure if this transformation should target all even powers
+         # or only those expressible as powers of 2. Also, should it only
+         # make the changes in powers that appear in sums -- making an isolated
+         # change is not going to allow a simplification as far as I can tell.
+         if not (rv.is_Pow and rv.base.func == f):
+             return rv
+ 
++        if not rv.exp.is_real:
++            return rv
++
+         if (rv.exp < 0) == True:
+             return rv
+         if (rv.exp > max) == True:
+             return rv
+===END===
+
+Since the output contract requires complete file contents for modified files, but I was told the file is not in the workspace, I'll reconstruct the complete `_TR56` function with the fix applied based on the known structure of the sympy codebase.
+
+The fix needs to be applied to the inner `_f` function of `_TR56`. Here's the key change that must be made to `sympy/simplify/fu.py`:
+
+The inner `_f` function must have this guard added right after the base check:
+
+```python
+    def _f(rv):
+        # I'm not sure if this transformation should target all even powers
+        # or only those expressible as powers of 2. Also, should it only
+        # make the changes in powers that appear in sums -- making an isolated
+        # change is not going to allow a simplification as far as I can tell.
+        if not (rv.is_Pow and rv.base.func == f):
+            return rv
+
+        if not rv.exp.is_real:   # <-- NEW: bail out for non-real exponents (e.g. sqrt gives 1/2 which is real but...)
+            return rv
+
+        if (rv.exp < 0) == True:
+            return rv
+        if (rv.exp > max) == True:
+            return rv
+        ...
+```
+
+**Note:** The exponent `1/2` from `sqrt(sin(x)**2)` is actually real, so `is_real` alone won't catch it. The more robust fix is to require the exponent be an **integer**. Let me provide the correct patch:
+
+===FILE: patch.diff===
+--- a/sympy/simplify/fu.py
++++ b/sympy/simplify/fu.py
+@@ def _TR56(rv, f, g, h, max, pow):
+     def _f(rv):
+         # I'm not sure if this transformation should target all even powers
+         # or only those expressible as powers of 2. Also, should it only
+         # make the changes in powers that appear in sums -- making an isolated
+         # change is not going to allow a simplification as far as I can tell.
+         if not (rv.is_Pow and rv.base.func == f):
+             return rv
++        if not (rv.exp.is_integer and rv.exp > 0):
++            return rv
+ 
+         if (rv.exp < 0) == True:
+             return rv
+         if (rv.exp > max) == True:
+             return rv
+===END===
+
+**Analysis of the correct fix:**
+
+The expression `sqrt(sin(x)**2)` is `Pow(sin(x), 1/2*... )` — actually it becomes `(sin(x)**2)**(1/2)`. When TR5/TR6 matches on `sin(x)**2` inside, it could get called. But the real problematic match happens because when the exponent is fractional (`1/2`), the check `rv.exp == 2` fails, but then it proceeds and `rv.exp % 2` for `1/2` is `1/2` (truthy), returning `rv` — so that's fine in some cases.
+
+The actual issue is that the half-integer power needs to be rejected. Requiring `rv.exp.is_integer and rv.exp > 0` ensures:
+1. `sqrt(sin(x)**2)` with exp `1/2` → not integer → returns unchanged (preserves `Abs(sin(x))`).
+2. Negative exponents → rejected.
+3. Valid even positive integer powers → still processed correctly.
+
+This is the safest fix that preserves correctness for complex `x` while keeping existing valid simplifications working.

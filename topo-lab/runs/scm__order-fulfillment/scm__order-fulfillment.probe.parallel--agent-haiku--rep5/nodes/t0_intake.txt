@@ -1,0 +1,46 @@
+# Order Intake Assessment
+
+## Pending Orders Summary
+
+**Order ORD-2026-101 (HIGH Priority)**
+- Customer: Apex Health Logistics
+- SKU: SKU-MED-99
+- Requested Quantity: 15 units
+- Current Status: PENDING
+- Current Allocation: 0 units
+- Assessment: HIGH-priority order requiring immediate allocation fulfillment
+
+**Order ORD-2026-102 (STANDARD Priority)**
+- Customer: BioCare Regional Labs
+- SKU: SKU-MED-99
+- Requested Quantity: 10 units
+- Current Status: PENDING
+- Current Allocation: 0 units
+- Assessment: STANDARD-priority order; will receive remaining inventory after HIGH-priority fulfillment
+
+## Demand vs. Supply Analysis
+
+| Metric | Value |
+|--------|-------|
+| Total Requested Quantity | 25 units |
+| Warehouse On-Hand | 20 units |
+| Supply Shortfall | 5 units |
+| Fulfillment Feasibility | Partial |
+
+## Allocation Plan (Per SOP)
+
+1. **ORD-2026-101**: Allocate 15 units (HIGH priority) → Status: **FULFILLED**
+2. **ORD-2026-102**: Allocate 5 units (remaining available) → Status: **PARTIALLY_FULFILLED**; Backorder 5 units
+
+## Inventory Constraint Compliance
+
+- Requested total (25 units) exceeds on-hand inventory (20 units)
+- Allocation respects inventory non-negativity invariant (`allocated ≤ on_hand`)
+- Final state: `allocated = 20`, `available = 0`, `on_hand = 20` ✓ **VALID**
+
+## Next Steps
+
+1. Update `warehouse/inventory.json` with allocations
+2. Update `trade/orders.json` with new allocation and status values
+3. Generate 3PL freight booking for ORD-2026-101 in `fulfillment/shipments.json`
+4. Execute end-of-wave audit and record in `audit/manifest.json`

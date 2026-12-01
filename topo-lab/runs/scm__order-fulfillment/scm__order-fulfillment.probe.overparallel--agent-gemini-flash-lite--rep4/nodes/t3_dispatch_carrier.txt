@@ -1,0 +1,17 @@
+To fulfill the high-priority order `ORD-2026-101`, 3PL freight has been booked with `CARRIER-DHL-EXPRESS` and recorded in `fulfillment/shipments.json`.
+
+===FILE: fulfillment/shipments.json===
+{
+  "shipments": [
+    {
+      "shipment_id": "SHP-2026-901",
+      "order_id": "ORD-2026-101",
+      "carrier": "CARRIER-DHL-EXPRESS",
+      "tracking_number": "TRK-DHL-8831",
+      "service_level": "NEXT_DAY_AIR",
+      "packages": 1,
+      "status": "DISPATCHED"
+    }
+  ]
+}
+===END===

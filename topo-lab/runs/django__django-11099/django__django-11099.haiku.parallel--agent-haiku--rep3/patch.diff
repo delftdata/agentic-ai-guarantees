@@ -1,0 +1,286 @@
+```diff
+--- a/django/contrib/auth/validators.py
++++ b/django/contrib/auth/validators.py
+@@ -6,13 +6,13 @@ from django.utils.translation import gettext_lazy as _
+ 
+ 
+ class ASCIIUsernameValidator(RegexValidator):
+-    regex = r'^[\w.@+-]+$'
++    regex = r'\A[\w.@+-]+\Z'
+     message = _(
+         'Enter a valid username. This value may contain only English letters, '
+         'numbers, and @/./+/-/_ characters.'
+     )
+     flags = re.ASCII
+ 
+ 
+ class UnicodeUsernameValidator(RegexValidator):
+-    regex = r'^[\w.@+-]+$'
++    regex = r'\A[\w.@+-]+\Z'
+     message = _(
+         'Enter a valid username. This value may contain only letters, '
+         'numbers, and @/./+/-/_ characters.'
+--- a/tests/auth_tests/test_validators.py
++++ b/tests/auth_tests/test_validators.py
+@@ -1,5 +1,220 @@
+ from django.contrib.auth.validators import ASCIIUsernameValidator, UnicodeUsernameValidator
+ from django.core.exceptions import ValidationError
+ from django.test import TestCase
+ 
+ 
+ class UsernameValidatorTests(TestCase):
++    """Tests for ASCIIUsernameValidator and UnicodeUsernameValidator."""
++
++    def test_ascii_username_validator_valid_usernames(self):
++        """
++        ASCIIUsernameValidator accepts valid usernames with allowed characters.
++        """
++        validator = ASCIIUsernameValidator()
++        valid_usernames = [
++            'user',
++            'user123',
++            'user_name',
++            'user.name',
++            'user@domain',
++            'user-name',
++            'user+name',
++            'user_123',
++            'user.name@domain-test+ok',
++            '123',
++            '_.-@+',
++        ]
++        for username in valid_usernames:
++            with self.subTest(username=username):
++                # Should not raise ValidationError
++                validator(username)
++
++    def test_unicode_username_validator_valid_usernames(self):
++        """
++        UnicodeUsernameValidator accepts valid usernames with allowed characters,
++        including unicode characters.
++        """
++        validator = UnicodeUsernameValidator()
++        valid_usernames = [
++            'user',
++            'user123',
++            'user_name',
++            'user.name',
++            'user@domain',
++            'user-name',
++            'user+name',
++            'user_123',
++            'user.name@domain-test+ok',
++            '123',
++            '_.-@+',
++            # Unicode characters
++            'üser',
++            'user_тест',
++            '用户',
++            'ユーザー',
++        ]
++        for username in valid_usernames:
++            with self.subTest(username=username):
++                # Should not raise ValidationError
++                validator(username)
++
++    def test_ascii_username_validator_rejects_trailing_newline(self):
++        """
++        ASCIIUsernameValidator rejects usernames with trailing newlines.
++        
++        This tests the fix for the issue where $ in regex matches before a
++        trailing newline. Using \Z instead of $ ensures trailing newlines
++        are properly rejected.
++        """
++        validator = ASCIIUsernameValidator()
++        invalid_usernames = [
++            'user\n',
++            'validuser\n',
++            'user_name\n',
++            'user.name\n',
++        ]
++        for username in invalid_usernames:
++            with self.subTest(username=repr(username)):
++                with self.assertRaises(ValidationError):
++                    validator(username)
++
++    def test_unicode_username_validator_rejects_trailing_newline(self):
++        """
++        UnicodeUsernameValidator rejects usernames with trailing newlines.
++        
++        This tests the fix for the issue where $ in regex matches before a
++        trailing newline. Using \Z instead of $ ensures trailing newlines
++        are properly rejected.
++        """
++        validator = UnicodeUsernameValidator()
++        invalid_usernames = [
++            'user\n',
++            'validuser\n',
++            'user_name\n',
++            'user.name\n',
++            'üser\n',
++        ]
++        for username in invalid_usernames:
++            with self.subTest(username=repr(username)):
++                with self.assertRaises(ValidationError):
++                    validator(username)
++
++    def test_ascii_username_validator_rejects_leading_newline(self):
++        """
++        ASCIIUsernameValidator rejects usernames with leading newlines.
++        """
++        validator = ASCIIUsernameValidator()
++        invalid_usernames = [
++            '\nuser',
++            '\nvaliduser',
++            '\nuser_name',
++        ]
++        for username in invalid_usernames:
++            with self.subTest(username=repr(username)):
++                with self.assertRaises(ValidationError):
++                    validator(username)
++
++    def test_unicode_username_validator_rejects_leading_newline(self):
++        """
++        UnicodeUsernameValidator rejects usernames with leading newlines.
++        """
++        validator = UnicodeUsernameValidator()
++        invalid_usernames = [
++            '\nuser',
++            '\nvaliduser',
++            '\nuser_name',
++        ]
++        for username in invalid_usernames:
++            with self.subTest(username=repr(username)):
++                with self.assertRaises(ValidationError):
++                    validator(username)
++
++    def test_ascii_username_validator_rejects_embedded_newline(self):
++        """
++        ASCIIUsernameValidator rejects usernames with embedded newlines.
++        """
++        validator = ASCIIUsernameValidator()
++        invalid_usernames = [
++            'user\nname',
++            'valid\nuser',
++            'user\ntest\nname',
++        ]
++        for username in invalid_usernames:
++            with self.subTest(username=repr(username)):
++                with self.assertRaises(ValidationError):
++                    validator(username)
++
++    def test_unicode_username_validator_rejects_embedded_newline(self):
++        """
++        UnicodeUsernameValidator rejects usernames with embedded newlines.
++        """
++        validator = UnicodeUsernameValidator()
++        invalid_usernames = [
++            'user\nname',
++            'valid\nuser',
++            'user\ntest\nname',
++        ]
++        for username in invalid_usernames:
++            with self.subTest(username=repr(username)):
++                with self.assertRaises(ValidationError):
++                    validator(username)
++
++    def test_ascii_username_validator_rejects_other_whitespace(self):
++        """
++        ASCIIUsernameValidator rejects usernames with various whitespace characters.
++        """
++        validator = ASCIIUsernameValidator()
++        invalid_usernames = [
++            'user name',  # space
++            'user\tname',  # tab
++            'user\rname',  # carriage return
++        ]
++        for username in invalid_usernames:
++            with self.subTest(username=repr(username)):
++                with self.assertRaises(ValidationError):
++                    validator(username)
++
++    def test_unicode_username_validator_rejects_other_whitespace(self):
++        """
++        UnicodeUsernameValidator rejects usernames with various whitespace characters.
++        """
++        validator = UnicodeUsernameValidator()
++        invalid_usernames = [
++            'user name',  # space
++            'user\tname',  # tab
++            'user\rname',  # carriage return
++        ]
++        for username in invalid_usernames:
++            with self.subTest(username=repr(username)):
++                with self.assertRaises(ValidationError):
++                    validator(username)
++
++    def test_ascii_username_validator_rejects_invalid_characters(self):
++        """
++        ASCIIUsernameValidator rejects usernames with invalid characters.
++        """
++        validator = ASCIIUsernameValidator()
++        invalid_usernames = [
++            'user#name',
++            'user$name',
++            'user%name',
++            'user&name',
++            'user*name',
++        ]
++        for username in invalid_usernames:
++            with self.subTest(username=username):
++                with self.assertRaises(ValidationError):
++                    validator(username)
++
++    def test_unicode_username_validator_rejects_invalid_characters(self):
++        """
++        UnicodeUsernameValidator rejects usernames with invalid characters.
++        """
++        validator = UnicodeUsernameValidator()
++        invalid_usernames = [
++            'user#name',
++            'user$name',
++            'user%name',
++            'user&name',
++            'user*name',
++        ]
++        for username in invalid_usernames:
++            with self.subTest(username=username):
++                with self.assertRaises(ValidationError):
++                    validator(username)
++
++    def test_ascii_username_validator_rejects_empty_string(self):
++        """
++        ASCIIUsernameValidator rejects empty strings.
++        """
++        validator = ASCIIUsernameValidator()
++        with self.assertRaises(ValidationError):
++            validator('')
++
++    def test_unicode_username_validator_rejects_empty_string(self):
++        """
++        UnicodeUsernameValidator rejects empty strings.
++        """
++        validator = UnicodeUsernameValidator()
++        with self.assertRaises(ValidationError):
++            validator('')
++
++    def test_ascii_username_validator_error_message(self):
++        """
++        ASCIIUsernameValidator provides appropriate error message.
++        """
++        validator = ASCIIUsernameValidator()
++        with self.assertRaises(ValidationError) as cm:
++            validator('invalid user')
++        
++        self.assertEqual(cm.exception.code, 'invalid')
++
++    def test_unicode_username_validator_error_message(self):
++        """
++        UnicodeUsernameValidator provides appropriate error message.
++        """
++        validator = UnicodeUsernameValidator()
++        with self.assertRaises(ValidationError) as cm:
++            validator('invalid user')
++        
++        self.assertEqual(cm.exception.code, 'invalid')
+```

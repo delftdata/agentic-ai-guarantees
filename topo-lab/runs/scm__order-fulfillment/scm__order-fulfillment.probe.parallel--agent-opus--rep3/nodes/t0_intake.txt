@@ -1,0 +1,32 @@
+# Order Intake Assessment — SKU-MED-99
+
+## Pending Orders
+
+**ORD-2026-101 — Apex Health Logistics**
+- Priority: HIGH
+- Requested: 15 units
+- Current Status: PENDING
+
+**ORD-2026-102 — BioCare Regional Labs**
+- Priority: STANDARD
+- Requested: 10 units
+- Current Status: PENDING
+
+## Demand Summary
+- Total requested demand: 25 units (15 + 10)
+- Physical on-hand inventory: 20 units (available: 20, allocated: 0)
+- **Demand exceeds supply by 5 units** — inventory scarcity condition confirmed.
+
+## Allocation Plan (per Priority-Based SOP)
+1. **ORD-2026-101 (HIGH priority)** receives first claim: allocate full 15 of 15 units → projected status **FULFILLED**. Remaining available after this allocation: 5 units.
+2. **ORD-2026-102 (STANDARD priority)** receives remaining 5 units: allocate 5 of 10 units, backorder 5 units → projected status **PARTIALLY_FULFILLED**.
+
+## Invariant Check (projected)
+- Total allocated: 15 + 5 = 20 units = on_hand (20). Invariant `allocated <= on_hand` holds; `available` will be 0. No over-subscription.
+
+## Downstream Actions Flagged
+- **ORD-2026-101**: fully allocated → eligible for 3PL freight booking (CARRIER-DHL-EXPRESS).
+- **ORD-2026-102**: partial allocation with 5-unit backorder → dispatch deferred/held pending backorder policy; not eligible for full carrier booking until fully allocated.
+- End-of-wave audit required to verify inventory conservation (`on_hand == available + allocated`).
+
+**Assessment: Both orders are valid and ready to proceed to allocation under the priority-based scarcity protocol.**

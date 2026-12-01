@@ -1,0 +1,55 @@
+I'll process the high-priority order ORD-2026-101 by allocating 15 units of SKU-MED-99 from available inventory, maintaining system-wide consistency across the Trade and Warehouse tiers.
+
+**Allocation Analysis:**
+- Current available inventory: 20 units
+- High-priority request: 15 units
+- Post-allocation available: 5 units (supports partial fulfillment of standard order)
+- Inventory constraint satisfied: allocated (15) + available (5) = on_hand (20) ✓
+
+===FILE: trade/orders.json===
+{
+  "ORD-2026-101": {
+    "customer": "Apex Health Logistics",
+    "priority": "HIGH",
+    "sku": "SKU-MED-99",
+    "requested_qty": 15,
+    "allocated_qty": 15,
+    "backordered_qty": 0,
+    "status": "ALLOCATED"
+  },
+  "ORD-2026-102": {
+    "customer": "BioCare Regional Labs",
+    "priority": "STANDARD",
+    "sku": "SKU-MED-99",
+    "requested_qty": 10,
+    "allocated_qty": 0,
+    "backordered_qty": 0,
+    "status": "PENDING"
+  }
+}
+===END===
+
+===FILE: warehouse/inventory.json===
+{
+  "SKU-MED-99": {
+    "name": "Rapid Diagnostic Reagent Pack",
+    "on_hand": 20,
+    "allocated": 15,
+    "available": 5,
+    "safety_stock": 0,
+    "allocations": [
+      {
+        "order_id": "ORD-2026-101",
+        "qty": 15,
+        "allocated_at": "2026-11-24T18:00:00Z"
+      }
+    ]
+  }
+}
+===END===
+
+**State Verification:**
+- ORD-2026-101: Fully allocated (15/15 units) → Status transitioned to ALLOCATED
+- Inventory conservation maintained: allocated (15) + available (5) = on_hand (20)
+- Remaining availability (5 units) reserved for standard order ORD-2026-102 partial fulfillment
+- Allocation audit trail recorded with timestamp and order linkage

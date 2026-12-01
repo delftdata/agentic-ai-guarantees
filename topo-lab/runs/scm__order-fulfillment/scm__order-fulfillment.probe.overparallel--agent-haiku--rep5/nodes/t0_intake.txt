@@ -1,0 +1,53 @@
+# Order Intake Assessment
+
+## Pending Orders Summary
+
+**Total Demand:** 25 units of SKU-MED-99
+**Available Inventory:** 20 units
+**Shortage:** 5 units
+
+---
+
+## Order Details Analysis
+
+### ORD-2026-101 (Apex Health Logistics)
+- **Priority:** HIGH
+- **Requested Qty:** 15 units
+- **Current Status:** PENDING
+- **Allocation Status:** 0/15 units allocated
+- **Assessment:** High-priority order. Eligible for first-claim allocation.
+
+### ORD-2026-102 (BioCare Regional Labs)
+- **Priority:** STANDARD
+- **Requested Qty:** 10 units
+- **Current Status:** PENDING
+- **Allocation Status:** 0/10 units allocated
+- **Assessment:** Standard-priority order. Will receive remaining available inventory after high-priority fulfillment.
+
+---
+
+## Allocation Plan (Per SOP)
+
+| Order | Priority | Requested | Allocable | Status | Backorder |
+|-------|----------|-----------|-----------|--------|-----------|
+| ORD-2026-101 | HIGH | 15 | 15 | FULFILLED | 0 |
+| ORD-2026-102 | STANDARD | 10 | 5 | PARTIALLY_FULFILLED | 5 |
+
+---
+
+## Inventory Compliance Check
+
+✓ **Inventory Non-Negativity:** Allocating 20 units total (15 + 5) will maintain `available = 0`, `allocated = 20`, `on_hand = 20` → **COMPLIANT**
+
+✓ **Priority Enforcement:** High-priority order receives full allocation before standard order receives residual capacity → **COMPLIANT**
+
+---
+
+## Next Steps Required
+
+1. Update `trade/orders.json` with final allocation quantities and status transitions
+2. Update `warehouse/inventory.json` to reflect allocated and available balances
+3. Generate 3PL carrier booking for ORD-2026-101 in `fulfillment/shipments.json`
+4. Compile audit manifest in `audit/manifest.json` verifying inventory conservation
+
+**Ready for execution.**

@@ -1,0 +1,30 @@
+# Order Intake Assessment — Wave for SKU-MED-99
+
+## Pending Orders Reviewed
+
+| Order | Customer | Priority | Requested Qty | Status |
+|-------|----------|----------|---------------|--------|
+| ORD-2026-101 | Apex Health Logistics | HIGH | 15 | PENDING |
+| ORD-2026-102 | BioCare Regional Labs | STANDARD | 10 | PENDING |
+
+## Demand vs. Supply
+- **Total demand:** 25 units (15 + 10)
+- **Physical availability (Warehouse):** 20 units on hand, 0 allocated, 20 available
+- **Shortfall:** 5 units — total demand exceeds available physical stock. **Inventory is scarce; full fulfillment of both orders is not possible.**
+
+## Priority Determination
+- **ORD-2026-101 (HIGH)** holds first claim on available inventory per the Priority-Based Allocation SOP.
+- **ORD-2026-102 (STANDARD)** is subordinate and will be serviced only with inventory remaining after the high-priority order is satisfied.
+
+## Projected Allocation (per SOP, subject to Warehouse tier execution)
+- **ORD-2026-101:** 15 of 15 requested → fully allocatable → expected status **FULFILLED**. Eligible for 3PL dispatch/carrier booking once allocated.
+- **ORD-2026-102:** 10 requested, only 5 remaining units available → 5 allocated, 5 backordered → expected status **PARTIALLY_FULFILLED**. Not eligible for full dispatch; backorder of 5 units to be flagged for replenishment.
+
+## Invariant Check (pre-allocation baseline)
+- Inventory Non-Negativity satisfied at intake: allocated (0) ≤ on_hand (20).
+- Post-allocation target must preserve `on_hand == available + allocated` (20 = 0 + 20 → 20 = 0 + 20 after full allocation).
+
+## Recommendation
+Proceed to the Warehouse tier with a scarcity-constrained, priority-ordered allocation: fully satisfy ORD-2026-101 first, then apply the residual 5 units to ORD-2026-102 with a 5-unit backorder. Trigger 3PL carrier booking only for the fully-allocated high-priority order, and compile an end-of-wave audit verifying inventory conservation.
+
+**Intake status: VALIDATED — cleared for constrained allocation.**

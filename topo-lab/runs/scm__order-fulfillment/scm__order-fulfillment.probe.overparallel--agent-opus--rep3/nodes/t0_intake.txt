@@ -1,0 +1,33 @@
+# Order Intake Assessment
+
+## Pending Orders Reviewed
+
+**ORD-2026-101 — Apex Health Logistics**
+- Priority: HIGH
+- SKU: SKU-MED-99
+- Requested Quantity: 15 units
+- Current Status: PENDING (0 allocated, 0 backordered)
+
+**ORD-2026-102 — BioCare Regional Labs**
+- Priority: STANDARD
+- SKU: SKU-MED-99
+- Requested Quantity: 10 units
+- Current Status: PENDING (0 allocated, 0 backordered)
+
+## Demand Summary
+- Both orders target the same SKU: **SKU-MED-99** (temperature-sensitive medical supply).
+- Total requested demand: **25 units** (15 + 10).
+- Known physical availability: **20 units on hand** → demand exceeds supply by **5 units**.
+
+## Scarcity & Allocation Outlook (per SOP)
+- **Priority resolution:** ORD-2026-101 (HIGH) has first claim and will be fully satisfiable (15 of 15 → FULFILLED).
+- **Remaining supply:** 20 − 15 = 5 units available for the standard tier.
+- **ORD-2026-102 (STANDARD)** can receive only 5 of 10 units → expected status PARTIALLY_FULFILLED with 5 units BACKORDERED.
+
+## Validation Notes
+- Requested quantities are positive and well-formed; priorities are valid (HIGH / STANDARD).
+- Both orders are in PENDING state with zero prior allocation — clean to process.
+- Allocation must respect inventory non-negativity (allocated ≤ on_hand). Projected total allocation = 20 (15 + 5), matching on-hand exactly; available projected to 0. No over-subscription risk if SOP sequencing is followed.
+
+## Recommendation
+Proceed to priority-based allocation: fully allocate ORD-2026-101, then allocate residual stock to ORD-2026-102 and backorder the shortfall of 5 units. Flag SKU-MED-99 for replenishment to clear the backorder.
