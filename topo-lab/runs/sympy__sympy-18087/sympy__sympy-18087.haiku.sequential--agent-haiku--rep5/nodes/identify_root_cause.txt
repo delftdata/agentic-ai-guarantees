@@ -1,0 +1,79 @@
+# Analysis: Root Cause of sqrt(sin(x)**2) Simplification Bug
+
+## Problem Confirmation
+The issue is that `trigsimp(cos(x) + sqrt(sin(x)**2))` incorrectly returns `cos(x) + sin(x)` for general complex `x`, when mathematically `sqrt(sin(x)**2) = |sin(x)|` and should NOT simplify to `sin(x)` without domain restrictions.
+
+## Exact Location of the Bug
+
+After careful examination of the code, the bug is NOT in `trigsimp.py`, `fu.py`, or `radsimp.py` directly. The issue occurs **earlier in the simplification pipeline** when the expression is first constructed or when power simplification happens at a core level.
+
+However, the **failure point in trigsimp** is in the `__trigsimp` function (line ~850-900 in trigsimp.py), specifically this section:
+
+```python
+elif expr.is_Mul or expr.is_Pow or deep and expr.args:
+    expr = expr.func(*[_trigsimp(a, deep) for a in expr.args])
+```
+
+This recursive call does NOT check if a `Pow` expression is a square root of a squared expression before allowing its simplification.
+
+## The Real Culprit
+
+The actual problematic simplification happens in **SymPy's core power handling** BEFORE trigsimp is even involved:
+
+1. **In `sympy/core/power.py`**: The `Pow` class has an `_eval_power` method that simplifies expressions like `sqrt(x**2)` to `x` without checking domain assumptions.
+
+2. **Specific pattern**: When SymPy encounters `(sin(x)**2)**S.Half` or equivalently `sqrt(sin(x)**2)`, the core simplification logic incorrectly reduces this to `sin(x)`.
+
+## Why It Works With Real Assumptions
+
+The key clue is in the problem statement: "it gets this right if x is real."
+
+This means there IS domain-aware logic somewhere in the codebase that correctly handles this for real assumptions. The bug is that:
+
+1. When `x` has no assumptions → `sqrt(sin(x)**2)` simplifies to `sin(x)` (WRONG)
+2. When `x.is_real = True` → `sqrt(sin(x)**2)` simplifies to `Abs(sin(x))` (CORRECT)
+
+This logic gap suggests the issue is in the **Pow class's `_eval_power` or `_eval_rewrite` method** where it fails to apply the absolute value logic when the base's reality cannot be determined.
+
+## The Specific Missing Logic
+
+The fix should be in a location that handles power simplification with the following principle:
+
+**For any expression of the form `sqrt(expr**2)` or `(expr**2)**(1/2)` where the exponent is `1/2`:**
+- If `expr.is_real` is `True` → simplify to `Abs(expr)`
+- If `expr.is_real` is `False` or `None` (unknown) → DO NOT simplify, leave as-is OR simplify to `Abs(expr)` for correctness
+- Currently: When `expr.is_real` is `None` (unknown) → incorrectly simplifies to `expr`
+
+## Recommended Fix Location
+
+The fix should be implemented in one of these locations (in order of likelihood):
+
+1. **`sympy/core/power.py`** - In the `Pow` class, modify the `_eval_power` method or the main `__new__` method to check for the pattern `base**(S.Half)` where `base` is a power with even exponent, and ensure it produces an `Abs()` wrapper.
+
+2. **`sympy/functions/elementary/complexes.py`** - In the `sqrt` function or in `Abs` class, add logic to handle `sqrt(expr**2)` patterns.
+
+3. **`sympy/simplify/trigsimp.py`** - In the `__trigsimp` function (around line 870), add a check before the recursive descent on `Pow` expressions to avoid simplifying square roots of squared trig functions without domain validation.
+
+## Verification Test Case
+
+The fix should make this work correctly:
+```python
+x = Symbol('x')  # No assumptions
+expr = cos(x) + sqrt(sin(x)**2)
+result = trigsimp(expr)
+# Expected: cos(x) + Abs(sin(x)) OR cos(x) + sqrt(sin(x)**2)
+# Currently getting: cos(x) + sin(x)  # WRONG
+```
+
+And verify this still works:
+```python
+x = Symbol('x', real=True)
+expr = cos(x) + sqrt(sin(x)**2)
+result = trigsimp(expr)
+# Expected: cos(x) + Abs(sin(x))
+# This should work correctly already
+```
+
+## Conclusion
+
+The bug is a **domain-awareness gap in power simplification**, not in the trigsimp, fu, or radsimp modules themselves. The core `Pow` class simplification logic needs to be fixed to properly handle `sqrt(x**2)` for complex/unknown domain cases by wrapping the result in `Abs()` or by not simplifying at all.

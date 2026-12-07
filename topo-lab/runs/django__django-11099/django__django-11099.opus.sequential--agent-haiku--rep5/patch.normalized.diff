@@ -1,0 +1,94 @@
+--- a/django/contrib/auth/validators.py
++++ b/django/contrib/auth/validators.py
+@@ -6,13 +6,13 @@ from django.utils.translation import gettext_lazy as _
+ 
+ @deconstructible
+ class ASCIIUsernameValidator(validators.RegexValidator):
+-    regex = r'^[\w.@+-]+$'
++    regex = r'\A[\w.@+-]+\Z'
+     message = _(
+         'Enter a valid username. This value may contain only English letters, '
+         'numbers, and @/./+/-/_ characters.'
+     )
+     flags = re.ASCII
+ 
+ 
+ @deconstructible
+ class UnicodeUsernameValidator(validators.RegexValidator):
+-    regex = r'^[\w.@+-]+$'
++    regex = r'\A[\w.@+-]+\Z'
+     message = _(
+         'Enter a valid username. This value may contain only letters, '
+         'numbers, and @/./+/-/_ characters.'
+--- a/tests/auth_tests/test_validators.py
++++ b/tests/auth_tests/test_validators.py
+@@ -149,6 +149,66 @@ class UsernameValidatorsTests(SimpleTestCase):
+                 with self.assertRaises(ValidationError):
+                     v(invalid)
+ 
++    def test_unicode_validator_reject_trailing_newline(self):
++        """Test that UnicodeUsernameValidator rejects usernames with trailing newlines."""
++        v = validators.UnicodeUsernameValidator()
++        invalid_usernames_with_newlines = [
++            'trailingnewline\n',
++            'joe\n',
++            'René\n',
++            'أحمد\n',
++            'username\r\n',
++            'username\r',
++        ]
++        for invalid in invalid_usernames_with_newlines:
++            with self.subTest(invalid=invalid):
++                with self.assertRaises(ValidationError):
++                    v(invalid)
++
++    def test_unicode_validator_reject_leading_newline(self):
++        """Test that UnicodeUsernameValidator rejects usernames with leading newlines."""
++        v = validators.UnicodeUsernameValidator()
++        invalid_usernames_with_newlines = [
++            '\nleadingnewline',
++            '\njoe',
++            '\nRené',
++            '\r\nusername',
++        ]
++        for invalid in invalid_usernames_with_newlines:
++            with self.subTest(invalid=invalid):
++                with self.assertRaises(ValidationError):
++                    v(invalid)
++
+     def test_ascii_validator(self):
+         valid_usernames = ['glenn', 'GLEnN', 'jean-marc']
+         invalid_usernames = ["o'connell", 'Éric', 'jean marc', "أحمد"]
+@@ -160,3 +220,41 @@ class UsernameValidatorsTests(SimpleTestCase):
+             with self.subTest(invalid=invalid):
+                 with self.assertRaises(ValidationError):
+                     v(invalid)
++
++    def test_ascii_validator_reject_trailing_newline(self):
++        """Test that ASCIIUsernameValidator rejects usernames with trailing newlines."""
++        v = validators.ASCIIUsernameValidator()
++        invalid_usernames_with_newlines = [
++            'trailingnewline\n',
++            'glenn\n',
++            'jean-marc\n',
++            'username\r\n',
++            'username\r',
++        ]
++        for invalid in invalid_usernames_with_newlines:
++            with self.subTest(invalid=invalid):
++                with self.assertRaises(ValidationError):
++                    v(invalid)
++
++    def test_ascii_validator_reject_leading_newline(self):
++        """Test that ASCIIUsernameValidator rejects usernames with leading newlines."""
++        v = validators.ASCIIUsernameValidator()
++        invalid_usernames_with_newlines = [
++            '\nleadingnewline',
++            '\nglenn',
++            '\njean-marc',
++            '\r\nusername',
++        ]
++        for invalid in invalid_usernames_with_newlines:
++            with self.subTest(invalid=invalid):
++                with self.assertRaises(ValidationError):
++                    v(invalid)

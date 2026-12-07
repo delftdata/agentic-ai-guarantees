@@ -1,0 +1,66 @@
+Analysis of `django/contrib/auth/validators.py`:
+
+## Current Implementation
+
+The file defines two username validators, both subclassing `validators.RegexValidator`:
+
+### 1. `ASCIIUsernameValidator`
+- **regex:** `r'^[\w.@+-]+$'`
+- **flags:** `re.ASCII` — restricts `\w` to match only ASCII word characters (English letters, digits, underscore)
+- **message:** mentions "only English letters, numbers, and @/./+/-/_ characters."
+
+### 2. `UnicodeUsernameValidator`
+- **regex:** `r'^[\w.@+-]+$'`
+- **flags:** `0` — allows `\w` to match Unicode word characters (letters from any language, etc.)
+- **message:** mentions "only letters, numbers, and @/./+/-/_ characters."
+
+Both are decorated with `@deconstructible` (so they can be serialized in migrations).
+
+## The Regex Pattern Problem
+
+Both validators use the identical character-matching regex: `r'^[\w.@+-]+$'`
+
+- `^` anchors to the start of the string
+- `[\w.@+-]+` matches one or more of: word characters, dot, at-sign, plus, hyphen
+- `$` anchors to the end of the string
+
+**The bug:** In Python regular expressions, `$` matches both the end of the string *and* just before a trailing newline (`\n`) at the end of the string. This is a well-known quirk. As a result, a username like `"valid_name\n"` (ending with a newline) will incorrectly pass validation, because `$` matches the position right before the trailing `\n`.
+
+## The Fix
+
+The intended behavior is to allow *only* the specified characters and nothing else. To strictly anchor the pattern to the absolute start and end of the string (rejecting a trailing newline), the regex should use `\A` and `\Z` instead of `^` and `$`:
+
+- `\A` — matches only at the very start of the string (unaffected by newlines)
+- `\Z` — matches only at the very end of the string (does not match before a trailing newline)
+
+The corrected regex for both validators is:
+```
+r'\A[\w.@+-]+\Z'
+```
+
+Since both classes use the same regex string, the change needs to be applied in two places (one per class). The `flags`, `message`, and `@deconstructible` behavior remain unchanged.
+
+Here is the diff that resolves the issue:
+
+```diff
+--- a/django/contrib/auth/validators.py
++++ b/django/contrib/auth/validators.py
+@@ -7,7 +7,7 @@ from django.utils.translation import gettext_lazy as _
+ 
+ @deconstructible
+ class ASCIIUsernameValidator(validators.RegexValidator):
+-    regex = r'^[\w.@+-]+$'
++    regex = r'\A[\w.@+-]+\Z'
+     message = _(
+         'Enter a valid username. This value may contain only English letters, '
+         'numbers, and @/./+/-/_ characters.'
+@@ -17,7 +17,7 @@ class ASCIIUsernameValidator(validators.RegexValidator):
+ 
+ @deconstructible
+ class UnicodeUsernameValidator(validators.RegexValidator):
+-    regex = r'^[\w.@+-]+$'
++    regex = r'\A[\w.@+-]+\Z'
+     message = _(
+         'Enter a valid username. This value may contain only letters, '
+         'numbers, and @/./+/-/_ characters.'
+```

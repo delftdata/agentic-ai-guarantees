@@ -1,0 +1,16 @@
+diff --git a/sympy/simplify/fu.py b/sympy/simplify/fu.py
+index 612bc0bb69..a0ebe129da 100644
+--- a/sympy/simplify/fu.py
++++ b/sympy/simplify/fu.py
+@@ -503,6 +503,11 @@ def _f(rv):
+         if not rv.exp.is_real:
+             return rv
+ 
++        # CRITICAL FIX: Only apply power-reduction transformations for integer exponents
++        # This ensures sqrt(sin(x)**2) is not incorrectly rewritten to sqrt(1-cos(x)**2)
++        if not rv.exp.is_integer:
++            return rv
++
+         if (rv.exp < 0) == True:
+             return rv
+         if (rv.exp > max) == True:

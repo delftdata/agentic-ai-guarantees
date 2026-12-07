@@ -31,7 +31,7 @@ CELLS = [
     ("sympy__sympy-18087.opus.overparallel.json", "haiku"),
 ]
 
-REPS = ["rep2", "rep3"]
+REPS = ["rep4", "rep5"]
 
 env = os.environ.copy()
 if "ANTHROPIC_API_KEY" not in env or not env["ANTHROPIC_API_KEY"] or env["ANTHROPIC_API_KEY"].startswith("your_"):

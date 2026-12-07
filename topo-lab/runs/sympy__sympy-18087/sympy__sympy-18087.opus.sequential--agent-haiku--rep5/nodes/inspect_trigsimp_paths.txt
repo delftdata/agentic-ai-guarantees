@@ -1,0 +1,100 @@
+# Analysis of sqrt(sin(x)**2) Rewriting in trigsimp.py
+
+## Problem Summary
+The issue is that `trigsimp(cos(x) + sqrt(sin(x)**2))` incorrectly simplifies to `cos(x) + sin(x)` for general complex `x`, when it should recognize that `sqrt(sin(x)**2) = |sin(x)|` and not simplify further without additional assumptions.
+
+## Code Paths in trigsimp.py
+
+### 1. Main Entry Point: `trigsimp()` function (lines 393-444)
+This dispatches to different simplification methods based on the `method` parameter:
+- `'matching'`: calls `futrig()`
+- `'groebner'`: calls `groebnersimp()` which uses `trigsimp_groebner()`
+- `'combined'`: calls `futrig(groebnersimp()...)`
+- `'fu'`: calls `fu()` from `sympy/simplify/fu.py`
+- `'old'`: calls `trigsimp_old()`
+
+The default method is `'matching'`, which invokes `futrig()`.
+
+### 2. `futrig()` function (lines 835-865)
+**Lines 848-851**: This function uses `bottom_up()` to recursively apply `_futrig()` to all subexpressions:
+```python
+old = e
+e = bottom_up(e, lambda x: _futrig(x, **kwargs))
+```
+
+The `bottom_up()` traversal means every subexpression, including nested ones like `sqrt(sin(x)**2)`, gets passed through `_futrig()`.
+
+### 3. `_futrig()` function (lines 868-927)
+**Lines 882-927**: This is a critical function that constructs a transformation tree and applies it via the `greedy()` strategy. The tree includes:
+- `TR5`: "sin-pow -> cos_pow" (line 912)
+- `TR6`, `TR15`, `TR16`: power-related transformations (lines 913, 920-921)
+- `TR10`, `TR10i`: product-to-sum and sum-to-product identities (lines 909, 922)
+
+**Critical observation at line 877-878**: The function extracts trigonometric coefficients:
+```python
+if e.is_Mul:
+    coeff, e = e.as_independent(TrigonometricFunction)
+```
+
+This is where `sqrt(sin(x)**2)` could be problematic. The `sqrt()` part may be treated independently of `sin(x)**2`.
+
+### 4. `__trigsimp()` function (lines 711-824)
+**Lines 755-790**: This function also applies pattern matching via `matchers_division`, `matchers_identity`, and `artifacts` tuples. While primarily for the old algorithm, it could affect how nested expressions are simplified.
+
+**Lines 800-816** (try-except block): Attempts to rewrite expressions using `expr.rewrite(exp, deep=deep)` and factorization, which could affect power expressions.
+
+### 5. Pattern Matching Rules (`_trigpats()` function, lines 625-704)
+The `matchers_identity` tuple (lines 679-692) includes patterns like:
+```python
+(a*sin(b)**2, a - a*cos(b)**2),
+```
+
+These patterns operate on `sin(b)**2` terms but are designed for `sin(x)**2`, not `sqrt(sin(x)**2)`.
+
+## Potential Problem Areas in trigsimp.py
+
+### Issue 1: `_futrig()` - Power Handling (line 868-927)
+The transformation tree in `_futrig()` includes `TR5`, `TR6`, `TR15`, `TR16` which handle power expressions. These are defined in `fu.py`, but they are **applied directly within trigsimp.py's `_futrig()` function** without checking whether the expression involves absolute values or square roots of squared terms.
+
+**Key concern**: The `Lops` objective function (line 882) minimizes operation count, which could favor simplifying `sqrt(sin(x)**2)` to `sin(x)` even for complex arguments.
+
+### Issue 2: `bottom_up()` Traversal (line 849)
+The recursive application of `_futrig()` to all subexpressions means every component, including problematic ones like `sqrt(sin(x)**2)`, gets individually simplified without context about whether that simplification is mathematically valid.
+
+### Issue 3: `as_independent()` handling (line 877-878)
+When `sqrt(sin(x)**2)` is encountered:
+```python
+if e.is_Mul:
+    coeff, e = e.as_independent(TrigonometricFunction)
+```
+
+The `sqrt()` power may be separated from `sin(x)**2`, causing incomplete analysis.
+
+### Issue 4: Rewrite to exp (lines 800-816 in `__trigsimp()`)
+The fallback rewrite mechanism could convert `sqrt(sin(x)**2)` to exponential form, then back to trigonometric form without properly handling the absolute value semantics.
+
+## Functions Calling into fu.py
+
+The following functions in trigsimp.py import and use functions from `fu.py`:
+
+1. **`trigsimp()` (line 393)**: Calls `fu()` from `sympy/simplify/fu.py` (line 388)
+2. **`_futrig()` (line 868)**: Imports and uses multiple TR functions from `fu.py` (lines 870-879):
+   - `TR1, TR2, TR3, TR2i, TR10, L, TR10i, TR8, TR6, TR15, TR16, TR111, TR5, TRmorrie, TR11, TR14, TR22, TR12`
+3. **`futrig()` (line 835)**: Imports `hyper_as_trig` from `fu.py` (line 836)
+4. **`exptrigsimp()` (line 467)**: Imports `hyper_as_trig` and `TR2i` from `fu.py` (line 468)
+
+## Conclusion
+
+**The fix is NOT solely in fu.py.** The issue requires changes in **both** locations:
+
+1. **fu.py** (primary): The `TR5`, `TR6`, `TR15`, `TR16` transformation rules or the base transformation logic needs to handle the `sqrt(x**2)` → `|x|` case with proper assumption checking.
+
+2. **trigsimp.py** (secondary but important): 
+   - `_futrig()` function (lines 868-927) needs to either:
+     - Pass assumption context to the TR functions
+     - Add pre-processing logic to avoid simplifying `sqrt(sin(x)**2)` without real assumptions
+     - Add post-processing validation after transformation
+   - `bottom_up()` traversal strategy in `futrig()` (line 849) may need refinement to prevent inappropriate simplification of power expressions
+   - The `as_independent()` call in `_futrig()` (line 877-878) needs careful handling of power expressions
+
+**Most critical entry point**: The default `method='matching'` in `trigsimp()` routes through `futrig()` → `_futrig()` → TR functions from fu.py, making this the primary execution path for the bug.

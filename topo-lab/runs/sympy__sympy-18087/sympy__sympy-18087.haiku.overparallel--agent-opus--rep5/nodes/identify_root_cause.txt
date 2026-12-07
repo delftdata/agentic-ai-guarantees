@@ -1,0 +1,78 @@
+The issue is in `_TR56` in `sympy/simplify/fu.py`.
+
+## Analysis
+
+The culprit is the helper function `_TR56` (used by `TR5` and `TR6`), specifically its inner function `_f`. This function replaces powers of sin/cos like `f(x)**n` with `h(g(x)**2)` forms (e.g. `sin(x)**2 -> 1 - cos(x)**2`).
+
+Looking at the relevant check:
+
+```python
+def _f(rv):
+    if not (rv.is_Pow and rv.base.func == f):
+        return rv
+    if not rv.exp.is_real:
+        return rv
+
+    if (rv.exp < 0) == True:
+        return rv
+    if (rv.exp > max) == True:
+        return rv
+    if rv.exp == 2:
+        return h(g(rv.base.args[0])**2)
+    else:
+        if rv.exp == 4:
+            e = 2
+        elif not pow:
+            if rv.exp % 2:
+                return rv
+            e = rv.exp//2
+        ...
+        return h(g(rv.base.args[0])**2)**e
+```
+
+### The bug
+
+When simplifying `sqrt(sin(x)**2)` = `sin(x)**2 ... ` — actually when the overall expression is `(sin(x)**2)**(1/2)`, the trig machinery eventually produces/handles `sin(x)**2`, and the Fu rules transform `sin(x)**2 -> 1 - cos(x)**2`. More directly, the problem is that for a non-integer exponent like `1/2`, the condition at the top:
+
+```python
+if rv.exp % 2:
+    return rv
+```
+
+does not correctly guard against fractional exponents. For `rv.exp` being a half-integer such as `sin(x)` raised with exponents that allow `_TR56` to rewrite the squared base, `g(x)**2` is substituted where the original was something like `sqrt(sin(x)**2)`. The transformation implicitly assumes `sqrt(sin(x)**2) == sin(x)`, which is only valid for real `x` (where `sqrt(sin(x)**2) = |sin(x)|`), not for general complex `x`.
+
+The fundamental flaw: `_TR56` replaces `sin(x)**2` with `1 - cos(x)**2` **regardless of whether the exponent `2` is an isolated integer power or part of a larger fractional-power context** (such as under a square root). When a `Pow` like `(sin(x)**2)**S.Half` is traversed bottom-up, the inner `sin(x)**2` gets rewritten, and then combined; the end result incorrectly treats `sqrt(sin(x)**2)` as equivalent to `sin(x) = sqrt(1 - cos(x)**2)`-type manipulation, losing the absolute-value/branch information.
+
+The check that is missing is one verifying that the exponent is an **integer** (or that the base is non-negative) before performing the substitution. The guard `if rv.exp % 2: return rv` only protects against odd integer exponents but does nothing to reject non-integer exponents like `1/2`, because `(S.Half) % 2 = S.Half` which is truthy — but the earlier `if rv.exp == 2` and the `elif not pow` branches handle it incorrectly when the exponent interacts with an outer power during the bottom-up traversal.
+
+### The fix location
+
+The fix belongs in `_TR56._f` in `sympy/simplify/fu.py`: add an early return rejecting non-integer exponents (unless the base is known positive), e.g.:
+
+```python
+if not (rv.is_Pow and rv.base.func == f):
+    return rv
+if not rv.exp.is_real:
+    return rv
+if (rv.exp < 0) == True:
+    return rv
+if (rv.exp > max) == True:
+    return rv
+```
+
+should include a check such as:
+
+```python
+if not rv.exp.is_integer:
+    return rv
+```
+
+This ensures `sin(x)**2` is only rewritten to `1 - cos(x)**2` when the exponent is a genuine integer, so that `(sin(x)**2)**(1/2) = sqrt(sin(x)**2)` is left alone for general complex `x`, correctly preserving the `|sin(x)|` semantics instead of wrongly producing `sin(x)` (or `cos(x) + sin(x)` in the reported `cos(x) + sqrt(sin(x)**2)` example).
+
+### Why it "works" for real x
+
+When `x` is declared real, `sin(x)` is real but `sqrt(sin(x)**2)` is kept as `Abs(sin(x))`/`sqrt(sin(x)**2)` and the base positivity/assumptions differ, so the simplification path differs and does not collapse `sqrt(sin(x)**2)` to `sin(x)` — hence the asymmetry noted in the bug report.
+
+## Summary
+
+The exact offending code is the inner `_f` function of `_TR56` in `sympy/simplify/fu.py`, which rewrites `f(x)**2` to `h(g(x)**2)` (sin²→1−cos², cos²→1−sin²) based only on the exponent being even/positive and ≤ max, without ensuring the exponent is an integer. This allows a fractional outer power (`sqrt`) over the squared trig term to be simplified as though `sqrt(sin(x)**2) == sin(x)`.

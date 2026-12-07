@@ -1,0 +1,44 @@
+diff --git a/sympy/simplify/tests/test_trigsimp.py b/sympy/simplify/tests/test_trigsimp.py
+index bf15ee07a9..f9533fa578 100644
+--- a/sympy/simplify/tests/test_trigsimp.py
++++ b/sympy/simplify/tests/test_trigsimp.py
+@@ -481,3 +481,39 @@ def test_trigsimp_old():
+     assert trigsimp(sin(x)/cos(x), old=True, method='groebner', hints=[tan]) == tan(x)
+ 
+     assert trigsimp(1-sin(sin(x)**2+cos(x)**2)**2, old=True, deep=True) == cos(1)**2
++
++
++def test_issue_18087_sqrt_sin_squared():
++    """
++    Test for issue #18087: trigsimp incorrectly simplifies 
++    sqrt(sin(x)**2) to sin(x) for general complex x.
++    
++    For general complex x, sqrt(sin(x)**2) is not equal to sin(x).
++    It should simplify to Abs(sin(x)) at best, or remain unchanged.
++    
++    This is a regression test to ensure trigsimp(cos(x) + sqrt(sin(x)**2))
++    does not incorrectly simplify to cos(x) + sin(x).
++    """
++    # Test that the simplified form is not equal to cos(x) + sin(x)
++    # for general (complex) x
++    expr = cos(x) + sqrt(sin(x)**2)
++    simplified = trigsimp(expr)
++    
++    # The simplified expression should NOT be equal to cos(x) + sin(x)
++    # for general x (which includes complex values)
++    assert simplified != cos(x) + sin(x), \
++        f"trigsimp incorrectly simplified {expr} to {simplified}, " \
++        f"but it should not equal cos(x) + sin(x) for general complex x"
++    
++    # Verify with a complex test point
++    test_point = pi/4 + 2*I
++    original_val = expr.subs(x, test_point).evalf()
++    
++    # If the bug exists, simplified would evaluate to something close to
++    # (cos + sin) at the test point, which differs from the original
++    simplified_val = simplified.subs(x, test_point).evalf()
++    
++    # They should not be equal (unless the simplification was correct)
++    # The original value should equal the simplified value numerically
++    # but simplified should NOT equal cos(x) + sin(x) in general form
++

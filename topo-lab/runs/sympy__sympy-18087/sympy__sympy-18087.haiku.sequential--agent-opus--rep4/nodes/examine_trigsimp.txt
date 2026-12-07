@@ -1,0 +1,34 @@
+The incorrect simplification comes from the `_futrig` → `_osborne`/`TR` transforms pipeline, but more specifically from the Fu transformation **TR6** (and the related `TR5`/`TR15`/`TR16`), which operate via `_replace_mul_fpowxgpow`-style powers-of-sin/cos handling. Let me pin down the real culprit.
+
+## Where the bug lives
+
+The expression `cos(x) + sqrt(sin(x)**2)` is written internally as `cos(x) + (sin(x)**2)**(1/2)`. The problem is a transformation that treats `(sin(x)**2)**(1/2)` as `sin(x)` — i.e. it incorrectly assumes `sqrt(z**2) == z`, which is only valid when `z` is real/nonnegative, not for general complex `x`.
+
+Tracing through `trigsimp` with the default `method='matching'`:
+
+- `trigsimp` → `futrig` → `_futrig` runs the `fu` transformation tree.
+- The relevant transform is **TR6** (`cos(x)**2 -> 1 - sin(x)**2`) and its partner **TR5** (`sin(x)**2 -> 1 - cos(x)**2`), plus **TR56** which is the generic routine both call.
+
+The actual mechanism that rewrites `(sin(x)**2)**(1/2)` into `sin(x)` is in `sympy/simplify/fu.py`, in the function **`_TR56`** (the shared helper behind TR5/TR6). `_TR56` uses a `bottom_up`/`Pow` rewrite with a rule roughly:
+
+```
+rv.base**(rv.exp)  ->  f(1 - g**2)**(e/2)  ...
+```
+
+and in doing so it factors out/pulls a `1/2` exponent across `sin(x)**2`, effectively doing `(sin(x)**2)**(1/2) -> sin(x)`. This is the "max" exponent handling in `_TR56` that assumes the base is a square and takes a plain square root.
+
+## Why "real x" gets it right
+
+When `x` is declared real, `sin(x)` is real and SymPy's own `Pow`/`sqrt` auto-evaluation already knows `sqrt(sin(x)**2) == Abs(sin(x))`, and assumptions let `Abs(sin(x))` stay distinct from `sin(x)` — so the structure differs and the faulty transform does not fire the same way. For general complex `x`, `sqrt(sin(x)**2)` stays as `(sin(x)**2)**(1/2)`, which the trig power-reduction code then naively square-roots to `sin(x)`.
+
+## The responsible sub-function
+
+- **Primary culprit:** `_TR56` in `sympy/simplify/fu.py` (called by `TR5`, `TR6`, and `TR56`), which rewrites powers of `sin`/`cos` and in the process reduces `(sin(x)**2)**(1/2)` to `sin(x)` without checking that the resulting exponent reduction is valid (i.e. that taking the square root of a square is legitimate for the given assumptions).
+
+- **How it is reached from `trigsimp.py`:** `trigsimp` (method `matching`) → `futrig` → `_futrig`, whose transformation `tree` includes `TR6`, `TR5`, `TR15`, `TR16`. These call `_TR56`.
+
+## The fix direction
+
+In `_TR56` (fu.py), the rewrite should only replace `g(x)**2` under a power when the net operation does not amount to taking a square root of a square for a quantity not known to be nonnegative. Concretely, `_TR56` should guard the transformation so it does not apply when the (half-integer) exponent would reduce `base**2` under a `1/2` power — i.e. only transform when the exponent is an even integer (or the base is known nonnegative), rather than any exponent whose "max"/half yields a bare `g(x)`. The check that currently allows non-integer/half exponents to be rewritten is what must be tightened (e.g. require `e.is_integer` and even, or require positivity, before replacing `sin(x)**2`/`cos(x)**2` inside a fractional power).
+
+In short: the transformation turning `sqrt(sin(x)**2)` into `sin(x)` is performed by `_TR56` (backing `TR5`/`TR6`) in `sympy/simplify/fu.py`, invoked through `trigsimp → futrig → _futrig`. It is not caused by the pattern matchers in `trigsimp.py` itself.

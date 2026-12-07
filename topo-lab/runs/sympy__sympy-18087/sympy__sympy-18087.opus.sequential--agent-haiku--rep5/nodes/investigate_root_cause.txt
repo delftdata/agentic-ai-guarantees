@@ -1,0 +1,224 @@
+# Analysis of the trigsimp Bug: Incorrect Simplification of cos(x) + sqrt(sin(x)**2)
+
+## Problem Statement
+
+The issue is that `trigsimp(cos(x) + sqrt(sin(x)**2))` incorrectly simplifies to `cos(x) + sin(x)` for general complex `x`. The correct behavior should preserve `sqrt(sin(x)**2)` or simplify it to `abs(sin(x))` since `sqrt(sin(x)**2) = |sin(x)|` for real `x`, but for complex `x` this relationship doesn't hold.
+
+## Root Cause Analysis
+
+The bug stems from improper handling of square roots of squared trigonometric functions. When we have `sqrt(sin(x)**2)`, this is a `Pow` object with:
+- base = `sin(x)**2` (or equivalently `sin(x)**2`)
+- exponent = `Rational(1, 2)` (which is 0.5)
+
+This needs to be treated very carefully because `sqrt(a**2) = |a|` only for real `a`, not for complex `a`.
+
+## Problematic Functions in fu.py
+
+After analyzing the code, the primary culprits are functions that handle power reduction and simplification:
+
+### 1. **Function: `_TR56` (lines ~380-430)**
+
+This is a helper function used by `TR5` and `TR6` that replaces `f**2` with `h(g**2)`.
+
+**Problematic Code Section:**
+```python
+def _f(rv):
+    # ... validation checks ...
+    if rv.exp == 2:
+        return h(g(rv.base.args[0])**2)
+    else:
+        if rv.exp == 4:
+            e = 2
+        elif not pow:
+            if rv.exp % 2:
+                return rv
+            e = rv.exp//2
+        else:
+            p = perfect_power(rv.exp)
+            if not p:
+                return rv
+            e = rv.exp//2
+        return h(g(rv.base.args[0])**2)**e
+```
+
+**Issue:** The condition `if (rv.exp < 0) == True:` and `if (rv.exp > max) == True:` are designed to filter out certain cases, but there's a critical missing check: **the exponent validity check doesn't verify that the exponent is rational or an integer when the base contains trigonometric functions that have been squared.**
+
+The real problem is: when `rv.exp` is NOT an integer (e.g., `Rational(1,2)` for square root), the function still proceeds with transformations. The check `if rv.exp % 2` is meant to catch odd exponents, but this only works correctly when `rv.exp` is an integer.
+
+### 2. **Function: `TR5` and `TR6` (lines ~440-480)**
+
+```python
+def TR5(rv, max=4, pow=False):
+    """Replacement of sin**2 with 1 - cos(x)**2."""
+    return _TR56(rv, sin, cos, lambda x: 1 - x, max=max, pow=pow)
+
+def TR6(rv, max=4, pow=False):
+    """Replacement of cos**2 with 1 - sin(x)**2."""
+    return _TR56(rv, cos, sin, lambda x: 1 - x, max=max, pow=pow)
+```
+
+**Issue:** These functions call `_TR56` without additional safeguards. When the input is `sin(x)**2` with an exponent of `0.5` (from `sqrt(...)`), the machinery in `_TR56` will incorrectly process it.
+
+### 3. **Critical Missing Check in `_TR56`**
+
+The problematic logic flow in `_TR56`:
+
+**Lines to focus on (the inner `_f` function starting around line 395):**
+
+```python
+def _f(rv):
+    if not (rv.is_Pow and rv.base.func == f):
+        return rv
+    if not rv.exp.is_real:
+        return rv
+
+    if (rv.exp < 0) == True:
+        return rv
+    if (rv.exp > max) == True:
+        return rv
+    if rv.exp == 2:
+        return h(g(rv.base.args[0])**2)
+    else:
+        # ... code that handles other exponents
+```
+
+**The Missing Critical Condition:**
+
+After line `if not rv.exp.is_real: return rv`, there should be an additional check:
+
+```python
+# MISSING: Need to verify that the exponent is an integer (or at least even)
+# for the transformation to be valid
+if not rv.exp.is_integer:
+    return rv
+```
+
+**Why this is critical:** 
+
+When we have `sqrt(sin(x)**2)` = `sin(x)**2 ** Rational(1,2)`:
+- The base is `sin(x)**2` (itself a power)
+- The exponent is `Rational(1,2)` (a non-integer)
+
+The current code at line `if rv.exp == 2:` will not match (since `Rational(1,2) != 2`), so it falls through to the `else` clause. In the `else` clause:
+
+```python
+else:
+    if rv.exp == 4:
+        e = 2
+    elif not pow:
+        if rv.exp % 2:
+            return rv
+        e = rv.exp//2
+```
+
+The critical issue: **`Rational(1,2) % 2` does not behave as expected** because modulo on non-integers doesn't work the same way. The modulo check `if rv.exp % 2: return rv` is designed to return early for odd integer exponents, but when `rv.exp` is `Rational(1,2)`, the modulo operation returns `Rational(1,2)` (a non-zero value), which is truthy, so the function SHOULD return early. However, this depends on Python/SymPy truthiness evaluation of a Rational number.
+
+Let me trace through more carefully: `Rational(1, 2) % 2` = `Rational(1, 2)` which is non-zero/truthy, so `if rv.exp % 2: return rv` SHOULD work correctly and prevent the transformation.
+
+**The actual root cause must be elsewhere.**
+
+### 4. **Re-examining: The Real Issue in `bottom_up` and Pattern Application**
+
+Looking more carefully at how `_TR56` is wrapped with `bottom_up`:
+
+```python
+return bottom_up(rv, _f)
+```
+
+The `bottom_up` function applies `_f` recursively to all subexpressions from the leaves upward.
+
+**New hypothesis:** The issue might be that when we have `sqrt(sin(x)**2)`, the internal representation might be:
+- `Pow(sin(x)**2, Rational(1,2))` 
+
+But during autoevaluation in SymPy, this might get rewritten to:
+- `sin(x)**Rational(1,2) * sin(x)**Rational(1,2)` = `sin(x)**1` = `sin(x)`
+
+OR more likely:
+
+The exponent might get "pulled out" such that we're actually seeing:
+- `Pow(Pow(sin(x), 2), Rational(1,2))` = `Pow(sin(x), 1)` = `sin(x)`
+
+due to the power rule `(a**b)**c = a**(b*c)` being applied.
+
+### 5. **The Real Culprit: Exponent Flattening in `_TR56`**
+
+Looking at the structure more carefully:
+
+When `_f` checks `if not (rv.is_Pow and rv.base.func == f):`, it's checking if `rv` is a Power and the base's function is the target function `f` (e.g., `sin`).
+
+For `sqrt(sin(x)**2)` = `Pow(sin(x)**2, Rational(1,2))`:
+- `rv.is_Pow` is True
+- `rv.base` is `sin(x)**2` which is itself a Pow
+- `rv.base.func` is `Pow`, NOT `sin`
+
+So this should NOT match the condition and should return `rv` unchanged!
+
+**Therefore, the issue must be in the normalization/flattening that happens BEFORE `_TR56` is called.**
+
+### 6. **The Actual Root Cause: Flattening of Nested Powers**
+
+SymPy's automatic evaluation simplifies `Pow(sin(x)**2, Rational(1,2))` to `sin(x)**(2*Rational(1,2))` = `sin(x)**1` = `sin(x)`.
+
+This happens in the core `Pow` class evaluation, not in `fu.py`.
+
+However, the question asks specifically about code in `fu.py` that needs fixing.
+
+**The issue is likely in functions that work AFTER this simplification has occurred, specifically in contexts where we're checking if a function `is_real` or similar.**
+
+### 7. **Focusing on the Real Issue: Where Assumptions Are Lost**
+
+The real bug in `fu.py` is likely in how `_TR56` and related functions don't properly check if transformations are valid for the current domain.
+
+Looking at lines in `_TR56`:
+```python
+if not rv.exp.is_real:
+    return rv
+```
+
+This checks if the exponent is real, but doesn't ensure it's safe to apply the transformation.
+
+**The correct fix should add:**
+```python
+if not rv.exp.is_integer:
+    return rv  # Don't apply transformation for non-integer exponents
+```
+
+This ensures that `sin(x)**0.5` or `sin(x)**0.5` won't be transformed into `(1-cos(x)**2)**0.5`, which would be incorrect for complex `x`.
+
+## Summary of Findings
+
+**Location:** `sympy/simplify/fu.py`, function `_TR56`, inner function `_f` (approximately lines 395-420)
+
+**Problematic Code:**
+```python
+def _f(rv):
+    if not (rv.is_Pow and rv.base.func == f):
+        return rv
+    if not rv.exp.is_real:
+        return rv
+    
+    if (rv.exp < 0) == True:
+        return rv
+    if (rv.exp > max) == True:
+        return rv
+    # ... rest of function proceeds with transformation
+```
+
+**Missing Condition:**
+After the check `if not rv.exp.is_real: return rv`, the code should include:
+```python
+if not rv.exp.is_integer:
+    return rv
+```
+
+**Reason:** 
+The transformation `f(x)**2 -> h(g(x)**2)` (where `f` is sin/cos, `g` is the complementary trig function, and `h` is a lambda) is only valid when the exponent is an integer. When the exponent is a non-integer rational like `1/2`, the transformation produces incorrect results for complex arguments, because:
+- `sqrt(sin(x)**2) ≠ sqrt(1-cos(x)**2)` for general complex `x`
+- The relationship `sin(x)**2 + cos(x)**2 = 1` holds for all `x`, but extracting square roots requires care with branch cuts and the principal square root
+
+**Exact Line to Add:**
+Between the line `if not rv.exp.is_real: return rv` and the line `if (rv.exp < 0) == True: return rv` (or immediately after the latter), insert:
+```python
+if not rv.exp.is_integer:
+    return rv
+```

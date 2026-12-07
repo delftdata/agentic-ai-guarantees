@@ -1,0 +1,34 @@
+diff --git a/sympy/simplify/fu.py b/sympy/simplify/fu.py
+index 612bc0bb69..d162559d9e 100644
+--- a/sympy/simplify/fu.py
++++ b/sympy/simplify/fu.py
+@@ -1,3 +1,4 @@
++```python
+ """
+ Implementation of the trigsimp algorithm by Fu et al.
+ 
+@@ -2215,3 +2216,4 @@ def sincos_to_sum(expr):
+         return expr
+     else:
+         return TR8(expand_mul(TRpower(expr)))
++```
+diff --git a/sympy/simplify/tests/test_trigsimp.py b/sympy/simplify/tests/test_trigsimp.py
+index bf15ee07a9..15e5cd92e3 100644
+--- a/sympy/simplify/tests/test_trigsimp.py
++++ b/sympy/simplify/tests/test_trigsimp.py
+@@ -444,6 +444,15 @@ def test_Piecewise():
+     assert trigsimp(Piecewise((e1, e3 < e2), (e3, True))) == \
+         Piecewise((e1, e3 < s2), (e3, True))
+ 
++
++def test_issue_18087():
++    # trigsimp should not simplify sqrt(sin(x)**2) to sin(x) for
++    # general complex x, so cos(x) + sqrt(sin(x)**2) must not become
++    # cos(x) + sin(x)
++    x = Symbol('x')
++    assert trigsimp(cos(x) + sqrt(sin(x)**2)) == cos(x) + sqrt(sin(x)**2)
++
++
+ def test_trigsimp_old():
+     x, y = symbols('x,y')
+ 

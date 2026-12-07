@@ -1,0 +1,21 @@
+The issue is with `collect_const` incorrectly treating `sqrt(sin(x)**2)` as a radical factor, but more fundamentally the problem lies in how the expression `cos(x) + sqrt(sin(x)**2)` is simplified to `cos(x) + sin(x)`.
+
+Analyzing `radsimp.py`:
+
+The core radical-handling logic in `radsimp()` (via `handle()`, `ispow2()`, `_num()`, `split_surds()`) deals with denominators and rationalizing square roots. This is not directly the source of the reported `trigsimp`/`simplify` bug, since `cos(x) + sqrt(sin(x)**2)` has no denominator to rationalize.
+
+However, `collect_sqrt` and `collect_const` are relevant:
+
+1. **`collect_sqrt`**: It scans for factors `m` that are `m.is_Pow and m.exp.is_Rational and m.exp.q == 2` and also requires `m.is_number`. Since `sqrt(sin(x)**2)` is not a number (it contains `x`), it would be excluded here by the `m.is_number` guard. So `collect_sqrt` is not the culprit.
+
+2. **`collect_const`**: This operates on Add expressions and collects by numeric factors (`m.is_number`), so `sqrt(sin(x)**2)` is similarly excluded.
+
+3. **`ispow2`**: It checks `d.is_Pow` with `e.q == 2`, but this is applied only inside `handle()` for denominators, not for a plain additive term like `sqrt(sin(x)**2)`.
+
+Conclusion: The radical simplification machinery in `radsimp.py` is **not** the source of the bug. The guards using `is_number`/`is_Rational` exponent checks mean `sqrt(sin(x)**2)` is not touched by `collect_sqrt`/`collect_const`, and `radsimp`'s denominator logic doesn't apply to a sum with no denominator.
+
+The actual incorrect simplification `sqrt(sin(x)**2) -> sin(x)` for general complex `x` comes from elsewhere — specifically the automatic/`powdenest`/`Pow` evaluation rules that simplify `(sin(x)**2)**(1/2)` to `sin(x)` without requiring `sin(x)` to be nonnegative or real. This is the `sqrt`/`Pow.__eval__` or `powdenest` behavior (in `sympy/core/power.py` / `sympy/functions/elementary/miscellaneous.py` / `sympy/simplify/powsimp.py`), not `radsimp.py`.
+
+`sqrt(z**2)` should equal `Abs(z)` for general complex `z`, not `z`. The fix belongs in the power-denesting/`_eval_power` logic that converts `(x**2)**(1/2)` to `x` — it should only do so when `x` is known nonnegative (real), otherwise yield `Abs(x)`. Therefore no change is needed in `radsimp.py`; the root cause is outside this file.
+
+Since the instruction is only to check whether radical simplification in `radsimp.py` is the source of the issue, the answer is: **it is not**. No diff against `radsimp.py` is warranted for this fix.

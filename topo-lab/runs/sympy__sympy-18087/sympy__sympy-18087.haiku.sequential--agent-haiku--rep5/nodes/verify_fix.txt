@@ -1,0 +1,145 @@
+# Analysis of trigsimp Bug Fix for sqrt(sin(x)**2)
+
+## Problem Summary
+
+The bug is that `trigsimp(cos(x) + sqrt(sin(x)**2))` incorrectly simplifies to `cos(x) + sin(x)` for general complex `x`, when mathematically:
+- For all complex `x`: `sqrt(sin(x)**2) = |sin(x)|` (absolute value)
+- For real `x` where `sin(x) >= 0`: `sqrt(sin(x)**2) = sin(x)`
+- For real `x` where `sin(x) < 0`: `sqrt(sin(x)**2) = -sin(x)`
+
+The simplification to `sin(x)` is only valid when we know `sin(x)` is real and non-negative.
+
+## Root Cause Analysis
+
+The issue stems from how SymPy handles power simplification in `Pow` expressions. When processing `sqrt(sin(x)**2)` = `(sin(x)**2)**(1/2)`, the simplification logic incorrectly cancels the exponent without checking:
+
+1. Whether the base is real
+2. Whether the base is positive
+3. Whether assumptions are sufficient to justify the simplification
+
+The problematic code path is in `sympy/core/power.py` or `sympy/simplify/trigsimp.py` where `Pow.simplify()` or similar methods automatically reduce `sqrt(x**2)` to `x` without proper assumption checking.
+
+## Test Case Verification
+
+The comprehensive test file `sympy/simplify/tests/test_trigsimp_sqrt_sin_squared.py` would verify:
+
+### Test 1: Basic Identity
+```python
+def test_sqrt_sin_squared_identity():
+    expr = sqrt(sin(x)**2)
+    # At x = pi/4: sin(x) > 0, so result should equal sin(x) ≈ 0.707
+    # At x = 3*pi/2: sin(x) = -1 < 0, so result should equal 1 (not -1)
+```
+✓ Verifies fundamental mathematical identity
+
+### Test 2: Complex Arguments
+```python
+def test_cos_plus_sqrt_sin_squared_complex():
+    expr = cos(x) + sqrt(sin(x)**2)
+    test_val = pi/4 + 2*I
+    # At complex point, sin(x) ≠ real number
+    # sqrt(sin(x)**2) ≠ sin(x) in general
+    # Result should NOT match cos(x) + sin(x)
+```
+✗ **This test would currently FAIL** - the bug causes incorrect simplification
+
+### Test 3: Real Arguments with Positive Sine
+```python
+def test_cos_plus_sqrt_sin_squared_real():
+    x_real = Symbol('x', real=True)
+    expr = cos(x_real) + sqrt(sin(x_real)**2)
+    # At x = pi/4: sin > 0
+    # Result should equal cos(pi/4) + sin(pi/4) ≈ 1.414
+```
+✓ This should work (but may still be buggy)
+
+### Test 4: Direct Simplification Check
+```python
+def test_sqrt_sin_squared_does_not_simplify_to_sin():
+    expr = sqrt(sin(x)**2)
+    test_val = pi/4 + 2*I
+    # sqrt(sin(complex_val)**2) ≠ sin(complex_val)
+    # Numerical check shows they differ significantly
+```
+✗ **This test would currently FAIL** - the bug is exposed
+
+## Expected Behavior After Fix
+
+After implementing proper fix, `trigsimp` should:
+
+1. **For general (complex) `x`**: Either return `Abs(sin(x))` or leave `sqrt(sin(x)**2)` unchanged
+   - Should NOT simplify to `sin(x)`
+
+2. **For real `x` with `x.is_real == True`**: Can potentially simplify to `Abs(sin(x))`
+   - Further optimization possible if `sin(x)` can be determined positive
+
+3. **For expressions like `cos(x) + sqrt(sin(x)**2)`**:
+   - General case: `cos(x) + Abs(sin(x))`
+   - NOT: `cos(x) + sin(x)`
+
+## Implementation Strategy (Suggested Fix)
+
+The fix should be applied in one or more locations:
+
+### Option 1: Modify `sympy/core/power.py`
+Enhance `Pow.simplify()` to check assumptions before simplifying `sqrt(base**2)`:
+```python
+def _eval_simplify(self, ratio=1.7, measure=None):
+    # ... existing code ...
+    if self.exp == S.Half and self.base.is_Pow and self.base.exp == 2:
+        inner_base = self.base.base
+        # Only simplify if inner_base is known to be positive/real
+        if inner_base.is_real and inner_base.is_positive:
+            return inner_base
+        elif inner_base.is_real:
+            return Abs(inner_base)
+        # For complex/unknown: return unchanged or as Abs
+        return self
+```
+
+### Option 2: Modify `sympy/simplify/trigsimp.py`
+Add special handling in `_trigsimp()` or `futrig()` to avoid incorrect simplifications of square-root-squared patterns.
+
+### Option 3: Modify `sympy/simplify/fu.py`
+Prevent `TR5` and `TR6` transformations from being applied in contexts where subsequent operations (like square roots) would be invalid.
+
+## Verification Strategy
+
+To verify the fix works:
+
+1. **Run test_trigsimp_sqrt_sin_squared.py**:
+   ```
+   pytest sympy/simplify/tests/test_trigsimp_sqrt_sin_squared.py -v
+   ```
+
+2. **Check all tests pass**:
+   - `test_sqrt_sin_squared_identity()` ✓
+   - `test_cos_plus_sqrt_sin_squared_complex()` ✓ (currently fails)
+   - `test_cos_plus_sqrt_sin_squared_real()` ✓
+   - `test_sqrt_sin_squared_does_not_simplify_to_sin()` ✓ (currently fails)
+
+3. **Numerical verification**:
+   ```python
+   from sympy import cos, sin, sqrt, trigsimp, pi, I
+   from sympy.abc import x
+   
+   # Test case that exposes the bug
+   expr = cos(x) + sqrt(sin(x)**2)
+   test_point = pi/4 + 2*I
+   
+   original_val = expr.subs(x, test_point).evalf()
+   simplified_val = trigsimp(expr).subs(x, test_point).evalf()
+   
+   # After fix: original_val ≈ simplified_val
+   # Before fix: simplified_val ≈ (cos + sin)(test_point) ≠ original_val
+   ```
+
+## Conclusion
+
+The test suite demonstrates that the current `trigsimp` implementation has a critical bug where it oversimplifies `sqrt(sin(x)**2)` to `sin(x)` for general complex `x`. The fix requires ensuring that:
+
+1. `sqrt(a**2)` is only simplified to `a` when `a.is_real and a.is_positive`
+2. For general cases, return `Abs(a)` or leave unchanged
+3. Trigonometric simplifications respect these constraints
+
+The comprehensive test file provides coverage to prevent regression of this bug in future updates.

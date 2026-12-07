@@ -1,0 +1,15 @@
+The incorrect simplification comes from the `_futrig` function's transformation tree, specifically from the **`TR6`** and **`TR5`** transformations (and the matching patterns involving `sin(b)**2`), but the actual culprit is in the `fu.py` module function `_TR56` / `TR6`, which rewrites `sin(x)**2` as `1 - cos(x)**2`.
+
+Here is the chain of reasoning:
+
+1. `trigsimp(cos(x) + sqrt(sin(x)**2))` with the default `'matching'` method calls `futrig`, which bottom-up applies `_futrig`.
+
+2. `sqrt(sin(x)**2)` is `(sin(x)**2)**(1/2)` which is a `Pow`. In `_futrig`, the transformation tree includes `TR5` ("sin-pow -> cos_pow") and `TR6` ("reduce double angles and rewrite cos pows"). These transformations are implemented in `sympy/simplify/fu.py` by the helper `_TR56`, which rewrites `sin(x)**2 -> 1 - cos(x)**2` (and the reverse) *regardless of the power on the outside*.
+
+3. The core bug is that `_TR56` (and the related power-manipulation code) treats `sin(x)**2` inside the square root as if the base simplification can be pulled through the outer exponent `1/2`. The transformation effectively treats `sqrt(sin(x)**2)` as `sin(x)` because at some step the expression `(sin(x)**2)**(1/2)` gets its exponents combined to `sin(x)**1`. This is the `powsimp`/power-combination behavior: `(sin(x)**2)**(S.Half)` is simplified to `sin(x)` — which is only valid when `sin(x)` is non-negative (true for real `x` in the relevant range, false for general complex `x`). That is why it works "correctly" for real `x`: the assumption `sin(x) >= 0` isn't available for general complex symbols, yet the simplification is still performed.
+
+4. More precisely, the invalid step is the combination of nested powers `(a**2)**(1/2) -> a`. In sympy, `Pow` auto-evaluation keeps `sqrt(sin(x)**2)` unevaluated for a general complex symbol, so the reduction must be happening inside one of the Fu transforms. The `_eapply`/`expand_mul` wrapped `TR5`/`TR6`/`TR15`/`TR16` branches operate on powers of sin/cos and are where `sin(x)**2` is being manipulated. When `TR5` rewrites and then `expand_mul`/`factor` recombines, `sqrt(sin(x)**2)` collapses to `sin(x)`.
+
+In summary: the responsible code is the Fu-transform power rewriting routines used by `_futrig` — chiefly `TR5`/`TR6` (implemented via `_TR56` in `sympy/simplify/fu.py`) together with the surrounding `expand_mul`/`factor` steps — which incorrectly reduce `sqrt(sin(x)**2)` (i.e. `(sin(x)**2)**(1/2)`) to `sin(x)` without the required assumption that `sin(x)` is non-negative. The fix needs to make `_TR56` (and/or the power manipulation) refuse to rewrite `sin(x)**2`/`cos(x)**2` when the base is raised to a non-integer or otherwise sign-sensitive outer power.
+
+Note: The instruction asked only for analysis (plain text), so no diff is produced here.

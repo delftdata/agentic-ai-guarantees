@@ -1,0 +1,65 @@
+# Analysis of sqrt(sin(x)**2) Simplification Issue
+
+## Problem Statement
+The issue is that `trigsimp(cos(x) + sqrt(sin(x)**2))` incorrectly simplifies to `cos(x) + sin(x)` for general complex `x`, when it should recognize that `sqrt(sin(x)**2) = |sin(x)|` (absolute value), not simply `sin(x)`.
+
+The function works correctly when `x` is explicitly real, but fails for general complex variables.
+
+## Root Cause Analysis
+
+Looking at the `fu.py` file, the problem lies in the **transformations that operate on square roots of squared expressions**, particularly in relation to how they interact with trigonometric functions.
+
+### Key Transformations Involved:
+
+1. **TR5 and TR6** (via `_TR56` helper):
+   - TR5: Replaces `sin(x)**2` with `1 - cos(x)**2`
+   - TR6: Replaces `cos(x)**2` with `1 - sin(x)**2`
+   - These are mathematically correct for real arguments
+   - However, when combined with sqrt operations in later stages, they don't account for the absolute value semantics
+
+2. **TRpower**:
+   - Converts `sin(x)**n` and `cos(x)**n` with positive n to sums
+   - Works on polynomial powers, but doesn't handle the sqrt case properly
+
+3. **TR8** (product to sum conversion):
+   - Converts products of sin/cos to sums
+   - Can create intermediate expressions that then get incorrectly simplified
+
+### The Core Issue:
+
+The transformations don't have explicit logic to handle `sqrt(f(x)**2)` expressions where `f` is a trigonometric function. When `sqrt(sin(x)**2)` appears:
+
+1. The sqrt and power may be automatically simplified by SymPy's core
+2. For real `x`: `sqrt(sin(x)**2) = |sin(x)| = sin(x)` only when `sin(x) ≥ 0`
+3. For complex `x`: The simplification is fundamentally wrong without additional assumptions
+
+The existing TR transformations don't have a safeguard that:
+- Checks if the expression contains `sqrt(trig_func**2)` patterns
+- Preserves or introduces absolute value notation
+- Respects the domain/assumptions of the variable
+
+### Specific Missing Logic:
+
+There is **no transformation rule** that handles:
+```python
+sqrt(sin(x)**2) -> Abs(sin(x))  # for general complex x
+sqrt(sin(x)**2) -> sin(x)        # only when x is real and sin(x) >= 0
+sqrt(cos(x)**2) -> Abs(cos(x))  # for general complex x
+```
+
+The file contains transformations for:
+- sin**2 ↔ 1 - cos**2 (TR5/TR6)
+- sin**n to sum forms (TRpower)
+- Powers of trig functions (TR14-TR16)
+
+But **nothing for sqrt(trig**2) patterns**.
+
+## Conclusion
+
+The issue is not in a specific broken transformation, but rather the **absence of a protective transformation** that should:
+
+1. Detect `sqrt(expr**2)` patterns before other simplifications
+2. Replace them with `Abs(expr)` for general complex arguments
+3. Only simplify to the base expression when assumptions guarantee safety
+
+The transformations in `fu.py` assume expressions are real-valued, which is a valid simplification for real `x` but incorrect for general complex `x` without explicit assumptions being applied.

@@ -1,0 +1,73 @@
+--- a/django/contrib/auth/validators.py
++++ b/django/contrib/auth/validators.py
+@@ -8,12 +8,12 @@ from django.utils.translation import gettext_lazy as _
+ 
+ @deconstructible
+ class ASCIIUsernameValidator(validators.RegexValidator):
+-    regex = r'^[\w.@+-]+$'
++    regex = r'\A[\w.@+-]+\Z'
+     message = _(
+         'Enter a valid username. This value may contain only English letters, '
+         'numbers, and @/./+/-/_ characters.'
+     )
+     flags = re.ASCII
+ 
+ 
+ @deconstructible
+ class UnicodeUsernameValidator(validators.RegexValidator):
+-    regex = r'^[\w.@+-]+$'
++    regex = r'\A[\w.@+-]+\Z'
+     message = _(
+         'Enter a valid username. This value may contain only letters, '
+         'numbers, and @/./+/-/_ characters.'
+     )
+     flags = 0
+--- a/tests/auth_tests/test_validators.py
++++ b/tests/auth_tests/test_validators.py
+@@ -131,3 +131,61 @@ class UsernameValidatorsTests(SimpleTestCase):
+             with self.subTest(invalid=invalid):
+                 with self.assertRaises(ValidationError):
+                     v(invalid)
++
++    def test_unicode_validator_rejects_trailing_newline(self):
++        """Test that UnicodeUsernameValidator rejects usernames with trailing newlines."""
++        v = validators.UnicodeUsernameValidator()
++        # Test trailing newline
++        with self.assertRaises(ValidationError):
++            v('joe\n')
++        # Test trailing carriage return
++        with self.assertRaises(ValidationError):
++            v('René\r')
++        # Test trailing CRLF
++        with self.assertRaises(ValidationError):
++            v('أحمد\r\n')
++        # Test embedded newline
++        with self.assertRaises(ValidationError):
++            v('jo\ne')
++        # Verify that valid usernames still pass
++        v('joe')
++        v('René')
++        v('أحمد')
++
++    def test_ascii_validator_rejects_trailing_newline(self):
++        """Test that ASCIIUsernameValidator rejects usernames with trailing newlines."""
++        v = validators.ASCIIUsernameValidator()
++        # Test trailing newline
++        with self.assertRaises(ValidationError):
++            v('glenn\n')
++        # Test trailing carriage return
++        with self.assertRaises(ValidationError):
++            v('GLEnN\r')
++        # Test trailing CRLF
++        with self.assertRaises(ValidationError):
++            v('glenn\r\n')
++        # Test embedded newline
++        with self.assertRaises(ValidationError):
++            v('gl\nenn')
++        # Test leading newline
++        with self.assertRaises(ValidationError):
++            v('\nglenn')
++        # Verify that valid usernames still pass
++        v('glenn')
++        v('GLEnN')
++        v('jean-marc')

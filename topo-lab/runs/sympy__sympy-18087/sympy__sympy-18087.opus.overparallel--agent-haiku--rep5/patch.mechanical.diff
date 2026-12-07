@@ -1,0 +1,14 @@
+diff --git a/sympy/simplify/fu.py b/sympy/simplify/fu.py
+index 612bc0bb69..5aa5fe0392 100644
+--- a/sympy/simplify/fu.py
++++ b/sympy/simplify/fu.py
+@@ -507,6 +507,9 @@ def _f(rv):
+             return rv
+         if (rv.exp > max) == True:
+             return rv
++        # Only apply transformation for positive even integer exponents
++        if not rv.exp.is_integer or not rv.exp.is_positive or rv.exp % 2 != 0:
++            return rv
+         if rv.exp == 2:
+             return h(g(rv.base.args[0])**2)
+         else:

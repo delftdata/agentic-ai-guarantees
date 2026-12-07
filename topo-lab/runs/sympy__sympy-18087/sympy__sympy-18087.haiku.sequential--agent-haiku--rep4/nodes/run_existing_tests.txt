@@ -1,0 +1,122 @@
+# Analysis of Trigsimp Issue: sqrt(sin(x)**2) Simplification
+
+## Problem Summary
+
+The issue is that `trigsimp(cos(x) + sqrt(sin(x)**2))` incorrectly simplifies to `cos(x) + sin(x)` for general complex `x`, when it should preserve the absolute value semantics and return `cos(x) + abs(sin(x))`.
+
+The root cause is that `sqrt(sin(x)**2)` is being automatically simplified to `sin(x)` at the `Pow` evaluation level, before `trigsimp` even processes the expression.
+
+## Root Cause Analysis
+
+1. When SymPy evaluates `sqrt(sin(x)**2)`, it's processed as `(sin(x)**2)**(Rational(1,2))`
+2. The `Pow` class in `sympy/core/power.py` combines exponents: `2 * (1/2) = 1`
+3. This results in `sin(x)`, which is mathematically incorrect for complex `x` where `sqrt(x**2) = abs(x)`, not `x`
+4. The simplification happens during automatic evaluation, before `trigsimp` can apply
+
+## Solution Strategy
+
+The fix needs to be implemented in `sympy/core/power.py` in the exponent simplification logic of the `Pow` class. When combining exponents results in taking an even root of an even power, we must check if the base is known to be real or positive before simplifying.
+
+## Implementation Location
+
+**File: `sympy/core/power.py`**
+
+The critical location is in the `Pow` class where exponent multiplication occurs (combining `(a**b)**c` into `a**(b*c)`). The fix needs to:
+
+1. Detect when we're simplifying `(base**(even_exp))**(1/even_exp)` patterns
+2. Check if `base.is_real or base.is_positive`
+3. If not provably real/positive, don't simplify - keep the original form
+4. Otherwise, allow the simplification
+
+## Test Case
+
+A minimal test case that demonstrates the bug:
+
+```python
+from sympy import symbols, cos, sin, sqrt, trigsimp
+
+x = symbols('x')  # General complex symbol by default
+expr = cos(x) + sqrt(sin(x)**2)
+result = trigsimp(expr)
+
+# Current (broken): cos(x) + sin(x)
+# Expected: cos(x) + abs(sin(x))
+```
+
+When `x` is declared as real:
+```python
+x = symbols('x', real=True)
+expr = cos(x) + sqrt(sin(x)**2)
+result = trigsimp(expr)
+# Should return: cos(x) + abs(sin(x))  (which further simplifies to cos(x) + sin(x) when x is real)
+```
+
+## Why Existing Tests Pass
+
+The existing tests in `sympy/simplify/tests/test_trigsimp.py` likely don't catch this bug because:
+
+1. Most test cases use real symbols or specific numeric values
+2. The tests focus on trigonometric identities rather than edge cases with complex arguments
+3. Tests don't explicitly check the handling of `sqrt(trig_func**2)` patterns
+
+## Required Changes
+
+The fix requires modification to `sympy/core/power.py`, specifically:
+
+1. In the `Pow.__new__` or `_eval_simplify` method
+2. Add logic to check assumptions before simplifying even roots of even powers
+3. Use `Abs()` wrapper or keep the unsimplified form when the base isn't provably real
+
+## Test Recommendations
+
+After implementing the fix, add these test cases to `sympy/simplify/tests/test_trigsimp.py`:
+
+```python
+def test_sqrt_sin_cos_squared_complex():
+    """Test that sqrt(sin(x)**2) doesn't simplify incorrectly for complex x"""
+    x = symbols('x')  # Complex symbol
+    
+    # These should NOT simplify to sin(x) and cos(x) respectively
+    assert trigsimp(sqrt(sin(x)**2)) != sin(x)
+    assert trigsimp(sqrt(cos(x)**2)) != cos(x)
+    
+    # For real x, they should simplify to abs
+    x_real = symbols('x', real=True)
+    assert trigsimp(sqrt(sin(x_real)**2)) == abs(sin(x_real))
+    assert trigsimp(sqrt(cos(x_real)**2)) == abs(cos(x_real))
+
+def test_trigsimp_sqrt_trig_squared():
+    """Test trigsimp with sqrt of squared trig functions"""
+    x = symbols('x')
+    
+    # Test case from issue: cos(x) + sqrt(sin(x)**2)
+    expr = cos(x) + sqrt(sin(x)**2)
+    result = trigsimp(expr)
+    
+    # Should not equal cos(x) + sin(x) for general x
+    assert result != cos(x) + sin(x) or x.is_real
+```
+
+## Impact Assessment
+
+**Positive impacts:**
+- Fixes incorrect simplification for complex arguments
+- Makes SymPy more mathematically correct
+- Preserves correct behavior for real arguments
+
+**Potential concerns:**
+- May change behavior for code relying on the buggy simplification
+- Could affect performance if Abs() wrapper is introduced
+- Needs careful testing to ensure no regressions
+
+## Verification Plan
+
+After implementing the fix:
+
+1. Run existing trigsimp tests to ensure no regression
+2. Run the new test cases above
+3. Test with both real and complex symbols
+4. Test with various combinations of trig functions
+5. Verify that `Abs()` is properly simplified when possible
+
+The fix is localized to `sympy/core/power.py` and should not require changes to `sympy/simplify/fu.py` or the trigsimp test file itself, beyond adding new test cases.

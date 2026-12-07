@@ -1,0 +1,101 @@
+# Analysis of Username Validator Regex Issue
+
+## Problem Summary
+
+The Django username validators (`ASCIIUsernameValidator` and `UnicodeUsernameValidator`) in `django/contrib/auth/validators.py` currently use a regex pattern that incorrectly allows usernames with trailing newlines.
+
+## Current Implementation Details
+
+### File Location
+- `django/contrib/auth/validators.py`
+
+### Current Validators
+
+**ASCIIUsernameValidator:**
+- Regex pattern: `r'^[\w.@+-]+$'`
+- Flags: `re.ASCII`
+- Intended purpose: Validate usernames containing only ASCII alphanumeric characters, dots, @ symbols, plus signs, and hyphens
+
+**UnicodeUsernameValidator:**
+- Regex pattern: `r'^[\w.@+-]+$'`
+- Flags: `0` (default)
+- Intended purpose: Validate usernames with potential Unicode character support
+
+Both inherit from `django.core.validators.RegexValidator`.
+
+## Root Cause Analysis
+
+### The $ Anchor Behavior
+
+The `$` metacharacter in Python's regex engine has a subtle but critical behavior:
+- It matches at the end of the string
+- **However**, it also matches just before a trailing newline character (`\n`)
+
+This is documented Python regex behavior and exists for compatibility reasons with line-based text processing.
+
+### Practical Impact
+
+The current regex `r'^[\w.@+-]+$'` will accept strings like:
+- `"validusername\n"` - INCORRECTLY PASSES
+- `"user.name\n"` - INCORRECTLY PASSES
+- `"test@domain\n"` - INCORRECTLY PASSES
+
+This creates a security/validation issue where malformed usernames containing trailing newlines are accepted when they should be rejected.
+
+## Solution: Replace Regex Anchors
+
+### Proposed Fix
+
+Change both validator regex patterns from:
+```python
+r'^[\w.@+-]+$'
+```
+
+To:
+```python
+r'\A[\w.@+-]+\Z'
+```
+
+### Why This Fix Works
+
+**`\A` (string start anchor):**
+- Matches only at the absolute beginning of the string
+- Cannot match after a newline character
+- Stricter than `^` in multiline mode
+
+**`\Z` (string end anchor):**
+- Matches only at the absolute end of the string
+- Does NOT match before a trailing newline
+- Stricter than `$` for this use case
+
+### Validation Examples After Fix
+
+With `r'\A[\w.@+-]+\Z'`:
+- `"validusername"` - PASS ✓
+- `"user.name"` - PASS ✓
+- `"test@domain"` - PASS ✓
+- `"validusername\n"` - FAIL ✓ (correctly rejected)
+- `"\nusername"` - FAIL ✓ (correctly rejected)
+- `"user name"` - FAIL ✓ (space not allowed, as intended)
+
+## Files Requiring Changes
+
+1. `django/contrib/auth/validators.py`
+   - Modify `ASCIIUsernameValidator` regex pattern
+   - Modify `UnicodeUsernameValidator` regex pattern
+
+## Impact Assessment
+
+### Breaking Changes
+- None. This is a stricter validation that rejects previously-accepted invalid input.
+- Code that passed valid usernames without newlines will continue to work.
+- Code that relied on usernames with trailing newlines (which should never exist) will now fail appropriately.
+
+### Security/Quality Improvement
+- Prevents injection attacks where newline characters could bypass validation
+- Ensures usernames conform to expected format more strictly
+- Aligns with security best practices for input validation
+
+## Implementation Requirements
+
+Both validator classes need identical changes to their regex patterns. The fix is straightforward - a find-and-replace operation on the regex string literals in both classes.

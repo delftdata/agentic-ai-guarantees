@@ -1,0 +1,29 @@
+The issue is that `sqrt(sin(x)**2)` is being simplified to `sin(x)`, which is only valid when `sin(x)` is real/non-negative (for real `x` in appropriate ranges). For general complex `x`, `sqrt(sin(x)**2) = |sin(x)|` conceptually (or more precisely cannot be simplified to `sin(x)`).
+
+Tracing through the code:
+
+The main `trigsimp` with the default `method='matching'` calls `futrig`, which uses `bottom_up` with `_futrig`. Inside `_futrig`, there's a tree of Fu-style transformations applied via `greedy`.
+
+The key culprit is **`TR5`** (and related power-handling transforms like `TR6`, `TR15`, `TR16`), but more fundamentally the problem comes from the fact that `sqrt(sin(x)**2)` is `(sin(x)**2)**(1/2)`, i.e., a `Pow` with base `sin(x)**2` and exponent `1/2`. When the transforms manipulate powers of trig functions, they treat `(sin(x)**2)**(1/2)` as `sin(x)**(2*1/2) = sin(x)**1 = sin(x)`.
+
+More specifically:
+
+1. In `_futrig`, the transforms operate on trig powers. `TR5` rewrites `sin**2 -> 1 - cos**2`. For `(sin(x)**2)**Rational(1,2)`, the problem is the power combination.
+
+2. Also look at `__trigsimp` (the old routine) with the `matchers_identity` pattern `(a*sin(b)**2, a - a*cos(b)**2)`. This would match `sin(x)**2` inside and rewrite as `1 - cos(x)**2`, but that's not the sqrt-collapse.
+
+3. The actual collapse `(sin(x)**2)**(1/2) -> sin(x)` happens at the core level when `Pow` auto-evaluates or when `expand`/`factor`/`_mexpand`/`expand_mul` is applied. Specifically, `_eapply(factor, x, trigs)` and the `expand_mul` calls on `TR5(x)`, `TR15(x)`, `TR6(x)`, `TR16(x)` can combine the nested power exponents. For example, `factor` or `powsimp`-like behavior on `(sin(x)**2)**(S.Half)` collapses `2 * S.Half = 1`.
+
+The root cause is **not** actually a dedicated trig-simplification rule that knows `sqrt(sin(x)**2) = sin(x)`. Rather, the transforms call generic power-manipulation routines (`expand_mul`, `factor`, `_mexpand`, `TR5`/`TR6`/`TR15`/`TR16` which do pow rewriting) that incorrectly combine the exponents `(base**2)**(1/2) -> base**1` without checking that the base is non-negative / real.
+
+The reason it works correctly for real `x` is that when `x` is declared real, `sin(x)` is real, and the assumption system knows `sqrt(sin(x)**2) = Abs(sin(x))` is not blindly `sin(x)` — actually the opposite: the issue is the power-flattening `(z**2)**(1/2) -> z` is only valid when `z` is non-negative, and the simplification machinery here applies it unconditionally.
+
+Conclusion on where to fix:
+
+The problematic behavior originates in `_futrig`'s transformation tree — specifically the power-handling transforms `TR5`, `TR6`, `TR15`, `TR16` (and the surrounding `expand_mul`/`factor`/`_mexpand` applications) in `sympy/simplify/fu.py`. These rewrite powers of sin/cos but, when operating on `(sin(x)**2)**(1/2)`, cause the exponent `2*(1/2)=1` collapse.
+
+The correct fix is to make `futrig`/`_futrig` (and the Fu transforms it calls) not treat `sqrt(sin(x)**2)` as `sin(x)` for general complex arguments — i.e., guard the power-combination so it only fires when the trig base is known real/non-negative (checking `.is_positive`/`.is_extended_real` assumptions, analogous to the existing guards in `_replace_mul_fpowxgpow` which already check `b.is_positive or e.is_integer`).
+
+So the sub-functions responsible are:
+- Primary: `_futrig` (via the Fu transforms `TR5`, `TR6`, `TR15`, `TR16` in `fu.py`) which manipulate sin/cos powers without non-negativity checks.
+- These should be modified to avoid collapsing `(trig**2)**(1/2)` into `trig` unless the base is provably non-negative.

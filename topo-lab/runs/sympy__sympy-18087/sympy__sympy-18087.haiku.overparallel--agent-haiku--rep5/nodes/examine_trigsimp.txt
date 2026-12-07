@@ -1,0 +1,66 @@
+# Analysis of trigsimp.py and the sqrt(sin(x)**2) Issue
+
+## Problem Summary
+The issue is that `trigsimp(cos(x) + sqrt(sin(x)**2))` incorrectly simplifies to `cos(x) + sin(x)` for general complex `x`, when it should maintain `sqrt(sin(x)**2)` or simplify it to `Abs(sin(x))`. The function works correctly when `x` is assumed to be real.
+
+## Root Cause Analysis
+
+### 1. Entry Point: `trigsimp()` function
+The main `trigsimp()` function (lines 420-460) has multiple method options:
+- `'matching'` (default) - calls `futrig(x)`
+- `'groebner'` - calls `groebnersimp()`
+- `'combined'` - calls `futrig(groebnersimp(...))`
+- `'fu'` - calls `fu(x)`
+- `'old'` - calls `trigsimp_old(x)`
+
+By default, it uses the `'matching'` method which calls `futrig()`.
+
+### 2. The `futrig()` function (lines 843-873)
+This function:
+- Calls `bottom_up()` with `_futrig()` as the transformation function
+- Applies Fu-like transformations recursively through the expression tree
+- Handles hyperbolic function simplifications
+
+The key issue is that `futrig()` doesn't properly handle the interaction between square roots and trigonometric functions.
+
+### 3. The `_futrig()` function (lines 876-937)
+This is where the actual transformations happen. It constructs a "tree" of transformations including:
+- TR1 through TR16 transformations
+- Factor operations
+- Expansion operations
+- etc.
+
+The transformations are applied via a `greedy` strategy that tries to minimize expression complexity.
+
+### 4. The Real Problem: Implicit Assumption about sqrt(sin(x)**2)
+The core issue is that when `sqrt(sin(x)**2)` is encountered in an expression:
+
+1. **In `_futrig()` or related transformation rules**, there's likely a simplification that treats `sqrt(sin(x)**2)` as equivalent to `sin(x)` without checking whether `x` is real.
+
+2. **The assumption is implicit**: The code assumes that `sqrt(a**2) = a` for trigonometric functions, which is only valid when `a` is real and positive. For complex `x`, `sin(x)` is complex, and `sqrt(sin(x)**2)` ≠ `sin(x)` in general.
+
+3. **No assumptions checking**: The transformations don't appear to check the assumptions about the variable (whether it's real, positive, etc.) before applying these simplifications.
+
+### 5. Specific Transformation Rules Involved
+Looking at the imports and the transformation tree in `_futrig()`:
+- TR5, TR10, TR11, TR14, etc. are imported from `sympy.simplify.fu`
+- These transformations (defined in a separate module) likely contain the problematic simplification
+- The transformations are applied without domain/assumption checking
+
+The issue is NOT in trigsimp.py's main logic, but in:
+1. The underlying transformation rules (likely in `sympy.simplify.fu`)
+2. The fact that `bottom_up()` applies transformations recursively without tracking that a `sqrt()` with a trig argument needs special handling
+3. The absence of a check: before simplifying `sqrt(trig_expr**2)`, verify that `trig_expr` is real
+
+## Likely Location of the Fix
+The fix should be in one of these places:
+
+1. **In `_futrig()` or one of its helper transformation rules**: Add a check that before simplifying `sqrt(sin(x)**2)` to `sin(x)`, verify that the assumptions allow this (i.e., that `sin(x)` is positive/real).
+
+2. **In a preprocessing step within `futrig()` or `trigsimp()`**: Extract and preserve `sqrt()` expressions with trig arguments before applying transformations.
+
+3. **In the underlying Fu transformation rules**: Modify TR5, TR10, TR14, or other relevant transformations to include assumption checking.
+
+4. **Most likely**: In the `sympy.simplify.fu` module, specifically in transformation rules that handle power simplifications and their interaction with square roots.
+
+The fact that it works correctly for real `x` suggests the issue is in how assumptions are propagated (or not propagated) through the simplification process.

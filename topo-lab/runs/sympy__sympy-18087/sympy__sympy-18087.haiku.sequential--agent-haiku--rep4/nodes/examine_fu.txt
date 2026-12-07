@@ -1,0 +1,55 @@
+# Analysis of trigsimp Issue with sqrt(sin(x)**2)
+
+## Problem Statement
+`trigsimp` incorrectly simplifies `cos(x) + sqrt(sin(x)**2)` as though it were `cos(x) + sin(x)` for general complex `x`. It works correctly when `x` is assumed to be real.
+
+## Root Cause Analysis
+
+The issue stems from how SymPy handles `sqrt(sin(x)**2)`:
+
+1. **Automatic Simplification**: SymPy automatically simplifies `sqrt(a**2)` to `abs(a)` during expression construction, but for trigonometric functions without assumptions, it doesn't apply `abs()` correctly.
+
+2. **Incorrect Assumption**: The transformations in `fu.py` and related simplification code appear to assume that:
+   - `sqrt(sin(x)**2) = sin(x)` for all x
+   
+   However, the correct mathematical identity is:
+   - `sqrt(sin(x)**2) = |sin(x)|` for all x (real or complex)
+
+3. **Relevant Transformations in fu.py**:
+   
+   - **TR5** and **TR6**: Replace `sin**2` with `1 - cos(x)**2` and `cos**2` with `1 - sin(x)**2`
+     - These operate on powers, not on square roots of powers
+     - However, they can indirectly affect simplification chains
+   
+   - **TRpower**: Converts powers of sin/cos to sums
+     - Doesn't directly handle `sqrt(sin(x)**2)`
+   
+   - **TR0**: Performs normalization and factoring
+     - May be incorrectly simplifying radicals without respecting `abs()`
+   
+   - **Bottom-up transformations**: The `bottom_up` function applies transformations recursively
+     - If intermediate transformations drop the `abs()`, the error propagates
+
+4. **Missing Safeguard**: There is no transformation that explicitly converts `sqrt(sin(x)**2)` to `abs(sin(x))` while respecting complex domains.
+
+## Why It Works for Real x
+
+When `x` is assumed real:
+- `sin(x)` is real for all real x
+- For real values, `sqrt(a**2) = |a|` and SymPy can determine the sign of `sin(x)` in certain ranges
+- The assumption system prevents incorrect simplification
+
+## The Issue in the Simplification Pipeline
+
+The problem likely occurs in:
+1. The radical simplification (before or after `fu()`)
+2. `radsimp` module which may strip `abs()` without respecting complex domains
+3. The normalization in `TR0` which uses `factor()` and `expand()`
+
+The `fu()` function itself calls these transformations in sequence, and if an earlier step removes the `abs()`, subsequent steps assume the simplified form is correct.
+
+## Key Missing Check
+
+There should be a validation that:
+- When simplifying `sqrt(expr**2)`, the result should be `abs(expr)` unless we have explicit assumptions that allow dropping the `abs()`
+- For trigonometric functions in complex domains, the `abs()` cannot be dropped

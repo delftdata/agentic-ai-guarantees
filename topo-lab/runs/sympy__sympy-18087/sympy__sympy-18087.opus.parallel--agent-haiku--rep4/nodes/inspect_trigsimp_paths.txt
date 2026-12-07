@@ -1,0 +1,93 @@
+# Analysis of trigsimp.py for sqrt(sin(x)**2) Rewriting
+
+## Problem Context
+The issue is that `trigsimp(cos(x) + sqrt(sin(x)**2))` incorrectly simplifies to `cos(x) + sin(x)` for general complex `x`, when it should return `cos(x) + Abs(sin(x))` or leave it unchanged for non-real `x`.
+
+## Code Path Analysis
+
+### Primary Entry Points in trigsimp.py
+
+1. **`trigsimp()` function (lines 325-371)**
+   - Dispatcher that selects between methods: 'matching', 'groebner', 'combined', 'fu', 'old'
+   - Default method is 'matching' which calls `futrig()`
+   - Routes to `futrig()` for the matching method
+
+2. **`futrig()` function (lines 892-918)**
+   - Calls `bottom_up()` to recursively apply `_futrig()` 
+   - Also handles hyperbolic functions via `hyper_as_trig()` from fu.py
+   - **KEY: Line 905** - `e = bottom_up(e, lambda x: _futrig(x, **kwargs))`
+   - This is a critical recursion point that processes every subexpression
+
+3. **`_futrig()` function (lines 921-973)**
+   - Helper for futrig that processes individual expressions
+   - **Lines 936-973**: Builds a transformation tree with multiple TR rules from fu.py:
+     - `TR5` (line 965): sin-pow -> cos-pow transformations
+     - `TR6` (line 966): reduce double angles and rewrite cos powers
+     - `TR10` (line 963): sin-cos of sums -> sin-cos products
+     - `TR11`, `TR14`, `TR15`, `TR16` (lines 966-969): various trig identities
+   - **Line 937**: `greedy(tree, objective=Lops)(e)` applies the tree of transformations
+
+4. **Pattern Matching in `__trigsimp()` (lines 762-849)**
+   - Used when method='matching' via old-style trigsimp
+   - Has matchers for division patterns (lines 707-742)
+   - Lines 707-742: `matchers_division` and related patterns
+   - These patterns do NOT explicitly handle sqrt expressions
+
+5. **Hyperbolic Function Handling (lines 907-910)**
+   - Lines 907-910: Calls `hyper_as_trig()` from fu.py to convert hyperbolic to trig
+   - This shows that fu.py is imported and used for transformations
+
+### Critical Transformation Pipeline
+
+The main data flow for sqrt simplification:
+```
+trigsimp() 
+  → futrig() [line 905: bottom_up recursion]
+    → _futrig() [line 937: greedy tree application]
+      → TR5, TR6, TR10, TR11, TR14, TR15, TR16, etc. [all from fu.py]
+        → These rules can apply Pow simplifications
+```
+
+### Where sqrt(sin(x)**2) Could Be Rewritten
+
+**Within trigsimp.py:**
+- `_futrig()` doesn't explicitly contain sqrt rewriting logic
+- The pattern matchers in `__trigsimp()` don't match sqrt expressions
+- The TR rules (TR5, TR6, etc.) are **imported from fu.py** and applied via greedy search
+
+**Key observation at line 921-973:**
+The `_futrig()` function builds a transformation tree that includes multiple fu.py functions. The greedy algorithm applies these transformations. If any TR rule contains logic to simplify `sqrt(x**2)` to `x`, it would be triggered here.
+
+**Lines 907-910 in futrig():**
+Shows that fu.py is treated as the source of truth for hyperbolic/trigonometric transformations via `hyper_as_trig()`.
+
+## Conclusion: Where the Fix Belongs
+
+### Primary Location: **fu.py only**
+
+The sqrt(sin(x)**2) rewriting happens through the TR rules imported and applied in `_futrig()`. Specifically:
+- `TR5` (line 965 in trigsimp.py) performs sin-pow transformations
+- `TR6` (line 966 in trigsimp.py) performs cos-pow transformations  
+- Other TR rules may also affect power simplifications
+
+These TR rules are **defined in fu.py**, not trigsimp.py. The trigsimp.py module merely applies them via the greedy tree search.
+
+### Why Changes in trigsimp.py Are NOT Needed
+
+1. **No explicit sqrt rewriting** in _futrig() or related functions in trigsimp.py
+2. **Pattern matchers** (_trigpat, artifacts) don't handle sqrt expressions
+3. **All transformation logic** delegates to fu.py TR rules
+4. The `bottom_up()` call (line 905) is generic and doesn't discriminate by expression type
+
+### Minimal Additional Check Point (optional)
+
+**Lines 762-849** (__trigsimp with matchers_division, matchers_identity, artifacts): These could theoretically be extended if old-style trigsimp was used, but:
+- The default method is 'matching' which uses `futrig()`, not `__trigsimp()`
+- These patterns don't involve sqrt simplification anyway
+- Consistency with the fu.py fixes would be preferable
+
+## Recommendation
+
+**Fix location: fu.py only**
+
+The issue stems from TR rules in fu.py that simplify `sqrt(x**2)` to `Abs(x)` or `x` without respecting domain assumptions. The trigsimp.py module is a correctly-designed dispatcher that applies fu.py rules; it has no logic that needs fixing for this issue.

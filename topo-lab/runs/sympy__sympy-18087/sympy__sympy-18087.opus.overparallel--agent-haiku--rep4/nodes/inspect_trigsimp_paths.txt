@@ -1,0 +1,92 @@
+# Analysis of sqrt(sin(x)**2) Rewriting in trigsimp.py
+
+## Problem Context
+The issue is that `trigsimp(cos(x) + sqrt(sin(x)**2))` incorrectly simplifies to `cos(x) + sin(x)` for general complex `x`, when it should preserve `cos(x) + abs(sin(x))` (or at minimum not assume `sqrt(sin(x)**2) = sin(x)` for non-real `x`).
+
+## Code Paths in trigsimp.py that Could Affect sqrt(sin(x)**2)
+
+### 1. **futrig() and _futrig() Functions (Lines 1256-1340)**
+These are the primary entry points for trigonometric simplification when using the default 'matching' method.
+
+**Location**: Lines 1256-1340
+- `futrig(e, **kwargs)` (lines 1256-1282): Main function called by `trigsimp` with method='matching'
+- `_futrig(e, **kwargs)` (lines 1285-1340): Helper that applies a tree of transformations
+
+**Key Detail**: The transformation tree in `_futrig` (lines 1298-1333) includes multiple passes:
+- `TR1, TR2, TR3, TR12` and other Fu transforms
+- `factor`, `expand_mul`, and other algebraic operations
+- These are applied repeatedly via `greedy(tree, objective=Lops)(e)`
+
+The transformations come from `sympy.simplify.fu` module (imported at line 1286-1289), not defined in trigsimp.py.
+
+### 2. **__trigsimp() Function (Lines 1041-1217)**
+This is the old cached implementation used by `_trigsimp()`.
+
+**Location**: Lines 1041-1217
+- Specifically the section at **lines 1200-1217** handles power/multiplication rewriting:
+  ```python
+  elif expr.is_Mul or expr.is_Pow or deep and expr.args:
+      expr = expr.func(*[_trigsimp(a, deep) for a in expr.args])
+  ```
+
+This recursively applies `_trigsimp` to arguments, which could affect `sqrt(sin(x)**2)` if the sqrt is treated as a Pow node.
+
+- Lines 1180-1197: The `.rewrite(exp, deep=deep)` section attempts to rewrite trigonometric expressions using exponential forms, which could inadvertently simplify sqrt expressions.
+
+### 3. **Pattern Matching via _trigsimp() (Lines 1030-1035)**
+**Location**: Lines 1030-1035
+```python
+def _trigsimp(expr, deep=False):
+    if expr.has(*_trigs):
+        return __trigsimp(expr, deep)
+    return expr
+```
+
+This guards entry into `__trigsimp`, but doesn't itself cause the issue—it's the recursive application inside `__trigsimp` that matters.
+
+### 4. **Recursive Argument Processing (Lines 1113-1217)**
+Several locations recursively process arguments:
+- **Line 1113-1130**: Processing Add terms with `_trigsimp(term, deep)`
+- **Line 1211-1212**: Processing Mul/Pow args with `_trigsimp(a, deep)`
+
+These could inadvertently simplify `sqrt(sin(x)**2)` if the sqrt is encountered as a sub-expression.
+
+## Analysis of Where the Issue Likely Originates
+
+### Primary Culprit: fu.py (not trigsimp.py)
+The transformations in the `tree` within `_futrig()` (lines 1298-1333) are defined in `sympy.simplify.fu` and include:
+- `TR5`: Likely handles power simplifications for trig functions
+- `TR15`, `TR16`: Explicitly handle "pos/neg powers of sin" and "pos/neg powers of cos"
+- Multiple passes with `factor`, `expand_mul`, etc.
+
+These Fu transforms are where `sqrt(sin(x)**2)` → `sin(x)` likely happens, **not in trigsimp.py itself**.
+
+### Secondary Issue: trigsimp.py's Recursive Structure
+However, trigsimp.py contributes to the problem through:
+1. **Lines 1211-1212** in `__trigsimp()`: Recursively applies `_trigsimp` to all arguments of Mul/Pow nodes
+2. **Lines 1113-1130** in `__trigsimp()`: Recursively applies `_trigsimp` to Add terms
+
+When `sqrt(sin(x)**2)` is encountered:
+- It's a `Pow` node with base `sin(x)**2` and exponent `Rational(1,2)`
+- Line 1211-1212 will recursively call `_trigsimp` on its arguments
+- This triggers `__trigsimp` → `_trigsimp` → `__trigsimp` chain
+- Each level may apply transformations that assume reality of the base
+
+The `.rewrite(exp, deep=deep)` section (lines 1200-1197) could also contribute by rewriting sqrt expressions in terms of exponentials that then simplify incorrectly.
+
+## Verdict: Fix Location
+
+**Primary fix location**: `sympy/simplify/fu.py`
+- The Fu transforms (TR5, TR15, TR16, etc.) are where the actual `sqrt(x**2)` → `x` simplification occurs
+- These need to check for domain assumptions
+
+**Secondary fix considerations in trigsimp.py**:
+1. **Lines 1211-1212**: The recursive application to Pow arguments should potentially skip or handle sqrt specially
+2. **Lines 1113-1130**: Similar care needed for Add processing
+3. **Lines 1200-1197**: The `.rewrite(exp, deep=deep)` section might need guards
+
+However, the **root cause is in fu.py's transformation rules**, not in trigsimp.py's control flow. Trigsimp.py is correctly structured; it's the underlying transformations that make incorrect domain assumptions.
+
+## Summary
+
+The issue belongs **primarily in fu.py** (specifically in TR5, TR15, TR16 transformation rules), but **trigsimp.py's recursive application of `_trigsimp` to arguments** (lines 1211-1212, 1113-1130) enables the problem by passing sqrt expressions through multiple simplification passes without domain checking. A complete fix likely requires addressing the domain assumptions in fu.py's transformation rules, not changing trigsimp.py's control flow.

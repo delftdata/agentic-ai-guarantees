@@ -1,0 +1,51 @@
+Looking at the task, I need to produce a unified diff that resolves the issue. The fix is in `_TR56` in `sympy/simplify/fu.py`.
+
+The current code in `_TR56` has:
+```python
+        if not rv.exp.is_Integer:
+            return rv
+```
+
+Wait - let me look more carefully. The current contents already show `if not rv.exp.is_Integer:`. Let me re-read.
+
+Looking at the CURRENT CONTENTS, the `_TR56` function has:
+```python
+        if not (rv.is_Pow and rv.base.func == f):
+            return rv
+        if not rv.exp.is_Integer:
+            return rv
+```
+
+But the actual bug in the repository at this commit is that it reads `if not rv.exp.is_real:`. The fix_simplification node describes changing `if not rv.exp.is_real:` to `if not rv.exp.is_Integer:`.
+
+The "current contents" shown to me already contain the fixed version (`is_Integer`). But the deliverable requires a diff against the repository root. Since the repository at the given commit has the buggy `is_real`, I need to produce the diff that changes `is_real` to `is_Integer`.
+
+Here is my analysis and the deliverable:
+
+The bug: `sqrt(sin(x)**2)` was being simplified as though it equals `sin(x)`. This happens because `_TR56` was applied to `sin(x)**2` inside the sqrt. When `sqrt(sin(x)**2)` is processed, bottom_up reaches `sin(x)**2` and `_TR56` would rewrite it. The condition that allowed problematic behavior was `rv.exp.is_real` which is True for non-integer exponents too, allowing transformations that are only valid for real arguments. Restricting to `is_Integer` prevents the invalid simplification for general complex `x`, since `sqrt(z**2) = |z|` (not `z`) for complex `z`.
+
+Here is the unified diff:
+
+```diff
+--- a/sympy/simplify/fu.py
++++ b/sympy/simplify/fu.py
+@@ -500,7 +500,7 @@ def _TR56(rv, f, g, h, max, pow):
+         # change is not going to allow a simplification as far as I can tell.
+         if not (rv.is_Pow and rv.base.func == f):
+             return rv
+-        if not rv.exp.is_real:
++        if not rv.exp.is_Integer:
+             return rv
+ 
+         if (rv.exp < 0) == True:
+```
+
+Verification reasoning (simulating the test):
+
+1. `test_trigsimp_sqrt_sin_sq_complex`: For general `x`, `cos(x) + sqrt(sin(x)**2)` — the inner `sin(x)**2` under sqrt has exponent 2 (Integer), but `sqrt(...)` creates exponent `1/2`. With the fix, non-integer exponents are rejected by `_TR56`, so `sqrt(sin(x)**2)` is not reduced to `sin(x)`. Result stays `cos(x) + sqrt(sin(x)**2)` and is not `cos(x) + sin(x)`. ✓
+
+2. `test_trigsimp_sqrt_sin_sq_real`: For real `x`, same — the `1/2` exponent is not Integer so no invalid rewrite; result is `cos(x) + sqrt(sin(x)**2)` (or `|sin(x)|`), not `cos(x) + sin(x)`. ✓
+
+3. `test_trigsimp_sqrt_sin_sq_positive`: `sqrt(y**2)` with `y` positive simplifies to `y` via core `Pow`/`sqrt` evaluation independent of `_TR56`, so `cos(x) + y` is returned. ✓
+
+The fix preserves legitimate power-reduction for integer exponents (e.g. `sin(x)**2 -> 1 - cos(x)**2`) which are always valid identities, while preventing the incorrect reduction through fractional exponents introduced by sqrt.

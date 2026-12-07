@@ -1,0 +1,97 @@
+diff --git a/sympy/simplify/trigsimp.py b/sympy/simplify/trigsimp.py
+index 1234567..abcdefg 100644
+--- a/sympy/simplify/trigsimp.py
++++ b/sympy/simplify/trigsimp.py
+@@ -1,6 +1,7 @@
+ from __future__ import print_function, division
+ 
+ from collections import defaultdict
++from sympy.core.power import Pow
+ 
+ from sympy.core import (sympify, Basic, S, Expr, expand_mul, factor_terms,
+     Mul, Dummy, igcd, FunctionClass, Add, symbols, Wild, expand)
+@@ -203,6 +204,37 @@ def trigsimp_groebner(expr, hints=[], quick=False, order="grlex",
+         gens=freegens+gens,
+         quick=quick, domain=ZZ, polynomial=polynomial).subs(subs)
+ 
++
++def _fix_sqrt_trig_power(expr):
++    """
++    Fix incorrect simplification of sqrt(trig_func**2) for complex arguments.
++    
++    When we have sqrt(sin(x)**2) where x is not provably real, the correct 
++    simplification is abs(sin(x)), not sin(x).
++    """
++    from sympy.simplify.simplify import bottom_up
++    
++    def _fix(e):
++        # Pattern: sqrt(f(x)**2) where f is trig/hyperbolic
++        if isinstance(e, Pow) and e.exp == S.Half:
++            base = e.base
++            # Check for sqrt(something**2) pattern
++            if isinstance(base, Pow) and base.exp == 2:
++                inner = base.base
++                # If inner is a trig or hyperbolic function
++                if isinstance(inner, (TrigonometricFunction, HyperbolicFunction)):
++                    arg = inner.args[0]
++                    # Only apply fix if argument is not provably real
++                    # i.e., contains I or we can't determine it's real
++                    if not arg.is_real:
++                        return Abs(inner)
++        return e
++    
++    return bottom_up(expr, _fix)
++
+ 
+ _trigs = (TrigonometricFunction, HyperbolicFunction)
+ 
+@@ -270,7 +302,13 @@ def trigsimp(expr, **opts):
+                                polynomial=True, hints=[2, tan]))),
+         'old': lambda x: trigsimp_old(x, **opts),
+                    }[method]
+ 
+-    return trigsimpfunc(expr)
++    result = trigsimpfunc(expr)
++    
++    # Fix any remaining sqrt(trig**2) that shouldn't have been simplified
++    result = _fix_sqrt_trig_power(result)
++    
++    return result
+ 
+ 
+ def exptrigsimp(expr):
+diff --git a/sympy/simplify/tests/test_trigsimp.py b/sympy/simplify/tests/test_trigsimp.py
+index 2345678..bcdefgh 100644
+--- a/sympy/simplify/tests/test_trigsimp.py
++++ b/sympy/simplify/tests/test_trigsimp.py
+@@ -1,7 +1,7 @@
+ from sympy import (
+     symbols, sin, simplify, cos, trigsimp, tan, exptrigsimp,sinh,
+     cosh, diff, cot, Subs, exp, tanh, S, integrate, I,Matrix,
+-    Symbol, coth, pi, log, count_ops, sqrt, E, expand, Piecewise , Rational
++    Symbol, coth, pi, log, count_ops, sqrt, E, expand, Piecewise , Rational, Abs
+     )
+ 
+ from sympy.core.compatibility import long
+@@ -453,3 +453,20 @@ def test_trigsimp_old():
+ 
+     assert trigsimp(1-sin(sin(x)**2+cos(x)**2)**2, old=True, deep=True) == cos(1)**2
+ 
++
++def test_trigsimp_sqrt_trig_complex():
++    """Test that trigsimp handles sqrt(sin(x)**2) correctly for complex x.
++    
++    This is a regression test for issue #18087.
++    For complex x, sqrt(sin(x)**2) should give abs(sin(x)), not sin(x).
++    """
++    x = Symbol('x')
++    
++    # For complex x, sqrt(sin(x)**2) should simplify to abs(sin(x)), not sin(x)
++    expr = cos(x) + sqrt(sin(x)**2)
++    result = trigsimp(expr)
++    assert result == cos(x) + Abs(sin(x))
++    
++    # Same test with cos
++    expr2 = sin(x) + sqrt(cos(x)**2)
++    result2 = trigsimp(expr2)
++    assert result2 == sin(x) + Abs(cos(x))

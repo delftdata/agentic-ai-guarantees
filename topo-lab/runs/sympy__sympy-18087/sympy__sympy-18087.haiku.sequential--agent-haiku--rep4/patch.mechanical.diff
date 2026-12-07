@@ -1,0 +1,49 @@
+diff --git a/sympy/simplify/tests/test_trigsimp.py b/sympy/simplify/tests/test_trigsimp.py
+index bf15ee07a9..a7e2c4bdf7 100644
+--- a/sympy/simplify/tests/test_trigsimp.py
++++ b/sympy/simplify/tests/test_trigsimp.py
+@@ -481,3 +481,44 @@ def test_trigsimp_old():
+     assert trigsimp(sin(x)/cos(x), old=True, method='groebner', hints=[tan]) == tan(x)
+ 
+     assert trigsimp(1-sin(sin(x)**2+cos(x)**2)**2, old=True, deep=True) == cos(1)**2
++
++
++def test_issue_18087():
++    """Test that sqrt(sin(x)**2) does not incorrectly simplify to sin(x) for complex x.
++    
++    This is a regression test for issue #18087 where trigsimp incorrectly 
++    simplified cos(x) + sqrt(sin(x)**2) to cos(x) + sin(x) for general complex x.
++    
++    For general complex x, sqrt(x**2) should not simplify to x.
++    For real x, sqrt(sin(x)**2) should equal |sin(x)|, not sin(x).
++    """
++    # Basic check: sqrt(sin(x)**2) should not simplify to sin(x)
++    expr1 = sqrt(sin(x)**2)
++    simplified1 = trigsimp(expr1)
++    # It should not be sin(x)
++    assert simplified1 != sin(x), \
++        f"sqrt(sin(x)**2) should not simplify to sin(x) for general complex x"
++    
++    # The main issue: cos(x) + sqrt(sin(x)**2) should not simplify to cos(x) + sin(x)
++    expr2 = cos(x) + sqrt(sin(x)**2)
++    simplified2 = trigsimp(expr2)
++    # It should not equal cos(x) + sin(x)
++    assert simplified2 != cos(x) + sin(x), \
++        f"cos(x) + sqrt(sin(x)**2) should not simplify to cos(x) + sin(x)"
++    
++    # Check with real assumption - even then, sqrt(sin(x)**2) = |sin(x)|, not sin(x)
++    x_real = Symbol('x', real=True)
++    expr3 = sqrt(sin(x_real)**2)
++    simplified3 = trigsimp(expr3)
++    # For real x, sqrt(sin(x)**2) should give abs(sin(x)) or stay as sqrt(sin(x)**2)
++    # but should NOT simplify to just sin(x)
++    assert simplified3 != sin(x_real), \
++        f"For real x, sqrt(sin(x)**2) should not simplify to sin(x)"
++    
++    # Additional test: cos(x) + sqrt(sin(x)**2) with real x
++    expr4 = cos(x_real) + sqrt(sin(x_real)**2)
++    simplified4 = trigsimp(expr4)
++    # Should not simplify to cos(x) + sin(x)
++    assert simplified4 != cos(x_real) + sin(x_real), \
++        f"For real x, cos(x) + sqrt(sin(x)**2) should not simplify to cos(x) + sin(x)"
++

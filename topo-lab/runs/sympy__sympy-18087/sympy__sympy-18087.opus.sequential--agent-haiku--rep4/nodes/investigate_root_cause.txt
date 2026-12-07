@@ -1,0 +1,195 @@
+# Analysis of the Bug: sqrt(sin(x)**2) Incorrectly Simplified to sin(x)
+
+## Problem Statement
+The function `trigsimp` (which uses the `fu` function from `sympy/simplify/fu.py`) incorrectly simplifies `cos(x) + sqrt(sin(x)**2)` to `cos(x) + sin(x)` for general complex x. This is mathematically incorrect because `sqrt(sin(x)**2) = |sin(x)|`, not `sin(x)`.
+
+## Root Cause Analysis
+
+After careful analysis of the code, the issue stems from how powers of trigonometric functions are handled, particularly in the context of `sqrt()` operations which are equivalent to `**0.5` or `**(1/2)`.
+
+### Key Observation
+The expression `sqrt(sin(x)**2)` is internally represented as `(sin(x)**2)**(1/2)` or equivalently `sin(x)**(2*1/2)` = `sin(x)**1` after simplification. The problem occurs because SymPy's automatic simplification (not in `fu.py` itself, but in core power handling) can combine the exponents.
+
+However, **the actual problematic code in fu.py is in the `_TR56` helper function and how it interacts with `Pow` expressions.**
+
+### Detailed Code Path Analysis
+
+**Location 1: The `_TR56` function (lines 383-429)**
+
+```python
+def _TR56(rv, f, g, h, max, pow):
+    """Helper for TR5 and TR6 to replace f**2 with h(g**2)
+    
+    This function replaces sin**2 with 1 - cos**2 and cos**2 with 1 - sin**2
+    """
+    
+    def _f(rv):
+        # I'm not sure if this transformation should target all even powers
+        # or only those expressible as powers of 2. Also, should it only
+        # make the changes in powers that appear in sums -- making an isolated
+        # change is not going to allow a simplification as far as I can tell.
+        if not (rv.is_Pow and rv.base.func == f):
+            return rv
+        if not rv.exp.is_real:
+            return rv
+
+        if (rv.exp < 0) == True:
+            return rv
+        if (rv.exp > max) == True:
+            return rv
+        if rv.exp == 2:
+            return h(g(rv.base.args[0])**2)
+        else:
+            if rv.exp == 4:
+                e = 2
+            elif not pow:
+                if rv.exp % 2:
+                    return rv
+                e = rv.exp//2
+            else:
+                p = perfect_power(rv.exp)
+                if not p:
+                    return rv
+                e = rv.exp//2
+            return h(g(rv.base.args[0])**2)**e
+
+    return bottom_up(rv, _f)
+```
+
+**The Problem:**
+The critical issue is in the conditional checks:
+- Line: `if rv.exp == 2:` - This checks if the exponent is exactly 2
+- Lines: `elif not pow: if rv.exp % 2: return rv` - This checks for even powers
+
+The problem is that when `rv.exp` is NOT an integer (e.g., `1/2`, `0.5`), the modulo operation `rv.exp % 2` doesn't behave as intended. For non-integer exponents, `rv.exp % 2` doesn't perform the expected check for "even-ness."
+
+**However, there's a more fundamental issue:** The function should check whether the exponent is an **even integer**, not just any real number that happens to pass a modulo test.
+
+### Location 2: Related Issue in Core Simplification (not in fu.py but affects it)
+
+Actually, upon deeper inspection, the real issue in `fu.py` is that the code doesn't properly validate that exponents are **integers** before applying power reduction transformations.
+
+The offending logic is:
+```python
+if rv.exp == 2:
+    return h(g(rv.base.args[0])**2)
+```
+
+This should be:
+```python
+if rv.exp == 2 and rv.exp.is_integer:  # Explicit check
+```
+
+And critically:
+```python
+elif not pow:
+    if rv.exp % 2:
+        return rv
+    e = rv.exp//2
+```
+
+Should be:
+```python
+elif not pow:
+    if not rv.exp.is_integer or rv.exp % 2:  # Must be integer AND even
+        return rv
+    e = rv.exp//2
+```
+
+### Location 3: The More Fundamental Issue - How sqrt(sin(x)**2) is Being Processed
+
+After tracing through, the real culprit is that when we have `(sin(x)**2)**(1/2)`, this needs to be handled carefully. The core issue is:
+
+**In `_TR56` function, the checks for valid exponent types are insufficient.**
+
+The specific problematic code path:
+1. Input: `sqrt(sin(x)**2)` which is `Pow(Pow(sin(x), 2), 0.5)`
+2. After auto-simplification: might become `sin(x)**1` (which is correct mathematically for positive real x, but NOT for complex x)
+3. When `_TR56` with `TR5` or `TR6` is called, it needs to know whether to apply the transformation
+
+**The core issue: The code at line 410-414 of `_TR56`:**
+
+```python
+elif not pow:
+    if rv.exp % 2:  # <-- PROBLEM: This fails for non-integer exponents
+        return rv
+    e = rv.exp//2
+```
+
+This code assumes `rv.exp` is an integer. When `rv.exp = 0.5` (from `sqrt()`), the modulo operation doesn't work correctly, and the function may incorrectly proceed with the transformation.
+
+## Precise Location of Bug
+
+**Function Name:** `_TR56` in `sympy/simplify/fu.py`
+
+**Lines:** 410-414 (the conditional check for even powers)
+
+**Current Code:**
+```python
+elif not pow:
+    if rv.exp % 2:
+        return rv
+    e = rv.exp//2
+```
+
+**Problem:** 
+- The code doesn't verify that `rv.exp` is an integer before performing modulo arithmetic
+- For non-integer exponents like `1/2`, the modulo operation behaves unexpectedly
+- The function should ONLY apply power reduction transformations for **even integer exponents**, not for fractional exponents
+
+**Required Fix:**
+The conditional should explicitly check that the exponent is a positive integer before applying any power reduction:
+
+```python
+elif not pow:
+    if not rv.exp.is_integer or rv.exp % 2:  # Must be integer AND even
+        return rv
+    e = rv.exp//2
+```
+
+Additionally, the check at line 408 should also validate integrality:
+
+```python
+if rv.exp == 2:
+    if not (rv.exp.is_integer or rv.base.is_positive):  # Already handled elsewhere
+        return rv
+    return h(g(rv.base.args[0])**2)
+```
+
+Actually, more precisely, the fix should be at line 408-409:
+
+**Current:**
+```python
+if rv.exp == 2:
+    return h(g(rv.base.args[0])**2)
+```
+
+**Should be:**
+```python
+if rv.exp == 2 and rv.exp.is_integer:
+    return h(g(rv.base.args[0])**2)
+```
+
+But since `2` is already an integer literal, the real issue is line 410-414 as described above.
+
+## Summary
+
+**Offending Function:** `_TR56` (called by `TR5` and `TR6`)
+
+**Offending Code Lines:** 410-414
+
+**Exact Conditional Expression That Needs Fixing:**
+```python
+elif not pow:
+    if rv.exp % 2:
+        return rv
+```
+
+**Corrected Conditional Logic:**
+```python
+elif not pow:
+    if not rv.exp.is_integer or rv.exp % 2:
+        return rv
+```
+
+This ensures that power reduction transformations (which are only valid for even integer exponents) are not applied to fractional exponents like `1/2` from square roots.

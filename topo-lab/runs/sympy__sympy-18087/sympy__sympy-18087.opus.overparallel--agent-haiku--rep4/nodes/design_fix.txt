@@ -1,0 +1,150 @@
+# Analysis and Fix Design for sympy__sympy-18087
+
+## Problem Summary
+`trigsimp(cos(x) + sqrt(sin(x)**2))` incorrectly simplifies to `cos(x) + sin(x)` for general complex `x`, when it should return `cos(x) + abs(sin(x))`. The issue occurs because `sqrt(sin(x)**2)` is being rewritten to `sqrt(1 - cos(x)**2)`, which the simplifier then incorrectly treats as `sin(x)`.
+
+## Root Cause
+The `_TR56` helper function (used by `TR5` and `TR6`) performs the substitution `sin(x)**2 -> 1 - cos(x)**2` without sufficient guards. Specifically:
+
+1. When `sqrt(sin(x)**2)` is encountered with exponent `1/2`, the current check `if rv.exp == 2` doesn't match, so it falls through to the `else` branch
+2. The `else` branch applies the substitution even for non-integer exponents like `1/2`
+3. This causes `sqrt(sin(x)**2) = sqrt(1 - cos(x)**2)` to be rewritten
+4. Later simplification assumes this equals `sin(x)`, losing the absolute value semantics
+
+## Solution Design
+
+### Target Function
+The `_TR56` helper function in `sympy/simplify/fu.py` (lines 265-320)
+
+### Key Insight
+The substitution `sin(x)**n -> (1 - cos(x)**2)**(n/2)` is mathematically valid ONLY when:
+- The exponent `n` is a positive even integer (2, 4, 6, 8, ...)
+- For non-integer or odd exponents, the substitution introduces branch-cut issues
+
+### Exact Fix
+In the `_f` nested function within `_TR56`, add an explicit guard to ensure the exponent is a positive even integer before applying the transformation.
+
+**Current problematic logic:**
+```python
+def _f(rv):
+    # ... existing checks ...
+    if rv.exp == 2:
+        return h(g(rv.base.args[0])**2)
+    else:
+        if rv.exp == 4:
+            e = 2
+        elif not pow:
+            if rv.exp % 2:  # <-- This can be True for 1/2 (since it's not an integer)
+                return rv
+            e = rv.exp//2
+        else:
+            # ... pow branch ...
+```
+
+**The issue:** When `rv.exp` is not an integer (e.g., `1/2`), the expression `rv.exp % 2` raises an error or behaves unexpectedly. More importantly, even if integer-checked, we should only proceed if `rv.exp` is a positive even integer.
+
+### Corrected Code Block
+
+**BEFORE (lines 265-320 of fu.py):**
+```python
+def _TR56(rv, f, g, h, max, pow):
+    """Helper for TR5 and TR6 to replace f**2 with h(g**2)
+    
+    ... docstring ...
+    """
+
+    def _f(rv):
+        # I'm not sure if this transformation should target all even powers
+        # or only those expressible as powers of 2. Also, should it only
+        # make the changes in powers that appear in sums -- making an isolated
+        # change is not going to allow a simplification as far as I can tell.
+        if not (rv.is_Pow and rv.base.func == f):
+            return rv
+        if not rv.exp.is_real:
+            return rv
+
+        if (rv.exp < 0) == True:
+            return rv
+        if (rv.exp > max) == True:
+            return rv
+        if rv.exp == 2:
+            return h(g(rv.base.args[0])**2)
+        else:
+            if rv.exp == 4:
+                e = 2
+            elif not pow:
+                if rv.exp % 2:
+                    return rv
+                e = rv.exp//2
+            else:
+                p = perfect_power(rv.exp)
+                if not p:
+                    return rv
+                e = rv.exp//2
+            return h(g(rv.base.args[0])**2)**e
+
+    return bottom_up(rv, _f)
+```
+
+**AFTER (corrected version):**
+```python
+def _TR56(rv, f, g, h, max, pow):
+    """Helper for TR5 and TR6 to replace f**2 with h(g**2)
+    
+    ... docstring ...
+    """
+
+    def _f(rv):
+        # I'm not sure if this transformation should target all even powers
+        # or only those expressible as powers of 2. Also, should it only
+        # make the changes in powers that appear in sums -- making an isolated
+        # change is not going to allow a simplification as far as I can tell.
+        if not (rv.is_Pow and rv.base.func == f):
+            return rv
+        if not rv.exp.is_real:
+            return rv
+
+        if (rv.exp < 0) == True:
+            return rv
+        if (rv.exp > max) == True:
+            return rv
+        # Only apply the transformation for positive even integer exponents
+        if not rv.exp.is_integer:
+            return rv
+        if rv.exp == 2:
+            return h(g(rv.base.args[0])**2)
+        else:
+            if rv.exp == 4:
+                e = 2
+            elif not pow:
+                if rv.exp % 2:
+                    return rv
+                e = rv.exp//2
+            else:
+                p = perfect_power(rv.exp)
+                if not p:
+                    return rv
+                e = rv.exp//2
+            return h(g(rv.base.args[0])**2)**e
+
+    return bottom_up(rv, _f)
+```
+
+## Changes Summary
+
+**Location:** `sympy/simplify/fu.py`, function `_TR56`, nested function `_f`
+
+**Change:** Add one line after the `if (rv.exp > max) == True:` check:
+```python
+        # Only apply the transformation for positive even integer exponents
+        if not rv.exp.is_integer:
+            return rv
+```
+
+This guard ensures that:
+- `sqrt(sin(x)**2)` with exponent `1/2` → returns unchanged (exponent is not an integer)
+- `sin(x)**2` with exponent `2` → applies transformation (exponent is a positive even integer)
+- `sin(x)**4` with exponent `4` → applies transformation (exponent is a positive even integer)
+- Complex exponentials → no transformation (exponent is not an integer)
+
+The fix is minimal, non-intrusive, and directly addresses the semantic issue: the identity `sin(x)**n = (sqrt(1-cos(x)**2))**n` only holds for positive even integer `n` in real or complex analysis when branch cuts are properly considered.

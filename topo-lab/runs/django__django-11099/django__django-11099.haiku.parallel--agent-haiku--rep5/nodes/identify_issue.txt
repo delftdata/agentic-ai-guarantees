@@ -1,0 +1,51 @@
+# Analysis of Username Validator Regex Issue
+
+## Problem Statement
+
+The Django authentication validators in `django/contrib/auth/validators.py` contain a security/validation issue where username validators incorrectly accept usernames with trailing newlines.
+
+## Root Cause
+
+Both `ASCIIUsernameValidator` and `UnicodeUsernameValidator` classes use the regex pattern:
+```
+r'^[\w.@+-]+$'
+```
+
+This pattern uses Python regex anchors `^` and `$`, which have specific behavior:
+- `^` correctly matches only at the string start
+- `$` matches at the string end OR before a trailing newline character
+
+This is a known Python regex quirk documented in the Python `re` module documentation. The `$` anchor does not strictly require the end of string; it also matches before a final newline, allowing invalid usernames like `"validuser\n"` to pass validation.
+
+## Impact
+
+- Usernames ending with newline characters (`\n`) would incorrectly be accepted as valid
+- This could lead to unexpected behavior in systems relying on strict username validation
+- The validator's intent to only allow alphanumeric characters plus `.`, `@`, `+`, and `-` is not fully enforced
+
+## Solution
+
+Replace the regex anchors with their strict equivalents:
+```
+r'\A[\w.@+-]+\Z'
+```
+
+Where:
+- `\A` matches only at the absolute start of the string (never before newlines)
+- `\Z` matches only at the absolute end of the string (never before trailing newlines)
+
+## Files Affected
+
+**django/contrib/auth/validators.py**
+
+Two validator classes require changes:
+1. `ASCIIUsernameValidator.regex` - Line containing `r'^[\w.@+-]+$'`
+2. `UnicodeUsernameValidator.regex` - Line containing `r'^[\w.@+-]+$'`
+
+## Why This Fix Is Correct
+
+- Changes only the regex patterns; no logic modifications needed
+- Non-breaking for valid usernames (all currently accepted usernames will still be accepted)
+- Breaking only for invalid edge cases (usernames with trailing newlines, which should not be accepted)
+- Aligns with Python regex best practices for strict string boundary matching
+- Minimal change with clear intent and high confidence in correctness

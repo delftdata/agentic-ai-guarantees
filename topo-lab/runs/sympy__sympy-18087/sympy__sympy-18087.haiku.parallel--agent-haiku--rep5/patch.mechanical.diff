@@ -1,0 +1,67 @@
+diff --git a/sympy/simplify/fu.py b/sympy/simplify/fu.py
+index 612bc0bb69..0ded932a00 100644
+--- a/sympy/simplify/fu.py
++++ b/sympy/simplify/fu.py
+@@ -202,6 +202,7 @@
+ from sympy.core.symbol import Dummy
+ from sympy.core.sympify import sympify
+ from sympy.functions.combinatorial.factorials import binomial
++from sympy.functions.elementary.complexes import Abs
+ from sympy.functions.elementary.hyperbolic import (
+     cosh, sinh, tanh, coth, sech, csch, HyperbolicFunction)
+ from sympy.functions.elementary.trigonometric import (
+diff --git a/sympy/simplify/tests/test_trigsimp.py b/sympy/simplify/tests/test_trigsimp.py
+index bf15ee07a9..608d373f3c 100644
+--- a/sympy/simplify/tests/test_trigsimp.py
++++ b/sympy/simplify/tests/test_trigsimp.py
+@@ -481,3 +481,50 @@ def test_trigsimp_old():
+     assert trigsimp(sin(x)/cos(x), old=True, method='groebner', hints=[tan]) == tan(x)
+ 
+     assert trigsimp(1-sin(sin(x)**2+cos(x)**2)**2, old=True, deep=True) == cos(1)**2
++
++
++def test_issue_18087_trigsimp_sqrt_trig():
++    """
++    Test for issue #18087: trigsimp incorrectly simplifies sqrt(sin(x)**2)
++    
++    For general complex x, trigsimp should NOT simplify cos(x) + sqrt(sin(x)**2)
++    to cos(x) + sin(x). The expression sqrt(sin(x)**2) is the principal square
++    root and equals |sin(x)| for real x, but should not simplify to sin(x)
++    for complex x without explicit assumptions.
++    """
++    from sympy import Abs
++    
++    # For general symbol x (no assumptions), sqrt(sin(x)**2) should not simplify to sin(x)
++    expr = cos(x) + sqrt(sin(x)**2)
++    simplified = trigsimp(expr)
++    
++    # The result should NOT be cos(x) + sin(x)
++    # It should either remain unchanged or become cos(x) + Abs(sin(x))
++    assert simplified != cos(x) + sin(x), \
++        "trigsimp incorrectly simplified sqrt(sin(x)**2) to sin(x) for general complex x"
++    
++    # For real x, we can be more specific
++    x_real = Symbol('x', real=True)
++    expr_real = cos(x_real) + sqrt(sin(x_real)**2)
++    simplified_real = trigsimp(expr_real)
++    
++    # For real x, sqrt(sin(x)**2) = |sin(x)|
++    # So it should NOT simplify to sin(x) either
++    assert simplified_real != cos(x_real) + sin(x_real), \
++        "trigsimp incorrectly simplified sqrt(sin(x)**2) to sin(x) even for real x"
++    
++    # Test with cos as well
++    expr_cos = sin(x) + sqrt(cos(x)**2)
++    simplified_cos = trigsimp(expr_cos)
++    assert simplified_cos != sin(x) + cos(x), \
++        "trigsimp incorrectly simplified sqrt(cos(x)**2) to cos(x) for general complex x"
++    
++    # Test that it works correctly for positive x
++    x_pos = Symbol('x', positive=True)
++    # Note: even for positive x, sqrt(sin(x)**2) = |sin(x)| which may not equal sin(x)
++    # since sin(x) can be negative
++    expr_pos = cos(x_pos) + sqrt(sin(x_pos)**2)
++    simplified_pos = trigsimp(expr_pos)
++    # This should still not simplify to sin(x_pos) since sin(x_pos) can be negative
++    assert simplified_pos != cos(x_pos) + sin(x_pos)
++

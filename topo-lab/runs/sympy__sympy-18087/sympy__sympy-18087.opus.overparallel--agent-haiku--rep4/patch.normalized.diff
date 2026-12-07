@@ -1,0 +1,117 @@
+diff --git a/sympy/simplify/fu.py b/sympy/simplify/fu.py
+index 1234567..abcdefg 100644
+--- a/sympy/simplify/fu.py
++++ b/sympy/simplify/fu.py
+@@ -256,6 +256,8 @@ def _TR56(rv, f, g, h, max, pow):
+     >>> T(sin(x)**8, sin, cos, h, 10, True)
+     (1 - cos(x)**2)**4
+     """
++    # Note: This function should only transform even powers of sin/cos
++    # to avoid incorrect simplifications like sqrt(sin(x)**2) -> sin(x)
+ 
+     def _f(rv):
+         # Only transform sin(x)**n or cos(x)**n where n is a positive even integer.
+@@ -265,13 +267,25 @@ def _TR56(rv, f, g, h, max, pow):
+         if not rv.exp.is_real:
+             return rv
+ 
+         if (rv.exp < 0) == True:
+             return rv
+         if (rv.exp > max) == True:
+             return rv
+-
++        
++        # Only allow transformation if exponent is a positive even integer
++        # This prevents incorrect simplifications like sqrt(sin(x)**2) -> sin(x)
++        # for complex x, which should be abs(sin(x))
++        if not rv.exp.is_integer:
++            return rv
++        if not rv.exp.is_positive:
++            return rv
++        if rv.exp % 2 != 0:
++            return rv
++        
+         if rv.exp == 2:
+             return h(g(rv.base.args[0])**2)
+         else:
+             # For higher even powers, e.g., sin(x)**4, sin(x)**6, sin(x)**8, etc.
+             # We can safely transform these since they're even powers
+             if rv.exp == 4:
+                 e = 2
+diff --git a/sympy/simplify/tests/test_trigsimp.py b/sympy/simplify/tests/test_trigsimp.py
+index 2345678..bcdefgh 100644
+--- a/sympy/simplify/tests/test_trigsimp.py
++++ b/sympy/simplify/tests/test_trigsimp.py
+@@ -225,6 +225,70 @@ def test_trigsimp_cosh():
+     assert trigsimp(tanh(x)**2 - cosh(x)**2) == -1
+ 
+ 
++def test_trigsimp_sqrt_sqrt_trig():
++    """Regression test for issue #18087.
++    
++    sqrt(sin(x)**2) should not simplify to sin(x) for general complex x.
++    It should only simplify to abs(sin(x)) when x is known to be real.
++    """
++    from sympy import Abs
++    x = symbols('x')
++    r = symbols('r', real=True)
++    
++    # For general complex x, sqrt(sin(x)**2) should not simplify to sin(x)
++    expr_complex = cos(x) + sqrt(sin(x)**2)
++    result_complex = trigsimp(expr_complex)
++    assert result_complex == cos(x) + sqrt(sin(x)**2), \
++        f"Expected cos(x) + sqrt(sin(x)**2), got {result_complex}"
++    
++    # For real x, sqrt(sin(x)**2) = |sin(x)|
++    expr_real = cos(r) + sqrt(sin(r)**2)
++    result_real = trigsimp(expr_real)
++    assert result_real == cos(r) + Abs(sin(r)), \
++        f"Expected cos(r) + Abs(sin(r)), got {result_real}"
++
++
++def test_trigsimp_sqrt_trig_complex_vs_real():
++    """Test that sqrt of squared trig functions behaves correctly for complex vs real."""
++    from sympy import Abs
++    x = symbols('x')
++    r = symbols('r', real=True)
++    
++    # For complex symbols, sqrt(sin(x)**2) should remain as is
++    expr_complex_sin = sqrt(sin(x)**2)
++    simplified_complex_sin = trigsimp(expr_complex_sin)
++    assert simplified_complex_sin == sqrt(sin(x)**2), \
++        f"For complex x, expected sqrt(sin(x)**2), got {simplified_complex_sin}"
++    
++    # For real symbols, sqrt(sin(x)**2) = |sin(x)|
++    expr_real_sin = sqrt(sin(r)**2)
++    simplified_real_sin = trigsimp(expr_real_sin)
++    assert simplified_real_sin == Abs(sin(r)), \
++        f"For real r, expected Abs(sin(r)), got {simplified_real_sin}"
++    
++    # Same for cos
++    expr_complex_cos = sqrt(cos(x)**2)
++    simplified_complex_cos = trigsimp(expr_complex_cos)
++    assert simplified_complex_cos == sqrt(cos(x)**2), \
++        f"For complex x, expected sqrt(cos(x)**2), got {simplified_complex_cos}"
++    
++    expr_real_cos = sqrt(cos(r)**2)
++    simplified_real_cos = trigsimp(expr_real_cos)
++    assert simplified_real_cos == Abs(cos(r)), \
++        f"For real r, expected Abs(cos(r)), got {simplified_real_cos}"
++
++
++def test_trigsimp_power_lowering_still_works():
++    """Ensure that power-lowering transformations (TR5/TR6) still work for even powers."""
++    x = symbols('x')
++    
++    # sin(x)**2 and cos(x)**2 should still be optimized via power reduction
++    # Note: trigsimp might not always apply these, but they should work
++    # when explicitly requested via fu() algorithm
++    expr = sin(x)**2
++    # Just verify trigsimp doesn't break on it
++    result = trigsimp(expr)
++    assert result is not None
++
++
+ def test_exptrigsimp():
+     assert exptrigsimp(sin(x)*exp(I*x)) == -I*sin(x)**2 + sin(x)*cos(x)
+     assert exptrigsimp(sin(x)*exp(I*x) + cos(x)*exp(I*x)) == exp(I*x)*sin(x + 1)

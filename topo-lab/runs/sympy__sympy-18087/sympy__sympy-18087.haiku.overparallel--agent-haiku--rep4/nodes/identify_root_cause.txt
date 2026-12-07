@@ -1,0 +1,90 @@
+# Analysis of the trigsimp Issue
+
+## Problem Statement
+The issue is that `trigsimp` incorrectly simplifies `cos(x) + sqrt(sin(x)**2)` to `cos(x) + sin(x)` for general complex `x`, when it should remain `cos(x) + abs(sin(x))` or be left unchanged.
+
+## Root Cause Analysis
+
+After examining the code, the issue stems from automatic simplification of `sqrt(x**2)` to `x` in SymPy's core, which occurs **before** `trigsimp` is even called.
+
+However, the trigsimp function and related transformations can make this problem worse through several mechanisms:
+
+### 1. **Primary Issue: Core Simplification (Pre-trigsimp)**
+In SymPy's power simplification (not shown in provided files but fundamental), `sqrt(sin(x)**2)` is automatically simplified to `sin(x)` without checking if `sin(x)` is real and non-negative. This is incorrect for complex `x` where `sin(x)` can be complex.
+
+### 2. **Secondary Issues in trigsimp.py**
+
+**Location: `__trigsimp()` function (~line 1096-1210)**
+
+The function applies various pattern-matching transformations in this order:
+- Line 1096-1140: Processes multiplication patterns with `matchers_division`
+- Line 1142-1180: Processes addition patterns with `matchers_identity` and `matchers_add`
+- Line 1182-1210: Attempts rewriting with `exp` and factoring
+
+The critical section is at lines 1182-1210:
+```python
+try:
+    if not expr.has(*_trigs):
+        raise TypeError
+    e = expr.atoms(exp)
+    new = expr.rewrite(exp, deep=deep)
+    if new == e:
+        raise TypeError
+    fnew = factor(new)
+    if fnew != new:
+        new = sorted([new, factor(new)], key=count_ops)[0]
+    # if all exp that were introduced disappeared then accept it
+    if not (new.atoms(exp) - e):
+        expr = new
+except TypeError:
+    pass
+```
+
+This rewrite to exponential form can inadvertently apply `sqrt(sin(x)**2) = sin(x)` without domain checking.
+
+### 3. **Issue in fu.py - TR5 and TR6 Transformations**
+
+**Location: `_TR56()` function (~line 365-410) and `TR5()` / `TR6()` (~line 413-442)**
+
+These transformations replace powers of sine and cosine:
+```python
+def TR5(rv, max=4, pow=False):
+    """Replacement of sin**2 with 1 - cos(x)**2."""
+    return _TR56(rv, sin, cos, lambda x: 1 - x, max=max, pow=pow)
+```
+
+The `_TR56()` helper applies the identity `sin(x)**2 = 1 - cos(x)**2`, which is correct algebraically but the subsequent simplifications can introduce issues when these expressions are further simplified.
+
+**Location: `_futrig()` function in trigsimp.py (~line 1403-1450)**
+
+The transformation tree applies multiple rules including `TR5` and `TR6`, which can interact with other simplifications to produce incorrect results for complex arguments.
+
+### 4. **Specific Problem with Absolute Values**
+
+The core issue is that **nowhere in trigsimp.py, fu.py, or the related simplification code is there a check for whether expressions should be wrapped in `Abs()`** when simplifying expressions like `sqrt(sin(x)**2)`.
+
+The assumption throughout is:
+- `sqrt(f(x)**2) → f(x)` for any function `f`
+
+But this is only valid when `f(x)` is real and non-negative. For general complex `x`:
+- `sqrt(sin(x)**2) → Abs(sin(x))`
+
+## Missing Safeguard
+
+The proper fix would be to add logic that:
+
+1. **In radsimp.py**: When handling expressions with square roots of powers, check if the base could be complex or negative, and preserve or introduce `Abs()` accordingly.
+
+2. **In trigsimp.py**: Before applying transformations in `__trigsimp()` that simplify power expressions, check the domain assumptions on the variables.
+
+3. **In fu.py**: Add a check in the transformation rules (particularly `TR5`, `TR6`, and related power-reducing rules) to handle complex arguments properly.
+
+## Conclusion
+
+The bug exists because:
+1. SymPy's core automatically simplifies `sqrt(sin(x)**2)` → `sin(x)` without domain checking
+2. `trigsimp` applies various algebraic transformations that assume real domains
+3. No transformation checks whether its input variables might be complex
+4. The `Abs()` function is never introduced to handle complex cases
+
+The fix requires adding domain-aware logic to avoid simplifying `sqrt(expr**2)` to `expr` when `expr` might not be real and non-negative.

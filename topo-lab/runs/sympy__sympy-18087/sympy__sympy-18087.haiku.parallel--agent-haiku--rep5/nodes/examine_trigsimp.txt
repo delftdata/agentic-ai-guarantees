@@ -1,0 +1,53 @@
+# Analysis of trigsimp.py for sqrt(sin(x)**2) Issue
+
+## Problem Summary
+The issue is that `trigsimp(cos(x) + sqrt(sin(x)**2))` incorrectly simplifies to `cos(x) + sin(x)` for general complex `x`, when it should simplify to `cos(x) + abs(sin(x))`. The function works correctly when `x` is assumed to be real.
+
+## Root Cause Analysis
+
+### 1. **Main Entry Point: `trigsimp()` function**
+The main `trigsimp()` function (lines 519-567) dispatches to different simplification methods based on the `method` parameter:
+- Default method is `'matching'` which calls `futrig(x)`
+- Other methods include `'groebner'`, `'combined'`, `'fu'`, and `'old'`
+
+### 2. **The Problem: `futrig()` and `_futrig()` functions**
+Lines 1065-1103 (`futrig`) and 1106-1156 (`_futrig`) are the culprits.
+
+The `_futrig()` function applies a series of transformations via the `tree` structure. Specifically, the issue lies in how these transformations handle radical expressions containing trigonometric functions.
+
+### 3. **Specific Problematic Transformation**
+Looking at the transformation tree in `_futrig()`:
+- Line 1119: `TR5` is applied which handles "sin-pow -> cos_pow" transformations
+- Line 1123: `factor` and `normal()` operations are applied
+- Line 1130: `expand_mul` is applied with `TR5(x)` and `TR15(x)`
+
+**The core issue**: When `sqrt(sin(x)**2)` is encountered, the standard algebraic simplification `sqrt(a**2) → a` is applied **without considering that `sin(x)` can be negative for complex `x`**.
+
+### 4. **Where the Incorrect Simplification Occurs**
+
+The simplification likely happens through one of these paths:
+
+1. **In `_futrig()` at the factor/expand operations**: When `sqrt(sin(x)**2)` is processed, the expansion and factoring operations may inadvertently apply the rule `sqrt(sin(x)**2) = sin(x)` without domain checking.
+
+2. **In the underlying power simplification**: The issue is in how SymPy's core power simplification handles `sqrt(a**2)`. The transformation `sqrt(sin(x)**2) → sin(x)` is **mathematically incorrect for complex arguments** because the correct simplification should be `sqrt(sin(x)**2) → abs(sin(x))`.
+
+### 5. **The Real Issue: Core Power Simplification**
+
+The problem is not primarily in `trigsimp.py` itself, but rather in how the underlying `sqrt()` and power simplification works. However, `trigsimp()` and `futrig()` **amplify** this problem because:
+
+- When `trigsimp()` processes expressions with radicals containing trig functions, it applies expansions and rewrites
+- The `expand_mul` and `factor` operations in `_futrig()` don't preserve the distinction between `sqrt(sin(x)**2)` and `abs(sin(x))`
+- For **real** `x`, this doesn't matter because `sin(x)` is real, so `sqrt(sin(x)**2) = abs(sin(x)) = sin(x)` when `sin(x) ≥ 0` and `abs(sin(x)) = -sin(x)` when `sin(x) < 0`
+
+### 6. **Why It Works for Real x**
+
+When `x` is assumed real, SymPy likely uses domain information to correctly simplify through the real-domain-specific power rules, which handle the absolute value correctly.
+
+## Conclusion
+
+The bug occurs in the interaction between:
+1. SymPy's core power/radical simplification (which assumes positivity)
+2. The `futrig()` and `_futrig()` transformation pipeline which applies multiple algebraic manipulations
+3. The expansion/factoring operations that don't preserve domain-dependent simplification rules
+
+**The fix needs to be in `_futrig()` or in the underlying power simplification to ensure that `sqrt(sin(x)**2)` is not simplified to `sin(x)` for general complex `x` without proper domain checking.**

@@ -1,0 +1,18 @@
+diff --git a/sympy/simplify/fu.py b/sympy/simplify/fu.py
+index 612bc0bb69..eb775b5121 100644
+--- a/sympy/simplify/fu.py
++++ b/sympy/simplify/fu.py
+@@ -513,10 +513,12 @@ def _f(rv):
+             if rv.exp == 4:
+                 e = 2
+             elif not pow:
+-                if rv.exp % 2:
++                if not rv.exp.is_integer or rv.exp % 2:
+                     return rv
+                 e = rv.exp//2
+             else:
++                if not rv.exp.is_integer:
++                    return rv
+                 p = perfect_power(rv.exp)
+                 if not p:
+                     return rv

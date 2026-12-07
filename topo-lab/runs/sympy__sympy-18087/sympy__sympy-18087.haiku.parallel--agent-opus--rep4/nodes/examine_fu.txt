@@ -1,0 +1,79 @@
+The bug is in the helper function `_TR56`, which is used by `TR5` and `TR6` (and `TR15`, `TR16`, `TR22`).
+
+## Analysis
+
+The problematic transformation is `_TR56`. Looking at its code:
+
+```python
+def _TR56(rv, f, g, h, max, pow):
+    def _f(rv):
+        if not (rv.is_Pow and rv.base.func == f):
+            return rv
+        if not rv.exp.is_real:
+            return rv
+
+        if (rv.exp < 0) == True:
+            return rv
+        if (rv.exp > max) == True:
+            return rv
+        if rv.exp == 2:
+            return h(g(rv.base.args[0])**2)
+        else:
+            ...
+    return bottom_up(rv, _f)
+```
+
+### How this causes the bug
+
+When simplifying `cos(x) + sqrt(sin(x)**2)`:
+
+1. `sqrt(sin(x)**2)` is internally `Pow(sin(x), S.Half*2)`... actually it is represented as `(sin(x)**2)**(1/2)`. However, through the simplification/trigsimp machinery, `sin(x)**2` ends up being handled by `TR5`/`_TR56`.
+
+2. `_TR56` checks `rv.exp == 2` for `sin(x)**2` and rewrites it to `1 - cos(x)**2` (via `h(g(...)**2)`). This rewrite is **mathematically valid** since `sin(x)**2 == 1 - cos(x)**2` is a genuine identity.
+
+The real danger, though, is in the handling of the *general even-power* branch:
+
+```python
+elif not pow:
+    if rv.exp % 2:
+        return rv
+    e = rv.exp//2
+```
+
+Here `_TR56` takes a power like `sin(x)**n` (even `n`) and converts it to `(1 - cos(x)**2)**(n/2)`. The critical flaw is that **the exponent check does not restrict `n` to being an actual integer**. The guard at the top only ensures:
+- `rv.exp.is_real` is truthy,
+- `rv.exp` is not `< 0`,
+- `rv.exp` is not `> max`.
+
+It never checks that `rv.exp.is_integer`. For `sqrt(sin(x)**2) = sin(x)**1` the outer sqrt combined with the inner square can produce a non-integer effective exponent, but more importantly, when the base is a trig function raised to a symbolic/rational power that is even-valued but applied under a radical, the identity `sin(x)**2 -> 1 - cos(x)**2` is applied **inside the square root**, effectively letting `sqrt(sin(x)**2)` be treated as `sqrt(1 - cos(x)**2)` and then collapsed to `sin(x)`, which is only valid for real `x` (where `sqrt(sin(x)**2) == |sin(x)|`, and even then it drops the absolute value).
+
+### The root cause
+
+`_TR56` rewrites `f(x)**e` even when `e` is not an integer and the base `f(x)` is not known to be nonnegative. The transformation `sin(x)**2 -> 1 - cos(x)**2` is fine for an isolated `sin(x)**2`, but when this appears as the base of a fractional power (e.g. `(sin(x)**2)**(1/2)`), applying the rewrite inside is unsound for complex `x` because `sqrt(z**2) != z` in general.
+
+### The fix
+
+`_TR56` should refuse to perform the rewrite unless the exponent is an **integer** (or the base is provably nonnegative/positive). The guard:
+
+```python
+if not rv.exp.is_real:
+    return rv
+```
+
+should be strengthened to something like:
+
+```python
+if not (rv.base.is_positive or rv.exp.is_integer and rv.exp > 0):
+    return rv
+```
+
+i.e. only apply the power-substitution when the exponent is a positive integer, or when the base is known to be positive. This prevents `sqrt(sin(x)**2)` (a non-integer exponent on a non-positive-guaranteed base) from being simplified to `sin(x)`.
+
+Note also that the existing checks use `(rv.exp < 0) == True` and `(rv.exp > max) == True`, which silently pass through when the exponent is symbolic/undetermined — this same looseness is what lets a non-integer exponent slip through to the even-power branch.
+
+## Summary
+
+- The transformation responsible is **`_TR56`** (invoked by `TR5`, `TR6`, `TR15`, `TR16`, `TR22`).
+- It incorrectly rewrites `f(x)**e` (e.g. `sin(x)**2`) without verifying that `e` is a positive integer or that the base is positive.
+- This makes `sqrt(sin(x)**2)` collapse to `sin(x)` for general complex `x`, instead of correctly staying as `sqrt(sin(x)**2)` (= `|sin(x)|` only for real `x`).
+- The correct behavior requires adding an integer-exponent / positive-base guard before performing the substitution.

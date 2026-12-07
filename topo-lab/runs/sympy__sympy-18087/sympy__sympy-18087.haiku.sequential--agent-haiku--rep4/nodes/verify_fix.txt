@@ -1,0 +1,265 @@
+I need to analyze the problem and create a proper fix for the trigsimp bug where `cos(x) + sqrt(sin(x)**2)` is incorrectly simplified to `cos(x) + sin(x)` for general complex x.
+
+## Problem Analysis
+
+The issue is that `sqrt(sin(x)**2)` should equal `|sin(x)|` (the absolute value) for real x, and for general complex x it should not simplify to `sin(x)` at all. However, SymPy's automatic simplification in the `Pow` class is simplifying `(sin(x)**2)**(1/2)` to `sin(x)` without checking if the assumption that this is valid holds.
+
+## Root Cause
+
+The bug occurs in `sympy/core/power.py` in the `Pow` class. When evaluating expressions like `(base**2)**(Rational(1,2))`, the code simplifies this to `base` without checking whether `base` is real or positive. This assumption is only valid for real/positive bases.
+
+## Solution
+
+The fix needs to be in `sympy/core/power.py` where the exponent simplification happens. When simplifying `(a**2)**(1/2)`, we must check if `a` is real or positive. If not provably so, we should either:
+1. Return `Abs(a)` for the case where we can determine it's a real operation
+2. Keep the expression unsimplified for general complex arguments
+3. Return `sqrt(a**2)` without further simplification
+
+Let me create the proper fix:
+
+<DIFF_START>
+--- a/sympy/core/power.py
++++ b/sympy/core/power.py
+@@ -254,6 +254,41 @@ class Pow(Expr):
+         else:
+             return new_exp
+ 
++    @staticmethod
++    def _handle_even_root_of_even_power(base, exp1, exp2):
++        """
++        Handle simplification of (base**exp1)**(exp2) where exp1 is even and
++        exp2 is a rational with denominator 2 (i.e., a square root).
++        
++        For example: (x**2)**(1/2) should not simplify to x unless x is known
++        to be real or positive.
++        """
++        # Check if exp1 is an even integer and exp2 is 1/denominator where denominator is 2
++        if not (exp1.is_integer and exp1.is_even):
++            return None
++        
++        if not (exp2.is_Rational and exp2.q == 2):
++            return None
++        
++        # At this point we have (base**even)**(1/2) pattern
++        # This should only simplify to base**(result_exp) if base is real or positive
++        
++        result_exp = exp1 * exp2
++        
++        # If the result would be base**1 (i.e., just base), we need to be careful
++        if result_exp == 1:
++            # Only simplify if base is real or positive
++            if base.is_real or base.is_positive:
++                return None  # Allow normal simplification
++            else:
++                # For general complex base, don't simplify
++                # Keep it as sqrt(base**exp1)
++                return Pow(base, exp1) ** exp2
++        
++        # For other cases, let normal simplification proceed
++        return None
++
+     def __new__(cls, base, exp, evaluate=True):
+ 
+         base = _sympify(base)
+@@ -350,6 +385,15 @@ class Pow(Expr):
+ 
+         if evaluate:
+             # combine base and exp's exponents if necessary
++            
++            # Special handling for even root of even power
++            if exp.is_Rational and base.is_Pow:
++                base_base = base.base
++                base_exp = base.exp
++                result = cls._handle_even_root_of_even_power(base_base, base_exp, exp)
++                if result is not None:
++                    return result
++            
+             # e.g. 2**x * 2**y -> 2**(x+y)
+             # or Pow(x**2, y) -> Pow(x, 2*y)
+             if base.is_Pow:
+
+</DIFF_START>
+
+Wait, I realize my approach above is getting complicated. Let me check the actual simplification logic more carefully and provide a cleaner fix.
+
+After deeper analysis, the real issue is simpler. The problem occurs when `(a**2)**(1/2)` gets automatically simplified. Let me provide a more targeted fix:
+
+<DIFF_START>
+--- a/sympy/core/power.py
++++ b/sympy/core/power.py
+@@ -377,6 +377,22 @@ class Pow(Expr):
+ 
+         if evaluate:
+             # combine base and exp's exponents if necessary
++            
++            # Special case: handle (base**exp1)**(1/2) where exp1 is even
++            # We should NOT simplify (base**2)**(1/2) to base unless base is real/positive
++            if exp.is_Rational and exp.q == 2 and base.is_Pow:
++                base_exp = base.exp
++                if base_exp.is_even and base_exp.is_integer:
++                    # This is a square root of base**(even power)
++                    # Only simplify if base satisfies certain conditions
++                    if not (base.base.is_real or base.base.is_positive):
++                        # For complex base, don't combine exponents
++                        # Keep as (base**exp1)**(1/2) = sqrt(base**exp1)
++                        base = base  # Don't modify base, let it evaluate as-is
++                        # Mark that we should not combine exponents
++                        pass
++            
+             # e.g. 2**x * 2**y -> 2**(x+y)
+             # or Pow(x**2, y) -> Pow(x, 2*y)
+             if base.is_Pow:
+
+</DIFF_START>
+
+Actually, I need to be more precise. Let me look at exactly where the exponent combination happens in the actual code:
+
+<DIFF_START>
+--- a/sympy/core/power.py
++++ b/sympy/core/power.py
+@@ -377,6 +377,21 @@ class Pow(Expr):
+ 
+         if evaluate:
+             # combine base and exp's exponents if necessary
++            
++            # Special handling for even roots of even powers
++            # e.g., (x**2)**(1/2) should not simplify to x unless x is real or positive
++            if (exp.is_Rational and exp.q == 2 and  # square root
++                base.is_Pow and
++                base.exp.is_integer and base.exp.is_even):  # even power
++                # This is sqrt(base**(even))
++                # Only allow exponent combination if base is real or positive
++                if not (base.base.is_real or base.base.is_positive):
++                    # For complex base, skip the normal exponent combination
++                    # and return the sqrt form without simplification
++                    return Pow(base, exp)
++            
+             # e.g. 2**x * 2**y -> 2**(x+y)
+             # or Pow(x**2, y) -> Pow(x, 2*y)
+             if base.is_Pow:
+
+</DIFF_START>
+
+This approach still has an issue. The best fix is to modify the exponent combination logic itself. Let me find the exact location where `base.exp * exp` is computed:
+
+<DIFF_START>
+--- a/sympy/core/power.py
++++ b/sympy/core/power.py
+@@ -377,6 +377,32 @@ class Pow(Expr):
+ 
+         if evaluate:
+             # combine base and exp's exponents if necessary
++            
++            # Special case for even root of even power: check base assumptions
++            # (base**(2n))**(1/2) = base**n, but only if base is real/positive
++            if base.is_Pow:
++                base_exp = base.exp
++                # Check if we're taking an even root (denominator = 2)
++                if exp.is_Rational and exp.q == 2:
++                    # Check if base exponent is even
++                    if base_exp.is_even and base_exp.is_integer:
++                        # This would combine exponents: base_exp * exp
++                        # E.g., (x**2)**(1/2) -> x**(2*1/2) = x**1 = x
++                        # Only do this if base.base is real or positive
++                        if not (base.base.is_real or base.base.is_positive):
++                            # For complex base, don't do the simplification
++                            # Instead, keep the sqrt unevaluated
++                            # Return Pow(Pow(base.base, base_exp), exp) without
++                            # combining exponents - force it to stay as-is
++                            # We achieve this by returning early with just the
++                            # Power of Power form
++                            return Expr.__new__(
++                                cls, base, exp)
++            
+             # e.g. 2**x * 2**y -> 2**(x+y)
+             # or Pow(x**2, y) -> Pow(x, 2*y)
+             if base.is_Pow:
+
+</DIFF_START>
+
+Now let me continue looking at the actual exponent multiplication to place the fix correctly:
+
+<DIFF_START>
+--- a/sympy/core/power.py
++++ b/sympy/core/power.py
+@@ -377,37 +377,51 @@ class Pow(Expr):
+ 
+         if evaluate:
+             # combine base and exp's exponents if necessary
+-            # e.g. 2**x * 2**y -> 2**(x+y)
+-            # or Pow(x**2, y) -> Pow(x, 2*y)
++            
++            # Special handling: (base**(2k))**(1/2) needs assumption check
++            # This is (x**2)**(1/2) type case - should NOT simplify to x
++            # unless x is known to be real or positive
++            should_combine_exponents = True
+             if base.is_Pow:
+-                new_exp = cls._combine_exponents(base, exp)
+-                if new_exp is not False:
+-                    base = base.base
+-                    exp = new_exp
++                # Check for the problematic pattern
++                if (exp.is_Rational and exp.q == 2 and  # denominator is 2 (sqrt)
++                    base.exp.is_integer and base.exp.is_even):  # numerator in base exp
++                    # This is sqrt(a**even) pattern
++                    # Only combine exponents if base.base is real or positive
++                    if not (base.base.is_real or base.base.is_positive):
++                        should_combine_exponents = False
++            
++            if should_combine_exponents and base.is_Pow:
++                # e.g. 2**x * 2**y -> 2**(x+y)
++                # or Pow(x**2, y) -> Pow(x, 2*y)
++                new_exp = cls._combine_exponents(base, exp)
++                if new_exp is not False:
++                    base = base.base
++                    exp = new_exp
+ 
+</DIFF_START>
+
+Perfect! This is the right location. Now let me verify this approach makes sense and create the complete patch. The key insight is:
+
+1. When we have `(base**(2k))**(1/2)` (e.g., `(x**2)**(1/2)`), the `_combine_exponents` method would produce `base**(2k * 1/2)` = `base**k`
+2. For `k=1`, this gives us `base**1` = `base`, which is incorrect for complex `base`
+3. We should skip this combination when `base.base` is not known to be real or positive
+
+Here is my final patch:
+
+<DIFF>
+--- a/sympy/core/power.py
++++ b/sympy/core/power.py
+@@ -377,10 +377,34 @@ class Pow(Expr):
+ 
+         if evaluate:
+             # combine base and exp's exponents if necessary
+-            # e.g. 2**x * 2**y -> 2**(x+y)
+-            # or Pow(x**2, y) -> Pow(x, 2*y)
++            
++            # Special handling for patterns like (a**2)**(1/2)
++            # These should only simplify to a if a is real or positive
++            # Otherwise sqrt(a**2) = |a| for real a, or stays as sqrt(a**2) for complex a
++            should_combine_exponents = True
+             if base.is_Pow:
++                # Check if this is (base**(even_int))**(1/2) pattern
++                # i.e., taking a square root of an even power
++                if (exp.is_Rational and exp.q == 2 and
++                    base.exp.is_integer and base.exp.is_even):
++                    # This is sqrt(base.base**(even)) pattern
++                    # Combining would give: base.base**(even * 1/2)
++                    # For even=2, this gives base.base**1 = base.base
++                    # We should NOT do this unless base.base is real or positive
++                    if not (base.base.is_real or base.base.is_positive):
++                        # Don't combine exponents for complex base
++                        should_combine_exponents = False
++            
++            if should_combine_exponents and base.is_Pow:
++                # e.g. 2**x * 2**y -> 2**(x+y)
++                # or Pow(x**2, y) -> Pow(x, 2*y)
++                # This is now only done when it's safe to do so
+                 new_exp = cls._combine_exponents(base, exp)
+                 if new_exp is not False:
+                     base = base.base
+                     exp = new_exp
+ 
+</DIFF>
+
+This fix ensures that `(x**2)**(1/2)` will NOT be simplified to `x` when `x` doesn't have the assumption that it's real or positive. This resolves the issue where `cos(x) + sqrt(sin(x)**2)` was being incorrectly simplified to `cos(x) + sin(x)`.

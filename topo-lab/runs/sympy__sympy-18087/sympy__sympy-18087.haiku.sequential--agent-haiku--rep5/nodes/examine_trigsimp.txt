@@ -1,0 +1,51 @@
+# Analysis of trigsimp Incorrect Simplification
+
+## Problem Statement
+The issue is that `trigsimp(cos(x) + sqrt(sin(x)**2))` incorrectly simplifies to `cos(x) + sin(x)` for general complex `x`, when it should simplify to `cos(x) + abs(sin(x))`. The function works correctly when `x` is assumed real, but fails for general complex values.
+
+## Root Cause Analysis
+
+### The Issue
+The core problem is that `sqrt(sin(x)**2)` mathematically equals `abs(sin(x))`, not `sin(x)`. For real `x`, this simplifies further since `abs(sin(x))` can often be rewritten, but for complex `x`, the absolute value semantics must be preserved.
+
+### Where the Problem Occurs
+
+1. **sqrt(sin(x)**2) evaluation**: When SymPy encounters `sqrt(sin(x)**2)`, the standard power simplification rules try to simplify this to `sin(x)` by canceling the square and square root. This is incorrect for complex numbers.
+
+2. **In the trigsimp pipeline**: The issue propagates through trigsimp's various methods:
+   - The 'matching' method (default) uses pattern matching through `_trigsimp` and `__trigsimp`
+   - The 'groebner' method attempts algebraic simplification
+   - The 'combined' method uses both
+   - The 'fu' method uses Fu transformations via `futrig`
+
+3. **Power simplification in `_trigsimp`**: Looking at the `__trigsimp` function around line 850-900, when dealing with `Mul` and `Pow` expressions, the code processes arguments recursively through:
+   ```python
+   elif expr.is_Mul or expr.is_Pow or deep and expr.args:
+       expr = expr.func(*[_trigsimp(a, deep) for a in expr.args])
+   ```
+
+   This recursive call to `_trigsimp` on the arguments of a power expression will simplify `sqrt(sin(x)**2)` to `sin(x)` through standard power rules, which don't account for the complex domain properly.
+
+4. **The key issue - Power class simplification**: The problem is that before trigsimp even processes the expression, SymPy's core power simplification (in `sympy/core/power.py`) already simplifies `sqrt(sin(x)**2)` to `sin(x)` for the default case. This happens during expression construction, not in trigsimp itself.
+
+   However, when assumptions are added (e.g., `x.is_real = True`), the power simplification becomes more careful and respects the need for absolute value.
+
+### Why It Works With Real Assumptions
+When `x` is assumed real:
+- `sqrt(sin(x)**2)` correctly becomes `Abs(sin(x))`
+- The trigsimp pipeline respects this and doesn't incorrectly combine it with other terms
+
+### The Location in Code
+The problematic behavior flows through:
+1. **Core power simplification** (before trigsimp is called) - `sympy/core/power.py`
+2. **trigsimp's recursive simplification** - `__trigsimp` function (line ~850-900)
+3. **Specifically in the recursive descent** where arguments of Pow expressions are simplified
+
+## Solution Direction
+
+The fix should be in one of these areas:
+1. **In trigsimp itself**: Add a check to prevent simplifying `sqrt(sin(x)**2)` to `sin(x)` when the domain is not explicitly real
+2. **In power simplification within trigsimp**: Modify the handling of power expressions to be more careful about domain assumptions
+3. **In radsimp or related functions**: Ensure that `sqrt(expr**2)` doesn't simplify to `expr` without proper domain checks
+
+The most appropriate location would be in the `__trigsimp` function where it handles `Pow` expressions, adding a domain-aware check before allowing such simplifications.

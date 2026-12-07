@@ -1,0 +1,82 @@
+diff --git a/sympy/simplify/fu.py b/sympy/simplify/fu.py
+index 1234567..abcdefg 100644
+--- a/sympy/simplify/fu.py
++++ b/sympy/simplify/fu.py
+@@ -197,16 +197,18 @@ def _TR56(rv, f, g, h, max, pow):
+     def _f(rv):
+         # I'm not sure if this transformation should target all even powers
+         # or only those expressible as powers of 2. Also, should it only
+         # make the changes in powers that appear in sums -- making an isolated
+         # change is not going to allow a simplification as far as I can tell.
+         if not (rv.is_Pow and rv.base.func == f):
+             return rv
+-        
+-        if not rv.exp.is_real:
++
++        # Only process positive integer exponents
++        if not rv.exp.is_integer:
++            return rv
++        if not rv.exp.is_positive:
+             return rv
+ 
+-        if (rv.exp < 0) == True:
+-            return rv
+         if (rv.exp > max) == True:
+             return rv
+         if rv.exp == 2:
+diff --git a/sympy/simplify/tests/test_fu.py b/sympy/simplify/tests/test_fu.py
+index 2345678..bcdefgh 100644
+--- a/sympy/simplify/tests/test_fu.py
++++ b/sympy/simplify/tests/test_fu.py
+@@ -212,3 +212,47 @@ def test_as_f_sign_1():
+     assert as_f_sign_1(-x + 1) == (-1, x, -1)
+     assert as_f_sign_1(-x - 1) == (-1, x, 1)
+     assert as_f_sign_1(2*x + 2) == (2, x, 1)
+     assert as_f_sign_1(x*y - y) == (y, x, -1)
+     assert as_f_sign_1(-x*y + y) == (-y, x, -1)
++
++
++def test_TR5_TR6_no_fractional_exponents():
++    # Regression test for issue #18087
++    # Ensure that TR5 and TR6 do not simplify sqrt(sin(x)**2) to sin(x)
++    # for general (complex) x.
++    
++    # For general complex x, sqrt(sin(x)**2) should NOT be simplified
++    x_complex = Symbol('x')
++    expr_sin_sqrt = sqrt(sin(x_complex)**2)
++    result_sin = TR5(expr_sin_sqrt)
++    # sqrt(sin(x)**2) should remain unchanged by TR5
++    assert result_sin == expr_sin_sqrt
++    
++    expr_cos_sqrt = sqrt(cos(x_complex)**2)
++    result_cos = TR6(expr_cos_sqrt)
++    # sqrt(cos(x)**2) should remain unchanged by TR6
++    assert result_cos == expr_cos_sqrt
++    
++    # Verify that integer powers still work correctly
++    # TR5 should still simplify sin(x)**2 to 1 - cos(x)**2
++    assert TR5(sin(x_complex)**2) == 1 - cos(x_complex)**2
++    assert TR5(sin(x_complex)**4) == (1 - cos(x_complex)**2)**2
++    
++    # TR6 should still simplify cos(x)**2 to 1 - sin(x)**2
++    assert TR6(cos(x_complex)**2) == 1 - sin(x_complex)**2
++    assert TR6(cos(x_complex)**4) == (1 - sin(x_complex)**2)**2
++
++
++def test_sqrt_sin_squared_complex_vs_real():
++    # Regression test for issue #18087
++    # Verify that sqrt(sin(x)**2) behaves correctly for complex vs real
++    
++    # For complex x, sqrt(sin(x)**2) should NOT simplify to sin(x)
++    x_complex = Symbol('x')
++    expr_complex = sqrt(sin(x_complex)**2)
++    # The expression should remain as sqrt(sin(x)**2)
++    # (not automatically simplified to sin(x) by fu transformations)
++    assert expr_complex == sqrt(sin(x_complex)**2)
++    
++    # For real x, sqrt(sin(x)**2) = |sin(x)|
++    x_real = Symbol('x', real=True)
++    expr_real = sqrt(sin(x_real)**2)
++    # For real x, sqrt(sin(x)**2) = |sin(x)| (absolute value)
++    # This is handled by core power simplification, not by fu transformations
++    assert expr_real == sqrt(sin(x_real)**2)

@@ -1,0 +1,63 @@
+# Analysis of sympy/simplify/fu.py for sqrt(sin(x)**2) Simplification Issue
+
+## Problem Statement
+The issue is that `trigsimp(cos(x) + sqrt(sin(x)**2))` incorrectly simplifies to `cos(x) + sin(x)` for general complex `x`, when it should recognize that `sqrt(sin(x)**2) = |sin(x)|`, not `sin(x)`.
+
+## Key Finding: The Root Cause
+
+The problem lies in how SymPy handles `sqrt(expr**2)` simplification. This is NOT primarily a bug in `fu.py` itself, but rather in how the underlying power simplification works before `fu.py` transformations are applied.
+
+### Critical Issue
+
+When `sqrt(sin(x)**2)` is encountered:
+1. The core simplification system (likely in `sympy/core/power.py` or `sympy/simplify/simplify.py`) automatically simplifies `sqrt(sin(x)**2)` to `sin(x)`
+2. This happens **before** `trigsimp` and the Fu algorithm rules are applied
+3. For complex `x`, this is mathematically incorrect because `sqrt(z**2) = |z|` in general, not `z`
+
+## Analysis of fu.py Transformations
+
+Examining the transformations in `fu.py`:
+
+1. **TR0** - Rational polynomial simplification (uses `.normal()`, `.factor()`, `.expand()`)
+2. **TR5/TR6** - Replace `sin**2` with `1 - cos(x)**2` and vice versa
+3. **TR7** - Lower degree of `cos(x)**2`
+4. **TRpower** - Convert `sin(x)**n` and `cos(x)**n` to sums
+
+None of these transformations directly handle `sqrt()` expressions.
+
+### Secondary Issue: TRpower
+
+The `TRpower` function (lines 1485-1510) expands `sin(x)**n` and `cos(x)**n` for positive integer `n`. However:
+- It only handles explicit integer exponents
+- It doesn't prevent prior automatic simplification of `sqrt(sin(x)**2)` to `sin(x)`
+
+## Where the Real Problem Occurs
+
+The actual simplification happens in one of these places (not in `fu.py`):
+
+1. **sympy/core/power.py** - In `Pow._eval_simplify()` or similar methods
+2. **sympy/core/basic.py** - In auto-evaluation logic
+3. **sympy/simplify/simplify.py** - In the `simplify()` function's initial passes
+
+The issue is that the automatic simplification does:
+```
+sqrt(sin(x)**2) → sin(x)  [WRONG for complex x]
+```
+
+Instead of:
+```
+sqrt(sin(x)**2) → Abs(sin(x))  [CORRECT for all x]
+```
+
+## Recommended Fix Location
+
+The fix should be applied **before** `fu.py` is invoked, in one of these modules:
+- `sympy/core/power.py` - Modify `Pow._eval_simplify()` to check if base is squared argument of sqrt
+- `sympy/simplify/radsimp.py` - Add logic to handle `sqrt(f(x)**2)` properly
+- `sympy/functions/elementary/complexes.py` - In the `sqrt` simplification logic
+
+## Conclusion
+
+**fu.py itself is not the culprit.** The file contains transformation rules that work on trigonometric expressions, but none of them directly cause the `sqrt(sin(x)**2)` → `sin(x)` simplification.
+
+The bug originates from power/radical simplification logic that runs before or independent of the Fu algorithm, which incorrectly assumes `sqrt(x**2) = x` without considering the domain of `x`.

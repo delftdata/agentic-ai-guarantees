@@ -1,0 +1,57 @@
+I'll analyze the problem and the test suite to understand what needs to be fixed.
+
+## Problem Analysis
+
+The issue is that `trigsimp` incorrectly simplifies `cos(x) + sqrt(sin(x)**2)` as though it were `cos(x) + sin(x)` for general complex `x`. However, `sqrt(sin(x)**2)` should equal `|sin(x)|`, not `sin(x)`.
+
+The behavior is correct when `x` is real (since `sqrt(sin(x)**2) = |sin(x)|` and can be simplified), but incorrect for general complex `x` where the assumption doesn't hold.
+
+## Root Cause
+
+The issue likely stems from how `sqrt` of a squared expression is handled. For complex numbers, `sqrt(a**2)` does not automatically simplify to `|a|`. The simplification functions may be making incorrect assumptions about the sign or domain of variables.
+
+## Test Suite Analysis
+
+Looking at `sympy/simplify/tests/test_trigsimp.py`, the existing tests cover:
+
+1. Basic trigonometric identities (sin²+cos²=1)
+2. Tangent/cotangent transformations
+3. Product-to-sum conversions
+4. Hyperbolic functions
+5. Various special cases and edge cases
+
+The test file does NOT currently have:
+- Tests for `sqrt(sin(x)**2)` or `sqrt(cos(x)**2)` simplification
+- Tests specifically checking behavior with complex variables
+- Tests checking that assumptions are properly respected
+
+## Key Tests to Verify
+
+The tests I need to ensure don't break are:
+1. `test_trigsimp1` - Basic identities
+2. `test_trigsimp2` - Recursive simplification
+3. `test_trigsimp3` - Ratio simplifications
+4. `test_hyperbolic_simp` - Hyperbolic function tests
+5. `test_trigsimp_noncommutative` - Non-commutative algebra tests
+6. `test_trigsimp_groebner` - Groebner basis method tests
+
+## Strategy
+
+The fix should:
+1. Avoid simplifying `sqrt(sin(x)**2)` to `sin(x)` for general (possibly complex) variables
+2. Only apply this simplification when it's safe (e.g., when `x` is known to be real)
+3. Ensure all existing tests continue to pass
+
+The issue is likely in how the `fu` simplification algorithm or related functions handle radicals of squared trig functions. The fix might involve:
+1. Adding checks in `TR5`, `TR6`, or related rules to verify domain assumptions
+2. Modifying radical simplification to respect complex variable domains
+3. Adding proper handling in `radsimp` or related functions
+
+## Expected Test Results
+
+Running the test suite should confirm:
+- All existing tests pass (baseline)
+- After the fix, `trigsimp(cos(x) + sqrt(sin(x)**2))` should return `cos(x) + sqrt(sin(x)**2)` or `cos(x) + Abs(sin(x))` (not `cos(x) + sin(x)`)
+- For real variables, the behavior should remain correct
+
+The fix needs to be in the radical simplification logic or in how trigsimp handles assumptions about domain.

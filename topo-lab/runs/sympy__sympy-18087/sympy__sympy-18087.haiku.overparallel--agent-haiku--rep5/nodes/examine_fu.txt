@@ -1,0 +1,46 @@
+# Analysis of sqrt(sin(x)**2) Issue in fu.py
+
+## Problem Statement
+The issue is that `trigsimp` incorrectly simplifies `cos(x) + sqrt(sin(x)**2)` as though it were `cos(x) + sin(x)` for general complex `x`. This works correctly when `x` is real, but fails for complex values.
+
+## Root Cause Analysis
+
+The fundamental issue is **not** in the `fu.py` file itself, but rather in how `sqrt(sin(x)**2)` is being simplified before it reaches the `fu` simplification routines.
+
+For complex numbers, `sqrt(z**2)` should equal `z` only when `re(z) >= 0`. More generally:
+- `sqrt(z**2) = |z|` for real `z`
+- `sqrt(z**2) = z * sign(z)` for real `z`
+- For complex `z`, `sqrt(z**2)` is multi-valued and requires careful handling
+
+The problem occurs because:
+
+1. **Automatic simplification in core SymPy** likely assumes that `sqrt(f(x)**2) = |f(x)|` or even incorrectly simplifies to `f(x)` without considering the sign.
+
+2. **The `fu.py` transformations** (particularly `TR5` and `TR6`) deal with powers of sin and cos, but they operate on expressions that have already been partially simplified by core SymPy's automatic evaluation.
+
+3. **Relevant transformations in fu.py that touch this area:**
+   - `TR5(rv)`: Replaces `sin(x)**2` with `1 - cos(x)**2`
+   - `TR6(rv)`: Replaces `cos(x)**2` with `1 - sin(x)**2`
+   - `_TR56()`: Helper that handles power reductions
+
+These transformations assume that `sin(x)` and `cos(x)` can be treated as "black boxes" and that operations on their squares work safely. However, they don't account for the fact that someone might take `sqrt(sin(x)**2)`.
+
+## Specific Issues
+
+1. **No explicit handling of sqrt of squares**: There are no transformation rules in `fu.py` that explicitly handle `sqrt(sin(x)**2)` or similar expressions.
+
+2. **Assumption of real arguments**: The transformations implicitly assume real or positive base values when they don't explicitly check assumptions.
+
+3. **No protection for sqrt simplification**: When `sqrt(sin(x)**2)` appears in an expression, it's being simplified (probably by core power simplification) to `sin(x)` without considering whether this is valid for complex `x`.
+
+## Where the Fix Should Go
+
+The fix should NOT be in `fu.py` but rather:
+
+1. **In `sympy/functions/elementary/complexes.py`** or similar: Add proper handling of `sqrt()` of squared functions that respects complex number properties.
+
+2. **OR in `sympy/simplify/simplify.py`**: Ensure that `trigsimp` or related functions don't create incorrect assumptions about sqrt of trig function squares.
+
+3. **Alternatively**: Add a check in `trigsimp` to avoid certain simplifications when assumptions about `x` are not `real=True`.
+
+The `fu.py` file itself is working correctly within its domain - it's the automatic simplification of `sqrt(sin(x)**2)` that needs to be fixed at a lower level in the system.

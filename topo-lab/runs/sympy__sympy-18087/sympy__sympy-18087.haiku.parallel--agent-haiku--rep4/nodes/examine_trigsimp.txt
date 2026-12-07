@@ -1,0 +1,74 @@
+# Analysis of trigsimp.py and the sqrt(sin(x)**2) Issue
+
+## Problem Summary
+The issue is that `trigsimp` incorrectly simplifies `cos(x) + sqrt(sin(x)**2)` as though it were `cos(x) + sin(x)` for general complex `x`, when it should recognize that `sqrt(sin(x)**2) = |sin(x)|`.
+
+## Root Cause Analysis
+
+### 1. **Main Entry Point: `trigsimp()` function (line 341)**
+The main `trigsimp` function delegates to different methods:
+- 'matching' (default)
+- 'groebner'
+- 'combined'
+- 'fu'
+- 'old'
+
+For the default case, it uses the `futrig()` function.
+
+### 2. **The Primary Culprit: `futrig()` function (line 788)**
+The `futrig()` function calls `_futrig()` via `bottom_up`, which applies transformations recursively.
+
+### 3. **Transformation Pipeline in `_futrig()` (line 814)**
+The `_futrig()` function applies a series of transformations including:
+- TR5: sin-pow -> cos_pow
+- TR10: sin-cos of sums
+- TR6: reduce double angles and rewrite cos pows
+- And many others
+
+### 4. **The Actual Problem: Radical Simplification**
+The issue is NOT directly in `trigsimp.py`. Looking at the problem more carefully:
+
+**The core issue is that `sqrt(sin(x)**2)` should be simplified to `|sin(x)|` (absolute value), not to `sin(x)`.**
+
+This simplification likely happens in one of these places:
+1. **Before trigsimp is called**: The `sqrt(sin(x)**2)` might be getting simplified by `sympy.simplify.radsimp` or general simplification routines
+2. **In `_futrig()` transformations**: One of the TR (transformation) functions might be incorrectly handling powers/radicals
+3. **In the recursive application**: The `bottom_up()` call might be applying transformations that lose the absolute value semantics
+
+### 5. **Why It Works for Real x**
+When `x` is assumed real:
+- `sqrt(sin(x)**2)` correctly simplifies to `abs(sin(x))`
+- For real numbers, `sin(x)` can be negative, so the absolute value is preserved
+- The simplification likely uses the assumption system to make smarter choices
+
+For complex `x`:
+- `sqrt(sin(x)**2)` could have multiple complex square roots
+- It should NOT be simplified to `sin(x)` without additional assumptions
+- The current code appears to be losing this distinction
+
+## Key Functions Involved
+
+1. **`futrig()`** (line 788): Entry point for Fu-like transformations
+2. **`_futrig()`** (line 814): Core transformation logic using greedy tree of transformations
+3. **`bottom_up()`** (from simplify module): Recursively applies transformations
+4. **Various TR functions** (from fu module): Individual transformation rules
+
+## Hypothesis
+
+The problem is likely in how `sqrt(x**2)` expressions are handled during the recursive simplification. The code likely:
+
+1. Encounters `sqrt(sin(x)**2)`
+2. Applies some power simplification that converts it to `sin(x)` without checking the sign
+3. Never restores the absolute value semantics
+
+The fix should:
+1. Recognize when simplifying `sqrt(expr**2)` to `abs(expr)`
+2. Only simplify `sqrt(expr**2)` to `expr` when assumptions guarantee expr is non-negative
+3. Preserve absolute values through the trigsimp pipeline
+
+## Recommended Investigation Points
+
+1. Check `sympy/simplify/radsimp.py` for how it handles `sqrt(x**2)`
+2. Check `sympy/simplify/fu.py` for TR functions that might simplify powers
+3. Look at how assumptions about sign/positivity are propagated (or not) through transformations
+4. Examine `sympy/core/power.py` for how `Pow` and `Sqrt` simplify

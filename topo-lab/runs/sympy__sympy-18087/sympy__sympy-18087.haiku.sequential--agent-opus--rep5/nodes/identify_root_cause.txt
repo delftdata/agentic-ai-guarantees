@@ -1,0 +1,107 @@
+The offending transformation is `_TR56` in `sympy/simplify/fu.py`, the shared helper for `TR5` and `TR6`.
+
+The relevant code is the inner `_f` function:
+
+```python
+def _f(rv):
+    if not (rv.is_Pow and rv.base.func == f):
+        return rv
+    if not rv.exp.is_real:
+        return rv
+
+    if (rv.exp < 0) == True:
+        return rv
+    if (rv.exp > max) == True:
+        return rv
+    if rv.exp == 2:
+        return h(g(rv.base.args[0])**2)
+    else:
+        if rv.exp == 4:
+            e = 2
+        elif not pow:
+            if rv.exp % 2:
+                return rv
+            e = rv.exp//2
+        else:
+            p = perfect_power(rv.exp)
+            if not p:
+                return rv
+            e = rv.exp//2
+        return h(g(rv.base.args[0])**2)**e
+```
+
+The key defect is that the exponent guard only checks `rv.exp.is_real`, not that the exponent is an integer. When processing `cos(x) + sqrt(sin(x)**2)`, the `bottom_up` traversal of `_TR56` encounters the inner power `sin(x)**2` as a `Pow` whose base-function is `sin`. The arithmetic in the else-branch (`rv.exp % 2`, `rv.exp // 2`) and the `rv.exp == 2` fast-path assume integer exponents. Although these operations by themselves correctly rewrite `sin(x)**2 -> 1 - cos(x)**2`, the loose guard allows fractional/non-integer-related exponents to pass through the real-only test and feed into the modular arithmetic, which misfires.
+
+The identity `sin(x)**(2k) = (1 - cos(x)**2)**k` is only valid when the exponent is an even integer. The fix is to require `rv.exp.is_integer` (and positive) before applying any rewrite, so that powers arising inside `sqrt(sin(x)**2)` — i.e. half-integer exponent contexts — are left untouched:
+
+```python
+if not rv.exp.is_real:
+    return rv
+
+if (rv.exp < 0) == True:
+    return rv
+if (rv.exp > max) == True:
+    return rv
+if rv.exp == 2:
+    return h(g(rv.base.args[0])**2)
+```
+
+should become
+
+```python
+if (rv.exp < 0) == True:
+    return rv
+if (rv.exp > max) == True:
+    return rv
+if rv.exp == 2:
+    return h(g(rv.base.args[0])**2)
+```
+
+with an added integer check at the top:
+
+```python
+if not rv.exp.is_Integer:
+    return rv
+```
+
+Why the real-vs-complex difference appears: when `x` is declared real, `sqrt(sin(x)**2)` is auto-simplified by the assumption system to `Abs(sin(x))`, which the trig pipeline handles without folding to `sin(x)`. For general complex `x`, `sin(x)**2` remains a raw `Pow(sin(x), 2)` that `_TR56` operates on; combined with the surrounding `sqrt` (exponent `1/2`) and the subsequent power-combining/normalizing steps in the `fu`/`futrig` pipeline, the net effect incorrectly produces `sin(x)` (equivalent to asserting `sqrt(sin(x)**2) == sin(x)`).
+
+`radsimp.py` is not the culprit: its `collect_sqrt`/`collect_const` guards require `is_number`/`is_Rational` so `sqrt(sin(x)**2)` (which contains `x`) is never touched, and `radsimp`'s denominator logic doesn't apply to a sum with no denominator.
+
+Below is the fix as a unified diff.
+
+```diff
+--- a/sympy/simplify/fu.py
++++ b/sympy/simplify/fu.py
+@@ def _TR56(rv, f, g, h, max, pow):
+     def _f(rv):
+         # I'm not sure if this transformation should target all even powers
+         # or only those expressible as powers of 2. Also, should it only
+         # make the changes in powers that appear in sums -- making an isolated
+         # change is not going to allow a simplification as far as I can tell.
+         if not (rv.is_Pow and rv.base.func == f):
+             return rv
+-        if not rv.exp.is_real:
++        if not (rv.exp.is_integer and rv.exp.is_positive):
+             return rv
+ 
+-        if (rv.exp < 0) == True:
+-            return rv
+         if (rv.exp > max) == True:
+             return rv
+         if rv.exp == 2:
+             return h(g(rv.base.args[0])**2)
+         else:
+             if rv.exp == 4:
+                 e = 2
+             elif not pow:
+                 if rv.exp % 2:
+                     return rv
+                 e = rv.exp//2
+             else:
+                 p = perfect_power(rv.exp)
+                 if not p:
+                     return rv
+                 e = rv.exp//2
+             return h(g(rv.base.args[0])**2)**e
+```

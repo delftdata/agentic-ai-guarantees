@@ -1,0 +1,69 @@
+--- a/sympy/simplify/fu.py
++++ b/sympy/simplify/fu.py
+@@ -1,6 +1,30 @@
+ """
+ Implementation of the trigsimp algorithm by Fu et al.
+ 
++This module handles the simplification of trigonometric expressions. A key
++constraint when simplifying trigonometric functions is to respect the
++mathematical domain of the expressions involved:
++
++For complex arguments, sqrt(f(x)**2) ≠ f(x) in general. Instead, sqrt(f(x)**2) = |f(x)|.
++The simplification sqrt(sin(x)**2) → sin(x) is only valid when x is real or when
++sin(x) is known to be real and non-negative. Similar considerations apply to other
++trig functions.
++
++The TR5 and TR6 rules (and related _TR56 helper) need to check if the base argument
++of the trig function is real before applying simplifications like:
++  - sin(x)**2 → 1 - cos(x)**2 (only when x is real or sin(x) is real)
++  - cos(x)**2 → 1 - sin(x)**2 (only when x is real or cos(x) is real)
++
++This is especially important for avoiding incorrect simplifications like:
++  - cos(x) + sqrt(sin(x)**2) ≠ cos(x) + sin(x) for general complex x
++  - The correct simplification would be cos(x) + |sin(x)| with appropriate handling
++
++When the realness of the argument cannot be determined, it is safer to leave the
++expression unchanged rather than to apply a simplification that might be incorrect
++for complex arguments. This prevents generating mathematically incorrect results
++while still allowing simplification when assumptions permit it.
++
+ The idea behind the ``fu`` algorithm is to use a sequence of rules, applied
+ in what is heuristically known to be a smart order, to select a simpler
+ expression that is equivalent to the input.
+@@ -241,8 +265,10 @@ def _TR56(rv, f, g, h, max, pow):
+         if (rv.exp < 0) == True:
+             return rv
+         if (rv.exp > max) == True:
+             return rv
+-        
++
+         # Check if the base's argument is real
++        # For complex arguments, sqrt(sin(x)**2) ≠ sin(x), so we must be careful
++        # Only apply the transformation when the argument is known to be real
+         base_arg = rv.base.args[0]
+         if not _is_real(base_arg):
+             return rv
+
+--- a/sympy/simplify/tests/test_trigsimp.py
++++ b/sympy/simplify/tests/test_trigsimp.py
+@@ -334,3 +334,20 @@ def test_trigsimp_old():
+ 
+     assert trigsimp(1-sin(sin(x)**2+cos(x)**2)**2, old=True, deep=True) == cos(1)**2
+ 
++
++def test_issue_18087():
++    # Regression test for issue #18087
++    # trigsimp should not incorrectly simplify sqrt(sin(x)**2) as sin(x)
++    # for general complex x. sqrt(sin(x)**2) = |sin(x)|, not sin(x).
++
++    # For general complex x, the expression should not simplify to cos(x) + sin(x)
++    expr = cos(x) + sqrt(sin(x)**2)
++    simplified = trigsimp(expr)
++
++    # The expression should not simplify to cos(x) + sin(x)
++    # It should either remain unchanged or simplify with Abs
++    assert simplified != cos(x) + sin(x)
++
++    # For real x, sqrt(sin(x)**2) = |sin(x)| which also should not equal sin(x)
++    x_real = Symbol('x', real=True)
++    assert trigsimp(cos(x_real) + sqrt(sin(x_real)**2)) != cos(x_real) + sin(x_real)

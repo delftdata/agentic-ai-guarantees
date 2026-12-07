@@ -1,0 +1,36 @@
+The issue with `cos(x)+sqrt(sin(x)**2)` being incorrectly simplified to `cos(x)+sin(x)` for general complex `x` is **not** caused by `radsimp.py`.
+
+## Analysis of radsimp.py
+
+Looking at the file contents, `radsimp.py` is concerned with:
+
+1. **`collect`** – collecting additive terms with respect to given symbols/patterns.
+2. **`collect_sqrt` / `collect_const`** – collecting terms sharing common square roots or numeric coefficients.
+3. **`collect_abs`** – collecting `Abs` arguments.
+4. **`radsimp`** – rationalizing denominators by removing square roots.
+5. **`fraction`, `split_surds`, `rad_rationalize`, `_split_gcd`** – numerator/denominator and surd helpers.
+
+None of these functions perform the transformation `sqrt(sin(x)**2) -> sin(x)`. In particular:
+
+- `radsimp` only touches **denominators** (it rationalizes them). The expression `cos(x) + sqrt(sin(x)**2)` has no denominator, so `handle`/`radsimp` would leave it essentially unchanged. The surd machinery (`split_surds`, `rad_rationalize`) explicitly assumes terms "whose squares are positive rationals," so it is not applicable to `sin(x)**2`.
+
+- `collect_sqrt`/`collect_const` only group terms by shared numeric radicals (`m.is_number`), not by symbolic bases like `sin(x)`.
+
+- `ispow2` and the `p2` logic in `handle` likewise key off numeric/rational exponents and bases, not symbolic ones.
+
+So the erroneous rewrite `sqrt(sin(x)**2) = sin(x)` (valid only when `sin(x) >= 0`, i.e. effectively when `x` is real) does **not** originate in `radsimp.py`.
+
+## Where the real problem lies
+
+The incorrect simplification comes from the power-simplification path, specifically the rule that reduces `(sin(x)**2)**(1/2)` to `sin(x)`. `sqrt(z**2) = z` is only valid when `z` is real/non-negative; for general complex `z` the correct result is `Abs(z)` (or it should remain `sqrt(z**2)`).
+
+The relevant code is in:
+
+- **`sympy/simplify/powsimp.py`** — `powdenest` / `_denest_pow`, which denests `(b**e)**other` into `b**(e*other)`. This is where `(sin(x)**2)**(S.Half)` gets turned into `sin(x)**1 = sin(x)` without requiring `sin(x)` to be non-negative. The denesting logic checks conditions like `b.is_positive`, `e.is_real`, etc., but there is a branch that over-eagerly combines exponents even when the base is not known to be non-negative. The fact that the bug disappears when `x` is declared real confirms this: with real `x`, `sin(x)` is real and the assumption machinery allows the reduction, whereas for general (complex) `x` it should not.
+
+`trigsimp` itself routes through these power/denest routines (and `simplify`), so the faulty reduction surfaces as a trig "simplification."
+
+## Conclusion / fix direction
+
+- `radsimp.py` is **not** the source and needs no changes for this bug.
+- The fix should be made in `sympy/core/power.py` (`Pow._eval_power` / the `(b**e)**other` combination logic) and/or `sympy/simplify/powsimp.py` (`_denest_pow`), to ensure `(z**2)**(1/2)` is only reduced to `z` when `z` is known non-negative (otherwise yield `Abs(z)` or leave unevaluated).

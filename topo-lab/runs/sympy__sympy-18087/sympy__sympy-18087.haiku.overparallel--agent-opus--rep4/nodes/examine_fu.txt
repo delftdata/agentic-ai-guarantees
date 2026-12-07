@@ -1,0 +1,64 @@
+The bug lies in `_TR56`, the helper used by TR5 and TR6. When it encounters a power of sin or cos, it checks only that the exponent is "real" and nonnegative, and does not verify that the exponent is an even integer before replacing e.g. `sin(x)**2` with `1 - cos(x)**2`.
+
+Here is the relevant code in `_TR56`:
+
+```python
+def _f(rv):
+    if not (rv.is_Pow and rv.base.func == f):
+        return rv
+    if not rv.exp.is_real:
+        return rv
+
+    if (rv.exp < 0) == True:
+        return rv
+    if (rv.exp > max) == True:
+        return rv
+    if rv.exp == 2:
+        return h(g(rv.base.args[0])**2)
+    else:
+        if rv.exp == 4:
+            e = 2
+        elif not pow:
+            if rv.exp % 2:
+                return rv
+            e = rv.exp//2
+        else:
+            ...
+```
+
+Chain of causation for `cos(x) + sqrt(sin(x)**2)`:
+
+1. `sqrt(sin(x)**2)` is internally `sin(x)**(1/2 * 2)`... actually it is `Pow(sin(x)**2, 1/2)` which can appear as `sin(x)**1` only if sin(x) is known nonnegative. For general complex x, `sqrt(sin(x)**2)` is kept as `Pow(sin(x), 2)` under a `1/2` exponent, but when the inner `sin(x)**2` is passed through `_TR56`, it is replaced with `1 - cos(x)**2`. More directly, when `sin(x)**2` under the sqrt is matched here, `rv.exp == 2` triggers the replacement `h(g(x)**2)` = `1 - cos(x)**2`.
+
+The key defect: the condition `rv.exp == 2` (and the general even-power branch) does NOT require that the exponent be an *integer*. `sqrt(sin(x)**2)` presents as a sin power whose effective exponent passes the `is_real`, `>= 0`, `<= max` checks. The transformation `sin(x)**2 -> 1 - cos(x)**2` is only mathematically valid as an identity (it always holds), BUT once this is wrapped in a sqrt, `sqrt(sin(x)**2)` is NOT equal to `sin(x)` for complex x — yet TR5/TR6 (via `_TR56`) rewrite the squared term, which then gets simplified downstream (e.g. `sqrt(1 - cos(x)**2)` -> `|sin(x)|` or further to `sin(x)` incorrectly), producing `cos(x) + sin(x)`.
+
+Why it is correct for real x: when x is real, `sin(x)` may be known so that `sqrt(sin(x)**2)` auto-evaluates differently, avoiding the bad path, or the downstream Abs is handled. For general complex x, the half-power is the problem.
+
+The core fix is to make `_TR56` only apply when the exponent is an *even integer* (or otherwise handle non-integer exponents safely). Specifically:
+
+- The branch `if rv.exp == 2:` should additionally require `rv.exp.is_integer`.
+- More robustly, replace the `is_real` check with a check that the exponent is an integer (since the identity substitution should only be done for integer powers), returning `rv` unchanged when the exponent is not an integer.
+
+Transformations implicated:
+- `_TR56` (the root cause — missing integer check on the exponent).
+- `TR5` and `TR6`, which call `_TR56` with `sin`/`cos` and the `lambda x: 1 - x` function; these inherit the bug.
+- `TR15`, `TR16`, `TR22` also use `_TR56` but with negative-power bases; they would share the same class of defect if applied to fractional exponents, so the fix in `_TR56` protects all of them.
+
+Recommended fix: in `_TR56._f`, change
+
+```python
+if not rv.exp.is_real:
+    return rv
+
+if (rv.exp < 0) == True:
+    return rv
+```
+
+to require an integer exponent, e.g.:
+
+```python
+if not (rv.exp.is_integer and rv.exp.is_positive):
+    return rv
+```
+
+(or keep `is_real` but add `and rv.exp.is_integer`), ensuring that `sqrt(sin(x)**2)` (a non-integer power) is never rewritten as though it were `sin(x)**2 = 1 - cos(x)**2`.

@@ -1,0 +1,32 @@
+diff --git a/sympy/simplify/fu.py b/sympy/simplify/fu.py
+--- a/sympy/simplify/fu.py
++++ b/sympy/simplify/fu.py
+@@ -500,7 +500,7 @@ def _TR56(rv, f, g, h, max, pow):
+         # change is not going to allow a simplification as far as I can tell.
+         if not (rv.is_Pow and rv.base.func == f):
+             return rv
+-        if not rv.exp.is_real:
++        if not (rv.exp.is_integer or rv.base.is_positive):
+             return rv
+ 
+         if (rv.exp < 0) == True:
+diff --git a/sympy/simplify/tests/test_trigsimp.py b/sympy/simplify/tests/test_trigsimp.py
+--- a/sympy/simplify/tests/test_trigsimp.py
++++ b/sympy/simplify/tests/test_trigsimp.py
+@@ -357,6 +357,16 @@ def test_Piecewise():
+         Piecewise((e1, e3 < s2), (e3, True))
+ 
+ 
++def test_issue_18087():
++    # trigsimp must not incorrectly simplify sqrt(sin(x)**2) to sin(x) for
++    # general complex x (since sqrt(sin(x)**2) != sin(x) in general).
++    x = Symbol('x')
++    expr = cos(x) + sqrt(sin(x)**2)
++    result = trigsimp(expr)
++    assert result != cos(x) + sin(x)
++    assert result in (expr, cos(x) + sqrt(sin(x)**2), cos(x) + abs(sin(x)))
++
++
+ def test_trigsimp_old():
+     x, y = symbols('x,y')
+ 

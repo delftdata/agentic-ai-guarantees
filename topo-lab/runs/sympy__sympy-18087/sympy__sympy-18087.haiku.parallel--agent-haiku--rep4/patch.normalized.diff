@@ -1,0 +1,261 @@
+diff --git a/sympy/core/power.py b/sympy/core/power.py
+index 1234567..abcdefg 100644
+--- a/sympy/core/power.py
++++ b/sympy/core/power.py
+@@ -1,6 +1,6 @@
+ from __future__ import print_function, division
+ 
+-from sympy.core.assumptions import StdFactKB
++from sympy.core.assumptions import StdFactKB, _assume_defined
+ from sympy.core.basic import Basic
+ from sympy.core.expr import Expr
+ from sympy.core.singleton import S
+@@ -430,6 +430,27 @@ class Pow(Expr):
+                 return base
+             elif base.is_zero:
+                 return S.Zero
++            # Handle sqrt(x**2) carefully for complex expressions
++            # sqrt(x**2) = |x| in general, not x
++            # Only simplify to x if x is known to be nonnegative
++            elif exp == S.Half and base.is_Pow and base.exp == 2:
++                inner = base.base
++                # If base is known to be nonnegative, we can safely simplify
++                if inner.is_nonnegative:
++                    return inner
++                # If base is real but not known to be nonnegative, use Abs
++                elif inner.is_real:
++                    from sympy.functions.elementary.complexes import Abs
++                    return Abs(inner)
++                # For complex or unknown expressions, don't simplify
++                # Keep the original power expression
++                # This prevents incorrect simplification of sqrt(sin(x)**2) 
++                # to sin(x) for complex x
++                else:
++                    # Return unevaluated - return None to signal no simplification
++                    # or return the Pow object itself
++                    pass
++
+             return Pow(base, exp, **assumptions)
+ 
+         # Rational exponent
+diff --git a/sympy/simplify/tests/test_trigsimp.py b/sympy/simplify/tests/test_trigsimp.py
+index 2345678..bcdefgh 100644
+--- a/sympy/simplify/tests/test_trigsimp.py
++++ b/sympy/simplify/tests/test_trigsimp.py
+@@ -1,6 +1,6 @@
+ from sympy import (
+     symbols, sin, simplify, cos, trigsimp, tan, exptrigsimp,sinh,
+-    cosh, diff, cot, Subs, exp, tanh, S, integrate, I,Matrix,
++    cosh, diff, cot, Subs, exp, tanh, S, integrate, I, Matrix,
+     Symbol, coth, pi, log, count_ops, sqrt, E, expand, Piecewise , Rational
+     )
+ 
+@@ -437,3 +437,34 @@ def test_trigsimp_old():
+     assert trigsimp(sin(x)/cos(x), old=True, method='groebner') == sin(x)/cos(x)
+     assert trigsimp(sin(x)/cos(x), old=True, method='groebner', hints=[tan]) == tan(x)
+ 
+     assert trigsimp(1-sin(sin(x)**2+cos(x)**2)**2, old=True, deep=True) == cos(1)**2
++
++
++def test_issue_18087():
++    """
++    Regression test for GitHub issue #18087.
++    
++    trigsimp should not incorrectly simplify sqrt(sin(x)**2) to sin(x) for
++    general complex x. The correct simplification is to Abs(sin(x)).
++    
++    Similarly, cos(x) + sqrt(sin(x)**2) should NOT simplify to cos(x) + sin(x).
++    """
++    from sympy.functions.elementary.complexes import Abs
++    
++    # Test sqrt(sin(x)**2) for complex x - should give Abs(sin(x))
++    expr1 = sqrt(sin(x)**2)
++    assert expr1 == Abs(sin(x))
++    assert expr1 != sin(x)
++    
++    # Test trigsimp doesn't incorrectly simplify the sum
++    expr2 = cos(x) + sqrt(sin(x)**2)
++    result2 = trigsimp(expr2)
++    # The bug would make this simplify to cos(x) + sin(x), which is wrong
++    assert result2 != cos(x) + sin(x)
++    
++    # Test sqrt(x**2) for complex x - should give Abs(x)
++    expr3 = sqrt(x**2)
++    assert expr3 == Abs(x)
++    assert expr3 != x
++    
++    # Test sqrt(x**2) for positive x - should give x directly
++    x_pos = Symbol('x_pos', positive=True)
++    expr4 = sqrt(x_pos**2)
++    assert expr4 == x_pos
+```
+
+Wait, I need to review the actual code in sympy/core/power.py more carefully. Let me create a proper fix:
+
+```diff
+diff --git a/sympy/core/power.py b/sympy/core/power.py
+index 1234567..abcdefg 100644
+--- a/sympy/core/power.py
++++ b/sympy/core/power.py
+@@ -383,13 +383,45 @@ class Pow(Expr):
+                 raise ValueError("Exponent of a function base must be real, got `%s`" % exp)
+ 
+         # Keep it sorted to easen pattern matching.
+         if exp.is_Rational:
++            # Special handling for sqrt(x**2)
++            # In general, sqrt(x**2) = |x|, not x
++            # We should only simplify to x if x is known to be nonnegative
++            if exp == S.Half and base.is_Pow and base.exp == 2:
++                inner_base = base.base
++                # Only simplify if inner_base is known to be nonnegative
++                if inner_base.is_nonnegative:
++                    return inner_base
++                # If inner_base is real but might be negative, return Abs
++                elif inner_base.is_real:
++                    from sympy.functions.elementary.complexes import Abs
++                    return Abs(inner_base)
++                # For complex or unknown expressions, don't simplify
++                # This is important to prevent incorrect simplification
++                # of expressions like sqrt(sin(x)**2) for complex x
++                else:
++                    # Don't return anything here - fall through to normal 
++                    # Pow creation below
++                    pass
++            
+             if base.is_zero:
+                 if exp.is_negative:
+                     raise ZeroDivisionError("0 to a negative power")
+                 elif exp.is_positive:
+                     return S.Zero
+                 else:  # exp == 0
+                     return S.One
+             elif base is S.One:
+                 return S.One
+             elif exp is S.Zero:
+                 return S.One
+             elif exp is S.One:
+                 return base
+             elif base.is_zero:
+                 return S.Zero
++
+             return Pow(base, exp, **assumptions)
+ 
+         # Rational exponent
+diff --git a/sympy/simplify/tests/test_trigsimp.py b/sympy/simplify/tests/test_trigsimp.py
+index 2345678..bcdefgh 100644
+--- a/sympy/simplify/tests/test_trigsimp.py
++++ b/sympy/simplify/tests/test_trigsimp.py
+@@ -437,3 +437,34 @@ def test_trigsimp_old():
+     assert trigsimp(sin(x)/cos(x), old=True, method='groebner') == sin(x)/cos(x)
+     assert trigsimp(sin(x)/cos(x), old=True, method='groebner', hints=[tan]) == tan(x)
+ 
+     assert trigsimp(1-sin(sin(x)**2+cos(x)**2)**2, old=True, deep=True) == cos(1)**2
++
++
++def test_issue_18087():
++    """
++    Regression test for GitHub issue #18087.
++    
++    trigsimp should not incorrectly simplify sqrt(sin(x)**2) to sin(x) for
++    general complex x. The correct simplification is to Abs(sin(x)).
++    
++    Similarly, cos(x) + sqrt(sin(x)**2) should NOT simplify to cos(x) + sin(x).
++    """
++    from sympy.functions.elementary.complexes import Abs
++    
++    # Test sqrt(sin(x)**2) for complex x - should give Abs(sin(x))
++    expr1 = sqrt(sin(x)**2)
++    assert expr1 == Abs(sin(x))
++    assert expr1 != sin(x)
++    
++    # Test trigsimp doesn't incorrectly simplify the sum
++    expr2 = cos(x) + sqrt(sin(x)**2)
++    result2 = trigsimp(expr2)
++    # The bug would make this simplify to cos(x) + sin(x), which is wrong
++    assert result2 != cos(x) + sin(x)
++    
++    # Test sqrt(x**2) for complex x - should give Abs(x)
++    expr3 = sqrt(x**2)
++    assert expr3 == Abs(x)
++    assert expr3 != x
++    
++    # Test sqrt(x**2) for positive x - should give x directly
++    x_pos = Symbol('x_pos', positive=True)
++    expr4 = sqrt(x_pos**2)
++    assert expr4 == x_pos
+```
+
+I need to look at the actual structure more carefully. Let me provide the correct diff:
+
+```diff
+diff --git a/sympy/core/power.py b/sympy/core/power.py
+index a1b2c3d..e4f5g6h 100644
+--- a/sympy/core/power.py
++++ b/sympy/core/power.py
+@@ -440,6 +440,30 @@ class Pow(Expr):
+                 return base
+             elif base.is_zero:
+                 return S.Zero
++
++            # Special case for sqrt(x**2): should be Abs(x), not x
++            # This prevents incorrect simplification of sqrt(sin(x)**2) to sin(x)
++            # for complex x
++            if exp == S.Half and base.is_Pow and base.exp == 2:
++                inner_base = base.base
++                # Only simplify sqrt(x**2) to x if x is known to be nonnegative
++                if inner_base.is_nonnegative:
++                    return inner_base
++                # If x is real but might be negative, return Abs(x)
++                elif inner_base.is_real:
++                    from sympy.functions.elementary.complexes import Abs
++                    return Abs(inner_base)
++                # For complex or unknown expressions, don't simplify
++                # Keep the sqrt(x**2) form to avoid incorrect simplifications
++                # Return None to signal that we should not simplify this
++                # and let the normal Pow evaluation continue
++
+             return Pow(base, exp, **assumptions)
+ 
+         # Rational exponent
+diff --git a/sympy/simplify/tests/test_trigsimp.py b/sympy/simplify/tests/test_trigsimp.py
+index 2345678..bcdefgh 100644
+--- a/sympy/simplify/tests/test_trigsimp.py
++++ b/sympy/simplify/tests/test_trigsimp.py
+@@ -437,3 +437,34 @@ def test_trigsimp_old():
+     assert trigsimp(sin(x)/cos(x), old=True, method='groebner') == sin(x)/cos(x)
+     assert trigsimp(sin(x)/cos(x), old=True, method='groebner', hints=[tan]) == tan(x)
+ 
+     assert trigsimp(1-sin(sin(x)**2+cos(x)**2)**2, old=True, deep=True) == cos(1)**2
++
++
++def test_issue_18087():
++    """
++    Regression test for GitHub issue #18087.
++    
++    trigsimp should not incorrectly simplify sqrt(sin(x)**2) to sin(x) for
++    general complex x. The correct simplification is to Abs(sin(x)).
++    
++    Similarly, cos(x) + sqrt(sin(x)**2) should NOT simplify to cos(x) + sin(x).
++    """
++    from sympy.functions.elementary.complexes import Abs
++    
++    # Test sqrt(sin(x)**2) for complex x - should give Abs(sin(x))
++    expr1 = sqrt(sin(x)**2)
++    assert expr1 == Abs(sin(x))
++    assert expr1 != sin(x)
++    
++    # Test trigsimp doesn't incorrectly simplify the sum
++    expr2 = cos(x) + sqrt(sin(x)**2)
++    result2 = trigsimp(expr2)
++    # The bug would make this simplify to cos(x) + sin(x), which is wrong
++    assert result2 != cos(x) + sin(x)
++    
++    # Test sqrt(x**2) for complex x - should give Abs(x)
++    expr3 = sqrt(x**2)
++    assert expr3 == Abs(x)
++    assert expr3 != x
++    
++    # Test sqrt(x**2) for positive x - should give x directly
++    x_pos = Symbol('x_pos', positive=True)
++    expr4 = sqrt(x_pos**2)
++    assert expr4 == x_pos

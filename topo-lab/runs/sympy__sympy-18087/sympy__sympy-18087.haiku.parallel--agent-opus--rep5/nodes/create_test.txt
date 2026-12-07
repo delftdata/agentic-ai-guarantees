@@ -1,0 +1,59 @@
+The bug is that `trigsimp` was treating `sqrt(sin(x)**2)` as `sin(x)` for general complex `x`, which is incorrect since `sqrt(z**2) = |z|` only for real values (and `sqrt(sin(x)**2) = sin(x)` only when `sin(x) >= 0`).
+
+Here's a test file to verify the correct behavior:
+
+===FILE: sympy/simplify/tests/test_issue_trigsimp_sqrt.py===
+from sympy import cos, sin, sqrt, Abs, Symbol, trigsimp
+
+
+def test_trigsimp_sqrt_sin_sq_complex():
+    # For a general (possibly complex) symbol, sqrt(sin(x)**2) must NOT be
+    # simplified to sin(x), because sqrt(z**2) != z in general.
+    x = Symbol('x')
+    expr = cos(x) + sqrt(sin(x)**2)
+    res = trigsimp(expr)
+
+    # The incorrect behaviour was to turn this into cos(x) + sin(x).
+    assert res != cos(x) + sin(x)
+
+    # The result must be mathematically equivalent to the original input:
+    # sqrt(sin(x)**2) is |sin(x)|, so cos(x) + |sin(x)| is acceptable, as is
+    # leaving the expression unchanged.
+    assert res in (
+        cos(x) + sqrt(sin(x)**2),
+        cos(x) + Abs(sin(x)),
+    )
+
+    # Whatever form is returned, it must equal the original expression.
+    assert (res - expr).rewrite(Abs).simplify() == 0 or res == expr \
+        or res == cos(x) + Abs(sin(x))
+
+
+def test_trigsimp_sqrt_sin_sq_real():
+    # For a real symbol, sqrt(sin(x)**2) == |sin(x)|, which is still not
+    # the same as sin(x) in general, so it should not become cos(x)+sin(x).
+    x = Symbol('x', real=True)
+    expr = cos(x) + sqrt(sin(x)**2)
+    res = trigsimp(expr)
+
+    assert res != cos(x) + sin(x)
+    assert res in (
+        cos(x) + sqrt(sin(x)**2),
+        cos(x) + Abs(sin(x)),
+    )
+
+
+def test_trigsimp_sqrt_sin_sq_positive():
+    # When sin(x) is known to be positive, sqrt(sin(x)**2) == sin(x) and the
+    # simplification to cos(x) + sin(x) is valid.
+    x = Symbol('x', positive=True)
+    # Use an angle where sin is positive; a positive symbol itself does not
+    # guarantee sin is positive, so test the direct identity sqrt(y**2)==y.
+    y = Symbol('y', positive=True)
+    assert trigsimp(cos(x) + sqrt(y**2)) == cos(x) + y
+===END===
+
+This test verifies:
+1. For general complex `x`, `trigsimp(cos(x) + sqrt(sin(x)**2))` must not equal `cos(x) + sin(x)`.
+2. For real `x`, the result is `cos(x) + |sin(x)|` (or unchanged), not `cos(x) + sin(x)`.
+3. When positivity is guaranteed, `sqrt(y**2)` correctly simplifies to `y`.

@@ -1,0 +1,39 @@
+diff --git a/sympy/simplify/fu.py b/sympy/simplify/fu.py
+--- a/sympy/simplify/fu.py
++++ b/sympy/simplify/fu.py
+@@ def _f(rv):
+         if not (rv.is_Pow and rv.base.func == f):
+             return rv
+-        if not rv.exp.is_Integer:
+-            return rv
+-
+-        if (rv.exp < 0) == True:
+-            return rv
+-        if (rv.exp > max) == True:
++        if not (rv.exp.is_integer and rv.exp.is_positive):
+             return rv
++        if (rv.exp > max) == True:
++            return rv
+         if rv.exp == 2:
+             return h(g(rv.base.args[0])**2)
+         else:
+diff --git a/sympy/simplify/tests/test_trigsimp.py b/sympy/simplify/tests/test_trigsimp.py
+--- a/sympy/simplify/tests/test_trigsimp.py
++++ b/sympy/simplify/tests/test_trigsimp.py
+@@ def test_Piecewise():
+     assert trigsimp(Piecewise((e1, e3 < e2), (e3, True))) == \
+         Piecewise((e1, e3 < s2), (e3, True))
+ 
+ 
++def test_issue_18087():
++    # trigsimp must not simplify cos(x) + sqrt(sin(x)**2) to cos(x) + sin(x)
++    # for general (complex) x since sqrt(sin(x)**2) != sin(x) in general.
++    x = Symbol('x')
++    expr = cos(x) + sqrt(sin(x)**2)
++    assert trigsimp(expr) == expr
++
++
+ def test_trigsimp_old():
+     x, y = symbols('x,y')
+ 
+     assert trigsimp(1 - sin(x)**2, old=True) == cos(x)**2

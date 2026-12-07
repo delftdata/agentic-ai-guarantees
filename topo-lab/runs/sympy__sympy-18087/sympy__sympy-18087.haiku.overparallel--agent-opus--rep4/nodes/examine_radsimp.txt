@@ -1,0 +1,20 @@
+The issue is not in `radsimp.py`. Radical simplification (`radsimp`) is about rationalizing denominators by removing square roots, not about simplifying `sqrt(sin(x)**2)` into `sin(x)` or `cos(x)`.
+
+Analysis of why `radsimp.py` is not the source:
+
+1. **Scope of radsimp**: The `radsimp` function and its helpers (`handle`, `rad_rationalize`, `split_surds`, etc.) deal exclusively with rationalizing denominators — moving radicals out of the denominator. Nowhere does it attempt to rewrite `sqrt(f(x)**2)` as `f(x)`. The `collect_sqrt` and `collect_const` functions collect common radical/constant factors, but again they don't perform the `sqrt(y**2) -> y` reduction.
+
+2. **The actual bug mechanism**: `trigsimp(cos(x) + sqrt(sin(x)**2))` incorrectly yielding `cos(x) + sin(x)` for general complex `x` is a consequence of how the expression `sqrt(sin(x)**2)` gets simplified to `sin(x)`. For general complex `x`, `sqrt(z**2) == z` is only valid when `z` (here `sin(x)`) has nonnegative real part / is real and nonnegative — it is `Abs`-related, not identity. The telltale "correct when x is real" vs "wrong for complex" behavior points to a `Pow`/`sqrt` powerdenest-type simplification, i.e. a rule that reduces `(sin(x)**2)**(1/2)` to `sin(x)` under assumptions that are too loose.
+
+3. **Where to actually look**: This reduction happens in power simplification / power denesting logic, most likely in:
+   - `sympy/simplify/powsimp.py` (`powdenest` / `powsimp` and the `_denest_pow` logic that handles `(b**e)**f`), and/or
+   - `sympy/core/power.py` (`Pow` eval / flatten rules handling `(x**2)**(1/2)`), and
+   - `sympy/functions/elementary/miscellaneous.py` (the `sqrt`/`root` handling).
+
+   The root cause is a rule that simplifies `(z**2)**Rational(1,2)` to `z` without requiring `z` to be real/nonnegative. The correct result for arbitrary complex `z` is `Abs(z)` only when `z` is real, and in general the reduction should not drop to `z`.
+
+4. **Why trigsimp surfaces it**: `trigsimp` calls into these power/radical simplification routines during its normalization passes. The faulty `sqrt(sin(x)**2) -> sin(x)` step originates in the power-denest/`Pow`-evaluation code, and trigsimp merely exposes it.
+
+Conclusion: Radical simplification in `radsimp.py` is **not** the source of this bug. The problematic `sqrt(y**2) -> y` behavior comes from power-denesting (`powsimp.py` `_denest_pow`) and/or `Pow`/`sqrt` evaluation (`core/power.py`, `functions/elementary/miscellaneous.py`), where the `(b**e)**f` simplification is applied under insufficient positivity/reality assumptions on the base. The fix belongs there — adding a proper assumption guard (e.g. requiring the base to be nonnegative/real before collapsing `(b**2)**(1/2)` to `b`) — not in `radsimp.py`.
+
+No change to `radsimp.py` is warranted based on this investigation.

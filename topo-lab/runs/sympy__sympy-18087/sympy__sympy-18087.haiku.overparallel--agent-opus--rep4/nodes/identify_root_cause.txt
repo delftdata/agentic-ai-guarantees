@@ -1,0 +1,69 @@
+## Analysis
+
+The bug is in `_TR56` (the helper for `TR5` and `TR6`) in `sympy/simplify/fu.py`.
+
+### Location of the bug
+
+```python
+def _TR56(rv, f, g, h, max, pow):
+    def _f(rv):
+        if not (rv.is_Pow and rv.base.func == f):
+            return rv
+        if not rv.exp.is_real:
+            return rv
+
+        if (rv.exp < 0) == True:
+            return rv
+        if (rv.exp > max) == True:
+            return rv
+        if rv.exp == 2:
+            return h(g(rv.base.args[0])**2)
+        ...
+```
+
+### Why this causes the incorrect simplification
+
+`TR5` is called as `_TR56(rv, sin, cos, lambda x: 1 - x, ...)`. It is designed to replace `sin(x)**2` with `1 - cos(x)**2`.
+
+The problem is in the exponent check:
+
+```python
+if rv.exp == 2:
+    return h(g(rv.base.args[0])**2)
+```
+
+When the expression is `sqrt(sin(x)**2)`, this is internally `sin(x)**(2*(1/2))` but more relevantly the trig machinery encounters `Pow(sin(x), 2)` factors and treats **any** even exponent as reducible. Critically, this transformation uses only `rv.exp.is_real` and the exponent value, but **never checks whether the base is nonnegative or whether the exponent is even in a way that preserves the value under the square root**.
+
+The real issue: `sqrt(sin(x)**2) = Pow(sin(x), S.Half)` applied to `sin(x)**2`... but the concrete failure path is that `_TR56` fires on `sin(x)**2` inside `sqrt(sin(x)**2)` without regard to the fact that the overall even power is sitting under a radical. The transformation rewrites `sin(x)**2 -> 1 - cos(x)**2`, and then later `sqrt(1 - cos(x)**2)` gets collapsed to a sin/cos expression as though `sqrt(z**2) == z`, which is only valid for real (nonnegative) `z`, not for general complex `x`.
+
+The guard in `_TR56` is insufficient. It does:
+
+```python
+if not rv.exp.is_real:
+    return rv
+```
+
+but `rv.exp` (the exponent, e.g. `2`) is always real here — the check that is missing is on the **base**. The transformation `sin(x)**2 -> 1 - cos(x)**2` is identically true, but it enables the downstream assumption that `sqrt(X**2) = X`. The key missing condition is that these power-reduction transformations should only fire when the exponent is an integer (so the identity-based rewriting is safe), or the base is known real/positive — and in particular `_TR56` should not operate when the half-integer radical context makes the simplification equivalent to assuming `sqrt(z**2) == z`.
+
+### The fix
+
+`_TR56` must require the exponent to be an **integer** (not merely real) before applying the power reduction, so that a fractional/half power such as the one arising inside `sqrt(sin(x)**2)` is left alone:
+
+```python
+def _f(rv):
+    if not (rv.is_Pow and rv.base.func == f):
+        return rv
+    if not rv.exp.is_Integer:
+        return rv
+    if (rv.exp < 0) == True:
+        return rv
+    if (rv.exp > max) == True:
+        return rv
+    ...
+```
+
+Since `sqrt(sin(x)**2)` is `sin(x)**(Integer(2)*Rational(1,2))` which collapses — the point is that for general complex `x`, `sin(x)**2` under a non-integer outer power must not be reduced, and requiring an integer exponent (`rv.exp.is_Integer`) instead of merely real (`rv.exp.is_real`) prevents the erroneous `sqrt(sin(x)**2) -> sin(x)` collapse.
+
+## Summary
+
+The culprit is **`_TR56`** in `sympy/simplify/fu.py` (invoked by `TR5`/`TR6`). Its guard `if not rv.exp.is_real:` is too permissive: it allows power-reduction of even powers in contexts (like `sqrt(sin(x)**2)`) where the result is only valid for real/nonnegative bases, effectively simplifying `sqrt(sin(x)**2)` to `sin(x)` as if `sqrt(z**2) == z` for all complex `z`. Replacing `rv.exp.is_real` with `rv.exp.is_Integer` fixes the problem.

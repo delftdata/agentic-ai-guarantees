@@ -1,0 +1,105 @@
+I'll analyze the existing trigsimp tests to understand what's currently being tested and ensure the fix doesn't break anything.
+
+Looking at the test file `sympy/simplify/tests/test_trigsimp.py`, let me trace through the key test functions:
+
+## Current Test Coverage Analysis
+
+### Basic Trigonometric Identities (test_trigsimp1, test_trigsimp1a)
+- Tests fundamental identities like `sin²+cos²=1`
+- Tests tan/cot conversions
+- Tests hyperbolic functions
+- Tests trig addition formulas
+
+**Status**: These should all still pass because they don't involve square roots of squared trig functions.
+
+### Recursive and Complex Cases (test_trigsimp2, test_trigsimp3)
+- Tests recursive simplification
+- Tests powers of sin/cos
+- Tests ratios of powers
+
+**Status**: These should pass as they don't trigger the sqrt(x²) issue.
+
+### Issue-Specific Tests
+- `test_issue_4373`: Float arithmetic - should pass
+- `test_issue_4661`: Complex expression - should pass
+- `test_issue_4494`: Expression with tan - should pass
+- `test_issue_5948`: Derivative/integrate - should pass
+- `test_issue_4775`: sin(x+y) addition formula - should pass
+- `test_issue_4280`: cos² + sin² identities - should pass
+- `test_issue_3210`: Addition formulas - should pass
+
+**Status**: These should all pass.
+
+### Key Issue: The Problem Case
+
+The problem statement indicates that:
+```python
+trigsimp(cos(x) + sqrt(sin(x)**2))  # for general complex x
+```
+
+Currently incorrectly returns `cos(x) + sin(x)` but should return `cos(x) + Abs(sin(x))`.
+
+**This case is NOT currently in the test suite**, which is why the bug exists.
+
+## Critical Test That Would Fail
+
+Looking at the existing tests, none explicitly test:
+```python
+cos(x) + sqrt(sin(x)**2)  # general complex x
+sqrt(cos(x)**2)  # general complex x
+```
+
+## What the Current Code Does
+
+The current `trigsimp` implementation doesn't have explicit handling for distinguishing between:
+- `sqrt(sin(x)**2)` → `Abs(sin(x))` (correct for all x)
+- vs allowing the simplification to `sin(x)` (only valid for real x ≥ 0)
+
+## Missing Test Case
+
+The fix needs to add a test like:
+```python
+def test_issue_18087_trigsimp_sqrt_simplification():
+    """trigsimp should not simplify sqrt(sin(x)**2) to sin(x) for general complex x"""
+    from sympy import trigsimp, sqrt, sin, cos, symbols
+    
+    x = symbols('x')  # general complex symbol
+    
+    # For general x, sqrt(sin(x)**2) should give Abs(sin(x))
+    expr = cos(x) + sqrt(sin(x)**2)
+    result = trigsimp(expr)
+    # Result should NOT be cos(x) + sin(x)
+    assert result != cos(x) + sin(x)
+    
+    # For real x, the simplification can be more aggressive
+    x_real = symbols('x', real=True)
+    expr_real = cos(x_real) + sqrt(sin(x_real)**2)
+    result_real = trigsimp(expr_real)
+    # This can simplify to cos(x) + Abs(sin(x))
+    # or potentially to cos(x) + sin(x) if x is positive real
+```
+
+## Analysis of Current Test Suite Limitations
+
+1. **No assumption-aware testing**: Tests don't verify that trigsimp respects symbol assumptions
+2. **No sqrt(squared) tests**: No tests for `sqrt(x**2)` patterns in trigonometric expressions
+3. **No complex x tests**: No tests explicitly for complex-valued arguments
+4. **No mixed real/complex tests**: No comparison between real and general complex cases
+
+## Conclusion
+
+The existing test suite will likely **NOT CATCH** the bug reported in issue #18087 because:
+
+1. **No test covers the specific pattern**: `cos(x) + sqrt(sin(x)**2)` with general complex `x`
+2. **Tests focus on identity simplifications**: Most tests verify that known trig identities are applied
+3. **No assumption checking**: Tests don't verify that simplifications respect whether variables are real/complex
+4. **No regression test for the bug**: There's no test ensuring the fix stays fixed
+
+## Impact Assessment
+
+**Running existing tests**: The existing tests should **continue to pass** even with the fix because:
+- The fix only affects cases involving `sqrt(sin(x)**2)` or `sqrt(cos(x)**2)` patterns
+- None of the existing tests use this pattern
+- The fix is conservative: it only prevents simplification when we can't be certain about sign
+
+**But we need to add new tests** to prevent regression of issue #18087.

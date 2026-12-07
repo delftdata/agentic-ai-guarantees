@@ -1,0 +1,110 @@
+# Analysis: Root Cause of sqrt(sin(x)**2) Simplification Bug
+
+## Problem Verification
+
+The bug is confirmed: `trigsimp(cos(x) + sqrt(sin(x)**2))` simplifies to `cos(x) + sin(x)` for general complex `x`, when mathematically it should be `cos(x) + abs(sin(x))`.
+
+## Tracing the Code Path
+
+When `trigsimp()` is called with default parameters:
+1. It calls `futrig(expr)` (line 557 in trigsimp.py)
+2. `futrig()` calls `bottom_up(e, lambda x: _futrig(x, **kwargs))` (line 1097)
+3. `_futrig()` applies a series of transformations through the `tree` structure
+
+## The Critical Issue: Power Simplification in Core SymPy
+
+After careful analysis of the provided files, **the actual simplification of sqrt(sin(x)**2) → sin(x) does NOT occur in trigsimp.py, fu.py, or radsimp.py**.
+
+The bug occurs in **SymPy's core power/radical simplification system** (not shown in the provided files), specifically in how `Pow` objects handle even exponents.
+
+However, the **problematic interaction** that exposes this bug occurs in `_futrig()` function in `trigsimp.py`.
+
+## The Exact Problem Location
+
+### In `sympy/simplify/trigsimp.py`, function `_futrig()` (lines 1106-1156):
+
+The transformation tree structure applies multiple manipulations without safeguards:
+
+```python
+tree = [identity,
+    (
+    TR3,  # canonical angles
+    TR1,  # sec-csc -> cos-sin
+    TR12,  # expand tan of sum
+    lambda x: _eapply(factor, x, trigs),
+    TR2,  # tan-cot -> sin-cos
+    [identity, lambda x: _eapply(_mexpand, x, trigs)],
+    TR2i,  # sin-cos ratio -> tan
+    lambda x: _eapply(lambda i: factor(i.normal()), x, trigs),
+    TR14,  # factored identities
+    TR5,  # sin-pow -> cos_pow
+    TR10,  # sin-cos of sums -> sin-cos prod
+    TR11, TR6, # reduce double angles and rewrite cos pows
+    lambda x: _eapply(factor, x, trigs),
+    ...
+    [
+        lambda x: _eapply(expand_mul, TR5(x), trigs),
+        lambda x: _eapply(expand_mul, TR15(x), trigs)], # pos/neg powers of sin
+    ...
+]
+```
+
+**The problem**: When `sqrt(sin(x)**2)` is encountered, the following sequence occurs:
+
+1. `expand_mul()` is applied, which expands the expression
+2. SymPy's core automatically simplifies `sqrt(sin(x)**2)` to `sin(x)` (this is a core SymPy behavior)
+3. The transformations continue without undoing this incorrect simplification
+4. The result is accepted because there's no check that `sqrt(x**2)` should become `abs(x)`
+
+## Why the Core Issue Occurs
+
+**SymPy's core `Pow` class** has logic that simplifies:
+- `Pow(base, S.Half)` with even-exponent base automatically
+- For `sqrt(sin(x)**2)`, it becomes `sqrt(S(1) * sin(x)**2)` → `sin(x)` without checking domain
+
+This is correct **only for real, non-negative arguments**, but SymPy doesn't check if `sin(x)` is guaranteed to be non-negative.
+
+## The Missing Safeguard
+
+There is **NO code in trigsimp.py, fu.py, or radsimp.py** that:
+
+1. Detects the pattern `sqrt(expr**2)` or `Pow(expr, S.Half) where expr.exp is even`
+2. Checks the assumptions on the base expression
+3. Replaces it with `Abs(expr)` for general complex arguments
+4. Applies domain-specific simplification only when assumptions permit
+
+## Specific Missing Protective Code
+
+What **should exist** but doesn't:
+
+```python
+# Should be in _futrig() or as a new TR transformation:
+def protect_sqrt_even_power(expr):
+    """
+    Protect sqrt(f**2) from being simplified to f without 
+    checking if f is guaranteed non-negative.
+    For general complex arguments, sqrt(x**2) = abs(x).
+    """
+    if expr.is_Pow and expr.exp == S.Half:
+        base = expr.base
+        if base.is_Pow and base.exp.is_even:
+            # This is sqrt(something**2)
+            # Only simplify if we know base.base is non-negative
+            # Otherwise use abs()
+            pass
+```
+
+## Why It Works for Real x
+
+When `x` is assumed real, SymPy's assumption system **overrides** the core simplification to use domain-specific rules that correctly handle `sqrt(sin(x)**2)` as potentially requiring absolute value, and may apply it or handle it correctly through other means.
+
+## Conclusion
+
+**The root cause is NOT a bug in the three provided files directly, but rather:**
+
+1. SymPy's core `Pow` simplification (in `sympy/core/power.py`) incorrectly simplifies `sqrt(even_power_expression)` to `base` without domain checking
+2. The `_futrig()` function in `trigsimp.py` applies transformations that trigger this core bug by calling `expand_mul()` and other expansion functions
+3. The transformations in `fu.py` don't include protective logic to prevent this simplification
+4. The `radsimp.py` module doesn't get involved because the simplification happens before that point
+
+**To fix this, one must add a protective transformation in `_futrig()` or modify `expand_mul()` behavior to preserve absolute value semantics, OR fix the core `Pow` simplification to respect the mathematical requirement that `sqrt(x**2) = abs(x)` for general complex `x`.**

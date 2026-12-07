@@ -1,0 +1,16 @@
+diff --git a/sympy/simplify/fu.py b/sympy/simplify/fu.py
+index 612bc0bb69..2edeb1abf6 100644
+--- a/sympy/simplify/fu.py
++++ b/sympy/simplify/fu.py
+@@ -507,6 +507,11 @@ def _f(rv):
+             return rv
+         if (rv.exp > max) == True:
+             return rv
++        
++        # Only proceed if exponent is a positive integer
++        if not rv.exp.is_integer:
++            return rv
++        
+         if rv.exp == 2:
+             return h(g(rv.base.args[0])**2)
+         else:

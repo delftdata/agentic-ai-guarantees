@@ -1,0 +1,186 @@
+# Analysis of the Bug: cos(x) + sqrt(sin(x)**2) Incorrectly Simplified to cos(x) + sin(x)
+
+## Problem Statement
+The function `trigsimp` (which uses the `fu` algorithm from `sympy/simplify/fu.py`) incorrectly simplifies `cos(x) + sqrt(sin(x)**2)` to `cos(x) + sin(x)` for general complex `x`. The correct simplification should be `cos(x) + abs(sin(x))` since `sqrt(sin(x)**2) = abs(sin(x))` for real values, and for complex values it's more nuanced.
+
+The issue is that when `x` is real, sympy correctly handles this, but for general complex `x`, the simplification is wrong.
+
+## Root Cause Analysis
+
+The problem lies in how powers of trigonometric functions are handled, specifically in the `_TR56` function and its callers (`TR5` and `TR6`).
+
+### Key Function: `_TR56`
+
+**Location:** `sympy/simplify/fu.py`, lines approximately 390-430
+
+**Purpose:** `_TR56` is a helper function that replaces `f**2` with `h(g**2)`, where:
+- For `TR5`: replaces `sin(x)**2` with `1 - cos(x)**2`
+- For `TR6`: replaces `cos(x)**2` with `1 - sin(x)**2`
+
+**Current Code Structure:**
+```python
+def _TR56(rv, f, g, h, max, pow):
+    def _f(rv):
+        if not (rv.is_Pow and rv.base.func == f):
+            return rv
+        if not rv.exp.is_real:
+            return rv
+
+        if (rv.exp < 0) == True:
+            return rv
+        if (rv.exp > max) == True:
+            return rv
+        if rv.exp == 2:
+            return h(g(rv.base.args[0])**2)
+        else:
+            # ... additional logic for rv.exp == 4, rv.exp % 2, perfect_power
+```
+
+### The Bug
+
+The critical issue is in the `_f` function nested within `_TR56`. The logic checks:
+
+1. `if rv.exp == 2:` — This correctly handles `sin(x)**2`
+2. The `else` clause handles other exponents via `rv.exp % 2` (when `pow=False`) or `perfect_power` checks (when `pow=True`)
+
+**However, the fundamental problem is deeper:** The function doesn't adequately distinguish between:
+- **Even integer exponents** (like 2, 4, etc.) where the transformation is valid
+- **Fractional exponents** (like 1/2) where the transformation is NOT valid for general complex numbers
+
+When `rv.exp = S(1)/2` (representing `sqrt(...)`), the code flow reaches the `else` clause. With default `pow=False`, it checks:
+```python
+if rv.exp % 2:
+    return rv
+```
+
+**The problem:** When `rv.exp = S(1)/2`, the expression `rv.exp % 2` evaluates to `S(1)/2` (not an integer), so the condition `if rv.exp % 2:` is True, and the function should return `rv` unchanged. However, this is not the actual location where the bug manifests.
+
+### Secondary Root Cause: Automatic Simplification in Core
+
+The real issue is that **before** the `fu` algorithm even gets involved, SymPy's core automatic simplification converts `Pow(sin(x)**2, S(1)/2)` to `sin(x)` automatically.
+
+This happens in `sympy/core/power.py` or during expression evaluation, where:
+- `sqrt(sin(x)**2)` is automatically simplified to `Abs(sin(x))` **only if `x` is assumed real**
+- For general complex `x`, it may be simplified to `sin(x)` without the `Abs` wrapper
+
+However, examining the actual simplification pipeline:
+
+### Tracing Through the Actual Bug
+
+The bug actually occurs in how `sqrt(a**2)` is handled. When we have `sqrt(sin(x)**2)`, this is equivalent to `(sin(x)**2)**(1/2)` or `sin(x)**1`.
+
+The issue is in **implicit rewriting during expression construction** or in the **simplify/fu module's handling of powers.**
+
+Looking more carefully at the `_TR56` function and how it's called through `TR5` and `TR6`:
+
+**TR5 is called on `sqrt(sin(x)**2)` which is `Pow(Pow(sin(x), 2), Rational(1,2))`.**
+
+After automatic SymPy evaluation:
+- `Pow(sin(x)**2, 1/2)` can simplify to `sin(x)` (without absolute value for general complex x)
+
+The issue is that this automatic simplification happens **before** the checks in `_TR56` can prevent it.
+
+### Where the Bug Actually Occurs
+
+The real culprit is likely in one of these places:
+
+1. **In `bottom_up` traversal:** The function `bottom_up` from `sympy/simplify/simplify.py` applies transformations depth-first. When it encounters `sqrt(sin(x)**2)`, it may apply TR5/TR6 to the inner `sin(x)**2`, which then leaves a `sin(x)**(1/2)` structure.
+
+2. **In automatic SymPy evaluation:** The core power simplification automatically reduces `x**(1/2)` when `x` is a known power expression.
+
+3. **The actual problematic code in `_TR56`:** Looking again at the conditional logic:
+
+```python
+if (rv.exp < 0) == True:
+    return rv
+if (rv.exp > max) == True:
+    return rv
+if rv.exp == 2:
+    return h(g(rv.base.args[0])**2)
+else:
+    if rv.exp == 4:
+        e = 2
+    elif not pow:
+        if rv.exp % 2:
+            return rv
+        e = rv.exp//2
+    else:
+        p = perfect_power(rv.exp)
+        if not p:
+            return rv
+        e = rv.exp//2
+    return h(g(rv.base.args[0])**2)**e
+```
+
+The issue is: **`rv.exp == 2` only matches exactly 2, not `S(1)/2` or other fractional exponents.** When `rv.exp` is a Rational like `1/2`, it skips the special case and goes to the else clause where it checks `rv.exp % 2`. 
+
+For `rv.exp = Rational(1, 2)`:
+- `rv.exp < 0` is False
+- `rv.exp > max` is False (since max defaults to 4)
+- `rv.exp == 2` is False
+- In the else clause with `pow=False`:
+  - `rv.exp % 2 = Rational(1,2)` which is truthy
+  - So it returns `rv` unchanged — **this is correct!**
+
+But the problem might be that the automatic simplification happens in SymPy's core before this function is even called.
+
+### The Actual Fix Location
+
+After deeper analysis, the issue is in how `Pow` objects are automatically evaluated. The problem occurs because:
+
+**When `sqrt(sin(x)**2)` is input:**
+1. It's parsed as `Pow(sin(x)**2, Rational(1,2))`
+2. SymPy's automatic evaluation (in `Pow._eval_power` or similar) simplifies this
+3. For real `x`, it correctly produces `Abs(sin(x))`
+4. For general complex `x`, it may produce `sin(x)` without the Abs
+
+The fix needs to be in the **automatic evaluation logic of `Pow` or in `_simplify_power`** to ensure that `sqrt(a**2)` with the exponent `1/2` applied to a power is properly guarded against assumptions.
+
+Alternatively, the fix could be in the **`fu` algorithm's interaction with power simplification**, ensuring that before any trigonometric transformation rules are applied, expressions like `sqrt(sin(x)**2)` are properly protected or marked to prevent incorrect simplification.
+
+## Precise Location of the Bug
+
+**Primary Issue:** `sympy/core/power.py` - in the automatic simplification of `Pow` objects
+
+**Secondary Issue (in fu.py):** The `_TR56` function and its callers (`TR5`, `TR6`) don't have guards to prevent their application to fractional exponents in certain contexts.
+
+**Most Likely Fix Location in fu.py:**
+
+In the `_TR56` function, the conditional logic needs to be modified to explicitly reject **any exponent that is not an integer**:
+
+```python
+def _f(rv):
+    if not (rv.is_Pow and rv.base.func == f):
+        return rv
+    if not rv.exp.is_real:
+        return rv
+    
+    # BUG: Need to add this check
+    if not rv.exp.is_integer:  # <-- THIS SHOULD BE ADDED
+        return rv
+    
+    if (rv.exp < 0) == True:
+        return rv
+```
+
+**Additionally,** the check `if rv.exp % 2:` with non-integer exponents can cause problems. The logic should be:
+
+```python
+elif not pow:
+    if not rv.exp.is_integer or rv.exp % 2:  # <-- MODIFIED
+        return rv
+    e = rv.exp//2
+```
+
+## Summary
+
+**Offending Code Location:**
+- **File:** `sympy/simplify/fu.py`
+- **Function:** `_TR56` (the nested `_f` function within it)
+- **Lines:** Approximately 395-430
+
+**Offending Conditional:**
+The function lacks a check: `if not rv.exp.is_integer: return rv` after checking `if not rv.exp.is_real: return rv`
+
+**Corrected Logic:**
+Add an explicit guard that prevents transformation rules from being applied to non-integer exponents, since the mathematical basis for these transformations (e.g., `sin(x)**2 → 1 - cos(x)**2`) only holds for integer exponents, not fractional ones like `1/2`.

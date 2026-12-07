@@ -1,0 +1,46 @@
+# Analysis of django/contrib/auth/validators.py
+
+## Current Implementation
+
+The file contains two username validator classes:
+
+1. **ASCIIUsernameValidator**: Uses `re.ASCII` flag for ASCII-only validation
+2. **UnicodeUsernameValidator**: Uses flag `0` for Unicode validation
+
+Both classes use the identical regex pattern: `r'^[\w.@+-]+$'`
+
+## Problem Identified
+
+The issue lies in how Python's regex `$` anchor works:
+
+- In Python regex, `$` matches both:
+  - End of string
+  - **A newline character at the end of the string** (before the final newline)
+
+This means:
+- Username `"testuser\n"` would **pass validation** when it should fail
+- Username `"admin\n"` would **pass validation** when it should fail
+
+The intent is to only allow alphanumeric characters (via `\w`), plus `.`, `@`, `+`, and `-` characters.
+
+## Solution
+
+Replace the regex anchors from `^...$` to `\A...\Z`:
+
+- `\A` - Matches only at the absolute start of the string (not before newlines)
+- `\Z` - Matches only at the absolute end of the string (not before trailing newlines)
+
+This prevents trailing newlines (and leading newlines) from being accepted as valid username input.
+
+## Changed Pattern
+
+```python
+regex = r'\A[\w.@+-]+\Z'
+```
+
+## Files to Modify
+
+Only one file needs modification:
+- `django/contrib/auth/validators.py`
+
+Both validator classes need the regex pattern updated since they share the same vulnerability.

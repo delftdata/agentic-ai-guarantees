@@ -1,0 +1,71 @@
+The upstream fix modifies the `_f` helper inside `_TR56` in `sympy/simplify/fu.py`. The change replaces the exponent validation logic so that only positive-integer exponents trigger the power-reduction rewrite (`f**2 -> h(g**2)`). Previously, any real non-negative exponent `<= max` would be rewritten, which incorrectly transformed `sqrt(sin(x)**2)` (exponent 1/2 after squaring) and led to `cos(x) + sqrt(sin(x)**2)` being simplified as `cos(x) + sin(x)` for general complex `x`.
+
+To verify the fix does not break existing functionality, I examined the test cases in `sympy/simplify/tests/test_trigsimp.py` against the new behavior of `_TR56`.
+
+Key observations regarding the change:
+
+1. The new guard `if not (rv.exp.is_integer and rv.exp.is_positive): return rv` is stricter than the old checks but still permits exactly the cases the tests rely on:
+   - `rv.exp == 2` (e.g. `sin(x)**2`, `cos(x)**2`) — integer, positive, passes.
+   - `rv.exp == 4` (e.g. `sin(x)**4`) — integer, positive, passes.
+   - Higher even integer powers (e.g. `sin(x)**6`, `sin(x)**8`) — integer, positive, passes.
+   - Negative powers (e.g. `sin(x)**-2`) — were previously rejected by `(rv.exp < 0) == True`; now rejected by the new guard too. Consistent.
+   - Non-integer powers (e.g. `1/2`) — were previously ALLOWED (bug); now correctly rejected.
+
+2. The `(rv.exp > max) == True` check is retained after the new guard, preserving the `max` bound behavior used by TR5/TR6.
+
+Checking relevant tests:
+
+- `test_trigsimp1`: identities like `1 - sin(x)**2 == cos(x)**2`, `sin(x)**2 + cos(x)**2 == 1`, etc., all use integer exponent 2 — unaffected.
+- The docstring doctests in `_TR56`, `TR5`, `TR6`: `sin(x)**3` (odd integer, returns unchanged via `rv.exp % 2`), `sin(x)**2`, `sin(x)**6`, `sin(x)**8`, `sin(x)**-2`, `sin(x)**4` — all integer exponents, behavior preserved.
+- `test_issue_4661`, `test_issue_4494`, `test_issue_4280`, `test_trigsimp_issues`, `test_trigsimp_noncommutative`, `test_hyperbolic_simp` (via `hyper_as_trig` masking and Osborne, which operate on integer trig powers) — all exercise integer powers.
+- `test_issue_4373`, `test_issue_15129_trigsimp_methods`, `test_exptrigsimp`, etc. — none introduce fractional powers of sin/cos that depended on the old (buggy) rewrite.
+
+No existing test asserts that a fractional-power expression such as `sqrt(sin(x)**2)` simplifies to `sin(x)` for general symbols, so removing that behavior does not conflict with any test expectation.
+
+Potential concern: the old code accepted symbolic non-negative real exponents that are even (`e = rv.exp//2` path when `not pow`). The new code rejects non-integer exponents. However, the `rv.exp % 2` / `rv.exp//2` logic already required even numeric exponents to proceed (odd ones returned `rv`), and the tests only use concrete integer exponents, so no symbolic-exponent test is affected. The `test_trigsimp_issues` case `e = sin(x)**y/cos(x)**y` expects `trigsimp(e) == e` (no change) — the new guard keeps it unchanged since `y` is not a known positive integer, which matches the expected result.
+
+Conclusion: Running the test suite in `sympy/simplify/tests/test_trigsimp.py` with the applied fix should pass all tests. Every test depends only on integer-exponent rewrites, which the new guard preserves, while the only behavioral change (rejecting fractional/non-integer exponents) corresponds exactly to the bug being fixed and is not asserted against by any existing test. The fix is therefore non-breaking.
+
+Below is the unified diff implementing the fix (the minimal change to `_TR56`), which is what should be validated by the tests.
+
+```diff
+--- a/sympy/simplify/fu.py
++++ b/sympy/simplify/fu.py
+@@ def _TR56(rv, f, g, h, max, pow):
+     def _f(rv):
+         # I'm not sure if this transformation should target all even powers
+         # or only those expressible as powers of 2. Also, should it only
+         # make the changes in powers that appear in sums -- making an isolated
+         # change is not going to allow a simplification as far as I can tell.
+         if not (rv.is_Pow and rv.base.func == f):
+             return rv
+-        if not rv.exp.is_real:
+-            return rv
+-
+-        if (rv.exp < 0) == True:
+-            return rv
+-        if (rv.exp > max) == True:
++        if not (rv.exp.is_integer and rv.exp.is_positive):
++            return rv
++        if (rv.exp > max) == True:
+             return rv
+         if rv.exp == 2:
+             return h(g(rv.base.args[0])**2)
+         else:
+             if rv.exp == 4:
+                 e = 2
+             elif not pow:
+                 if rv.exp % 2:
+                     return rv
+                 e = rv.exp//2
+             else:
+                 p = perfect_power(rv.exp)
+                 if not p:
+                     return rv
+                 e = rv.exp//2
+             return h(g(rv.base.args[0])**2)**e
+ 
+     return bottom_up(rv, _f)
+```
+
+All existing trigsimp tests are expected to pass with this fix applied.

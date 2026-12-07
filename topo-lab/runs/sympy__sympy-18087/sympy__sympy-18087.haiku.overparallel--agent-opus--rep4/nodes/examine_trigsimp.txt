@@ -1,0 +1,27 @@
+The incorrect simplification stems from the `fu.py` transformation `TR5` (and related pattern-matching), but the root cause relevant to `sqrt(sin(x)**2)` is the matcher in `_trigpats()`.
+
+Specifically, look at the `matchers_identity` tuple in `_trigpats()`:
+
+```python
+matchers_identity = (
+    (a*sin(b)**2, a - a*cos(b)**2),
+    ...
+```
+
+and more importantly the `artifacts` tuple:
+
+```python
+artifacts = (
+    (a - a*cos(b)**2 + c, a*sin(b)**2 + c, cos),
+    ...
+```
+
+These patterns rewrite `sin(b)**2` as `1 - cos(b)**2` and vice versa. When `__trigsimp` processes `cos(x) + sqrt(sin(x)**2)`, the `sqrt(sin(x)**2)` is `(sin(x)**2)**(1/2)`. The transformations treat `sin(x)**2` via the identity `sin(x)**2 = 1 - cos(x)**2`, and the Fu-based `futrig` path applies transforms like `TR5`/`TR6` (sin-pow <-> cos-pow) and `TR111` which operate on `sin(b)**2` under a fractional outer power.
+
+The core bug is that these pattern matchers and the `_match_div_rewrite` / `_replace_mul_fpowxgpow` machinery assume `sqrt(sin(x)**2) == sin(x)`, which is only valid when `sin(x)` is real/nonnegative. For general complex `x`, `sqrt(sin(x)**2) = |sin(x)|`-like behavior, not `sin(x)`. The simplification effectively relies on the power rule `(sin(x)**2)**(1/2) -> sin(x)`, which SymPy's `Pow` only does when the base is known nonnegative or the exponent is an integer.
+
+In the `matching` method (`futrig`), the transformation that actually performs this collapse is in `fu.py`'s `TR5`/`TR6`/`TR15`/`TR16` family (sin/cos power rewrites) combined with the generic power simplification that drops the sqrt. The `trigsimp.py` side that participates is the `artifacts`/`matchers_identity` rewriting of `sin(b)**2 <-> 1 - cos(b)**2` without guarding on the real-ness of the argument.
+
+Key observation for the fix: the problem is not primarily in `trigsimp.py`'s matchers themselves but in how `sqrt(sin(x)**2)` gets reduced to `sin(x)`. That reduction happens because somewhere the base `sin(x)` is assumed nonnegative. For a proper fix, the guard should ensure transformations like `TR5`/`TR6` (in `fu.py`) only rewrite/collapse `g(x)**n` powers when the simplification preserves the value for general complex arguments (e.g., require the base be nonnegative or the outer exponent be an integer), paralleling the `b.is_positive or e.is_integer` check already present in `_replace_mul_fpowxgpow`.
+
+So the sub-function responsible is the Fu-transform `TR6`/`TR5` (invoked via `_futrig` in `trigsimp.py`), specifically its power-reduction rules in `sympy/simplify/fu.py`, which fail to require the base to be nonnegative (or the exponent integral) before rewriting `sin(x)**2`/collapsing the surrounding `sqrt`. The fix belongs in `fu.py`'s `_TR56` helper (used by `TR5` and `TR6`), adding a condition so it does not rewrite `sin(x)**2` when wrapped under a non-integer power like `1/2` for general (possibly complex) arguments.

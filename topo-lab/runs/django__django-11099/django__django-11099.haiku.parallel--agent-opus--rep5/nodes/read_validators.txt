@@ -1,0 +1,31 @@
+The file contains two username validators that both use the problematic regex pattern.
+
+## Analysis
+
+**File structure:**
+- Imports `re`, Django's `validators`, `deconstructible`, and `gettext_lazy`.
+- Defines two deconstructible classes subclassing `validators.RegexValidator`.
+
+**ASCIIUsernameValidator:**
+- `regex = r'^[\w.@+-]+$'`
+- Message references "English letters, numbers, and @/./+/-/_ characters."
+- `flags = re.ASCII` — restricts `\w` to ASCII word characters only.
+
+**UnicodeUsernameValidator:**
+- `regex = r'^[\w.@+-]+$'`
+- Message references "letters, numbers, and @/./+/-/_ characters."
+- `flags = 0` — no flags, so `\w` matches Unicode word characters.
+
+**The problem:**
+Both validators share the identical regex `r'^[\w.@+-]+$'`. In Python regex:
+- `^` matches at the start of the string (or after a newline in MULTILINE mode, but that's not set here).
+- `$` matches at the end of the string **or just before a trailing newline** at the end of the string.
+
+Because of this `$` behavior, a username like `"foo\n"` would match the pattern — the `[\w.@+-]+` matches `foo`, and `$` matches the position before the trailing `\n`. This means usernames ending in a newline are incorrectly accepted.
+
+**The fix:**
+Replace `^` with `\A` (unambiguous start-of-string) and `$` with `\Z` (unambiguous end-of-string, no trailing-newline tolerance). The new regex should be `r'\A[\w.@+-]+\Z'` in both validators.
+
+This change must be applied to both `ASCIIUsernameValidator.regex` and `UnicodeUsernameValidator.regex`. The `flags`, `message`, and class structure remain unchanged.
+
+Note: This also affects migration `0004_alter_user_username_opts.py` historically, but the fix requested here targets only the two validator classes in `validators.py`.

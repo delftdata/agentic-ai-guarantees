@@ -1,0 +1,63 @@
+# Analysis of sqrt(sin(x)**2) Simplification Issue
+
+## Problem Statement
+The issue is that `trigsimp` incorrectly simplifies `cos(x) + sqrt(sin(x)**2)` as though it were `cos(x) + sin(x)` for general complex `x`. This works correctly when `x` is assumed to be real, but fails for general complex numbers.
+
+## Root Cause Analysis
+
+The problem is **not in fu.py itself** but rather in how `sqrt(sin(x)**2)` is being handled upstream. However, fu.py's transformation rules could be contributing to or exacerbating the issue.
+
+### Key Issue: Mathematical Property
+Mathematically:
+- For real `x`: `sqrt(sin(x)**2) = |sin(x)|`
+- For complex `x`: `sqrt(sin(x)**2)` ≠ `sin(x)` in general
+
+The square root function and the absolute value function are distinct in the complex domain.
+
+### Where the Issue Likely Occurs in fu.py
+
+1. **TR5 and TR6 Functions** (lines 429-468):
+   - `TR5(rv, max=4, pow=False)`: Replaces `sin**2` with `1 - cos(x)**2`
+   - `TR6(rv, max=4, pow=False)`: Replaces `cos**2` with `1 - sin(x)**2`
+   - These use `_TR56` helper which checks `if (rv.exp < 0) == True: return rv`
+   - However, they may be applied incorrectly when dealing with `sqrt(sin(x)**2)`
+
+2. **_TR56 Helper Function** (lines 377-427):
+   - This function transforms `f**2` to `h(g**2)` where the exponent is exactly 2
+   - When `rv.exp == 2`, it directly applies: `h(g(rv.base.args[0])**2)`
+   - **Problem**: There's no check to ensure the exponent is not fractional or under a radical
+   - For `sqrt(sin(x)**2)`, this is `(sin(x)**2)**0.5`, and the base `sin(x)` has exponent `2`
+
+3. **Assumption of Real Domain**:
+   - Throughout fu.py, transformations assume trigonometric simplifications valid for real numbers
+   - No explicit handling for complex arguments or when square roots are involved
+   - The code doesn't distinguish between:
+     - `sin(x)**2` (always non-negative for real x)
+     - `sqrt(sin(x)**2)` (equals `|sin(x)|` for real x, but different for complex x)
+
+4. **TRpower Function** (lines 1215-1245):
+   - Converts `sin(x)**n` and `cos(x)**n` with positive n to sums
+   - Assumes integer exponents
+   - Doesn't handle fractional exponents in radicals
+
+## Specific Problem Scenario
+
+When processing `cos(x) + sqrt(sin(x)**2)`:
+
+1. The expression is decomposed
+2. `sqrt(sin(x)**2)` is rewritten as `(sin(x)**2)**(1/2)`
+3. Transformations in fu.py may assume `sin(x)**2` can be simplified using TR5/TR6
+4. The `sqrt` wrapper is not properly accounted for
+5. Result: incorrect simplification to `cos(x) + sin(x)` instead of `cos(x) + |sin(x)|`
+
+## Missing Validation
+
+The fu.py transformations lack:
+1. **Checks for square roots**: No detection that an expression is under a radical
+2. **Domain awareness**: No distinction between real and complex domains
+3. **Exponent fractional handling**: No special case for fractional exponents that result from radicals
+4. **Absolute value handling**: No automatic conversion of `sqrt(x**2)` to `Abs(x)`
+
+## Recommendation for Fix
+
+The fix should likely be upstream (in core/power.py or sympy/functions/elementary/complexes.py) to properly handle `sqrt(expr**2)` → `Abs(expr)` for all domains, rather than in fu.py itself. However, fu.py should be defensive and not apply its simplification rules when radicals are present in the expression structure.

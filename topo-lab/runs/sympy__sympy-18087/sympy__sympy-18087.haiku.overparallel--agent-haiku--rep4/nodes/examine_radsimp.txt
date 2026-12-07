@@ -1,0 +1,58 @@
+# Analysis of radsimp.py and sqrt(sin(x)**2) Issue
+
+## Problem Summary
+The issue states that `trigsimp` incorrectly simplifies `cos(x) + sqrt(sin(x)**2)` as though it were `cos(x) + sin(x)` for general complex `x`, when it should recognize that `sqrt(sin(x)**2) = |sin(x)|`, not `sin(x)`.
+
+## Analysis of radsimp.py
+
+After examining `radsimp.py`, I can identify the following:
+
+### 1. **What radsimp.py Does**
+This module handles radical simplification, particularly:
+- Rationalization of denominators with square roots
+- Collection of square root terms
+- Removal of radicals from expressions
+- Functions for handling fractions and surds
+
+### 2. **Key Function: `radsimp()` and `handle()`**
+The main `radsimp()` function and its nested `handle()` function work on expressions like `1/d` where `d` contains radicals. The code focuses on rationalizing denominators.
+
+### 3. **Critical Issue: Implicit Assumptions**
+The `radsimp.py` file and its functions make **implicit assumptions about domains**:
+- When dealing with `sqrt()`, the code doesn't consistently check whether the argument is real or complex
+- The code uses mathematical identities that are only valid for real numbers, applying them universally
+
+### 4. **Specific Problem Areas in radsimp.py**
+
+**In `split_surds()` function:**
+```python
+surds = [x[1]**2 for x in coeff_muls if x[1].is_Pow]
+```
+This squares surds without checking if the original operands are real. This is problematic.
+
+**In `handle()` function:**
+When processing radicals, the code doesn't verify that squaring/square-rooting operations preserve equality for complex numbers. For example:
+- `sqrt(sin(x)**2)` should equal `|sin(x)|`, not `sin(x)`
+- But if `sin(x)` is complex, even this is not necessarily true
+
+### 5. **Connection to trigsimp**
+While this file is `radsimp.py` (radical simplification), `trigsimp` likely:
+- Calls or uses functions from this module indirectly
+- Or uses similar logic without domain checking
+- The issue is probably NOT in radsimp.py itself, but in how **trigsimp uses or interacts with sqrt simplification**
+
+### 6. **Root Cause**
+The actual problem is likely in `sympy/simplify/trigsimp.py` or related trig simplification code that:
+- Doesn't properly handle `sqrt(sin(x)**2)` by converting it to `Abs(sin(x))`
+- Or assumes `x` is real when it's not
+
+The code in radsimp.py is **context-aware for fractions and denominators** but doesn't address the core issue of `sqrt(a**2) = |a|` vs the implicit assumption that `sqrt(a**2) = a`.
+
+### 7. **What Would Fix It**
+The fix should likely be in trigsimp or in a utility function for simplifying `sqrt(expr**2)` that:
+- Returns `Abs(expr)` for general complex expressions
+- Or checks if `expr` is real before simplifying to `expr`
+- Considers the assumptions on variables (is `x` real or complex?)
+
+## Conclusion
+`radsimp.py` is **not the direct source** of the bug with `sqrt(sin(x)**2)`. The issue is more likely in trigsimp or in how sqrt simplification interacts with trigonometric functions without respecting domain restrictions. The radsimp module assumes proper handling of radicals at higher levels but doesn't enforce the mathematical correctness of `sqrt(a**2)` simplification.

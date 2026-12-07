@@ -1,0 +1,38 @@
+# Analysis of radsimp.py and the sqrt(sin(x)**2) Issue
+
+## Problem Summary
+The issue is that `trigsimp` incorrectly simplifies `cos(x) + sqrt(sin(x)**2)` as `cos(x) + sin(x)` for general complex `x`, when it should be `cos(x) + abs(sin(x))`. The problem statement notes this works correctly when `x` is assumed real.
+
+## Role of radsimp.py
+
+After examining the `radsimp.py` file, I can confirm that **radsimp is NOT the direct source of the issue**, but it may be involved in the simplification pipeline. Here's why:
+
+### Key Observations:
+
+1. **radsimp() function scope**: The `radsimp()` function is specifically designed to rationalize denominators by removing square roots. It focuses on expressions like `1/(a + b*sqrt(c))`.
+
+2. **Handle function**: The `handle()` function within `radsimp()` processes fractions and uses helper functions like `ispow2()` to identify and manipulate square root terms. However, this is for algebraic manipulation of radicals, not trigonometric simplification.
+
+3. **No trigonometric handling**: The `radsimp.py` module does not contain any trigonometric logic or handling of functions like `sin()`, `cos()`, or the relationship between `sqrt(x**2)` and `abs(x)`.
+
+4. **Separation of concerns**: The module contains utility functions like:
+   - `collect_sqrt()`: collects square root terms
+   - `collect_const()`: collects constant terms
+   - `split_surds()`: splits surds based on GCD
+   - But none handle the mathematical identity: `sqrt(x**2) = abs(x)`
+
+## The Real Source
+
+The issue likely lies in:
+
+1. **trigsimp module** (`sympy/simplify/trigsimp.py`): This is where trigonometric simplification occurs and where the bug should be investigated.
+
+2. **Power simplification** (`sympy/simplify/powsimp.py`): The handling of `sqrt(sin(x)**2)` might occur during power simplification.
+
+3. **Assumptions system** (`sympy/assumptions/`): The difference in behavior between real and complex `x` suggests the assumptions handling is not being properly checked when simplifying `sqrt(x**2)`.
+
+4. **sqrt() function** in the core or elementary functions: There should be logic that simplifies `sqrt(x**2)` to `abs(x)` for general complex numbers, but apparently this is not being applied or is being overridden.
+
+## Conclusion
+
+The `radsimp.py` file handles algebraic radical expressions but does not contain the logic needed to properly handle the mathematical identity `sqrt(sin(x)**2) = abs(sin(x))`. The bug is in a different module, likely in `trigsimp.py` or in the core simplification pipeline where this identity should be applied with proper assumption checking.

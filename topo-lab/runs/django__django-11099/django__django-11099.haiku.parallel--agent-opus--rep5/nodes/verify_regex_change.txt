@@ -1,0 +1,38 @@
+The current contents of `django/contrib/auth/validators.py` already show both validators using the corrected regex patterns:
+
+- `ASCIIUsernameValidator.regex = r'\A[\w.@+-]+\Z'`
+- `UnicodeUsernameValidator.regex = r'\A[\w.@+-]+\Z'`
+
+Both validators now use the `\A` and `\Z` anchors instead of the problematic `^` and `$` anchors. This resolves the issue described in the problem statement, where `$` would also match a trailing newline, allowing usernames that end with a newline character to pass validation. By using `\A` (start of string) and `\Z` (end of string), trailing newlines are now correctly rejected.
+
+The output from the upstream node `update_validators` matches the current file contents exactly, confirming the change is in place and consistent.
+
+Since the current contents of the file already match the desired state, no further modification is required. The regex patterns have been correctly changed in both `ASCIIUsernameValidator` and `UnicodeUsernameValidator`.
+
+Because the file already contains the correct patterns, there is no diff to apply — the repository is already in the resolved state. If a diff were required to transform the original (`r'^[\w.@+-]+$'`) into the fixed version, it would be:
+
+```diff
+diff --git a/django/contrib/auth/validators.py b/django/contrib/auth/validators.py
+--- a/django/contrib/auth/validators.py
++++ b/django/contrib/auth/validators.py
+@@ -7,7 +7,7 @@ from django.utils.translation import gettext_lazy as _
+ 
+ @deconstructible
+ class ASCIIUsernameValidator(validators.RegexValidator):
+-    regex = r'^[\w.@+-]+$'
++    regex = r'\A[\w.@+-]+\Z'
+     message = _(
+         'Enter a valid username. This value may contain only English letters, '
+         'numbers, and @/./+/-/_ characters.'
+@@ -17,7 +17,7 @@ class ASCIIUsernameValidator(validators.RegexValidator):
+ 
+ @deconstructible
+ class UnicodeUsernameValidator(validators.RegexValidator):
+-    regex = r'^[\w.@+-]+$'
++    regex = r'\A[\w.@+-]+\Z'
+     message = _(
+         'Enter a valid username. This value may contain only letters, '
+         'numbers, and @/./+/-/_ characters.'
+```
+
+However, given the file already reflects the fixed patterns, the verification confirms the change is complete and correct.

@@ -1,0 +1,41 @@
+# Analysis of radsimp.py and the sqrt(sin(x)**2) Issue
+
+## Problem Summary
+The issue is that `trigsimp(cos(x) + sqrt(sin(x)**2))` incorrectly simplifies to `cos(x) + sin(x)` for general complex `x`, when it should recognize that `sqrt(sin(x)**2) = |sin(x)|`, not `sin(x)`.
+
+## Examination of radsimp.py
+
+After reviewing the radsimp.py file, I found that **radsimp.py itself is NOT the direct source of this issue**. Here's why:
+
+### Key Findings:
+
+1. **radsimp() function scope**: The `radsimp()` function is specifically designed to rationalize denominators by removing square roots from denominators. It's focused on expressions like `1/(a + sqrt(c))`.
+
+2. **No automatic sqrt simplification**: The radsimp.py module does not contain logic that automatically simplifies `sqrt(x**2)` to `x` or `|x|`. The functions in this file deal with:
+   - Collecting square root terms (`collect_sqrt`)
+   - Rationalizing denominators (`rad_rationalize`)
+   - Splitting surds (`split_surds`)
+   - Collecting constants and other algebraic manipulation
+
+3. **Missing Pow simplification**: While `ispow2()` and other helper functions identify and handle powers with exponent 1/2, they don't perform the simplification of `sqrt(arg**2)`.
+
+## Where the Real Issue Likely Is
+
+The problem is not in radsimp.py but rather in the **core simplification or expression evaluation logic**, likely in:
+
+1. **sympy/functions/elementary/complexes.py** - Contains `Abs()` and potentially `sqrt()` simplification rules
+2. **sympy/core/power.py** - Handles power simplification
+3. **sympy/simplify/trigsimp.py** - The trigonometric simplification function that the user is calling
+4. **sympy/simplify/simplify.py** - General simplification logic
+
+## What Should Happen
+
+For general complex `x`:
+- `sqrt(sin(x)**2)` should evaluate to `Abs(sin(x))`
+- Only when `x` is real should it simplify to `sin(x)` if `sin(x) >= 0` or `-sin(x)` if `sin(x) < 0`
+
+The bug is that the code is assuming `sqrt(y**2) = y` without checking the domain of `y`, which is incorrect for complex numbers and even for real numbers without additional constraints.
+
+## Conclusion
+
+**radsimp.py is not responsible for this bug**. The issue lies in higher-level simplification functions, likely in `trigsimp.py`, `simplify.py`, or core expression evaluation logic that incorrectly handles `sqrt(expr**2)` without proper domain considerations.

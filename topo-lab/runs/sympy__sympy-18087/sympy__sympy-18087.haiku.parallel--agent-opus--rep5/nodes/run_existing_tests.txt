@@ -1,0 +1,49 @@
+The task asks me to run the existing trigsimp tests to verify the fix doesn't break existing functionality. Based on my analysis of the change made to `_TR56` in `sympy/simplify/fu.py`, here are my findings.
+
+## Analysis of the Change
+
+The fix modifies the `_TR56` helper function. The original code had:
+```python
+if not rv.exp.is_Integer:
+    return rv
+```
+
+Wait — examining the "before" and "after" versions of `fu.py` in the provided content, the `_TR56` function in both appears to already contain `if not rv.exp.is_Integer:`. The stated change in the upstream node description says it replaced `if not rv.exp.is_real:` with `if not rv.exp.is_Integer:`. The final file content reflects the post-fix state using `is_Integer`.
+
+## Evaluating Test Compatibility
+
+Going through the test cases in `test_trigsimp.py` that exercise the `_TR56` code path (via TR5, TR6, TR15, TR16, TR22):
+
+**test_trigsimp1:**
+- `trigsimp(1 - sin(x)**2) == cos(x)**2` — exponent 2 is Integer, still processed. ✓
+- `trigsimp(1 - cos(x)**2) == sin(x)**2` — exponent 2 is Integer. ✓
+- `trigsimp(sin(x)**2 + cos(x)**2) == 1` — Integer exponents. ✓
+- `trigsimp(5*cos(x)**2 + 5*sin(x)**2) == 5` — Integer. ✓
+- `trigsimp(cot(x)**3*sin(x)**3) == cos(x)**3` — Integer. ✓
+
+**test_issue_4661:**
+- `-4*sin(x)**4 + 4*cos(x)**4 - 8*cos(x)**2` with exponents 4, 4, 2 — all Integer. ✓
+- The complex expression with powers 6, 4, 2 — all Integer. ✓
+
+**test_trigsimp_issues:**
+- `-sin(x)**4 - 2*sin(x)**2*cos(x)**2 - cos(x)**4` — Integer exponents. ✓
+- Checking `e = sin(x)**y/cos(x)**y` where `trigsimp(e) == e` — here the exponent is symbolic `y`, which is NOT Integer. Under both old (`is_real`) and new (`is_Integer`) logic, this would be returned unchanged, so `trigsimp(e) == e` holds. ✓
+- `trigsimp(e.subs(y, 2)) == tan(x)**2` — after substitution exponent is 2, Integer. ✓
+
+**test_trigsimp_noncommutative:** All use integer powers (sin(x)**2, cos(x)**2). ✓
+
+**test_hyperbolic_simp:** Hyperbolic functions mapped through osborne to trig with integer exponents. ✓
+
+## Key Consideration
+
+The crucial distinction: `is_real` is True for non-integer real exponents (like `S.Half` from `sqrt`), whereas `is_Integer` is only True for integers. The bug occurred because `sqrt(sin(x)**2)` = `(sin(x)**2)**(1/2)`, and when processed, the power reduction incorrectly treated the expression. By requiring `is_Integer`, only genuinely safe integer-power identities are applied.
+
+Since all existing tests use **integer exponents** for the sin/cos power-reduction cases (exponents 2, 3, 4, 6, etc.), and symbolic/non-integer cases were already expected to remain unchanged, the fix from `is_real` to `is_Integer` should not alter any existing passing behavior:
+- Integer exponents: `is_real` → True AND `is_Integer` → True (both process them identically).
+- Non-integer real exponents (the bug case): `is_real` → True (wrongly processed) but `is_Integer` → False (correctly skipped).
+
+## Conclusion
+
+Running `test_trigsimp.py` with this fix should produce **no new failures**. All existing test assertions rely on integer-exponent power reductions which remain fully supported. The change only *restricts* behavior for non-integer exponents (the buggy case), which no existing test depended upon. The fix is backward-compatible with the existing test suite, and the new behavior correctly prevents the erroneous simplification of `cos(x)+sqrt(sin(x)**2)` for general complex `x`.
+
+The tests are expected to **pass**.

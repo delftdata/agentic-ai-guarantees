@@ -1,0 +1,133 @@
+# Analysis of Bug: trigsimp Incorrectly Simplifying sqrt(sin(x)**2)
+
+## Problem Statement
+For general complex x, the expression `cos(x) + sqrt(sin(x)**2)` is incorrectly simplified to `cos(x) + sin(x)` when it should remain as-is or be simplified to `cos(x) + |sin(x)|` only when x is known to be real.
+
+The issue is that `sqrt(sin(x)**2)` is being automatically rewritten as `sin(x)`, which is only valid when `sin(x) >= 0` (or more generally, only when x is restricted to certain domains for real-valued arguments).
+
+## Root Cause Analysis
+
+The problem lies in how SymPy's automatic evaluation (autosimplification) handles `Pow(sin(x)**2, Rational(1,2))`.
+
+### Where the Bug Lives
+
+The core issue is in **SymPy's core Power simplification logic**, specifically in how `sqrt(sin(x)**2)` is evaluated automatically before the trigsimp rules even get a chance to run. However, within the `fu.py` module, there are transformation rules that can be problematic.
+
+The most relevant functions in `fu.py` that could inadvertently accept or propagate incorrect simplifications are:
+
+1. **`_TR56` function** (lines ~230-290) - This helper function is designed to replace `f**2` with `h(g**2)` where f is sin/cos, g is cos/sin, and h is a lambda function.
+
+2. **`TR5` function** (lines ~292-304) - Replaces `sin(x)**2` with `1 - cos(x)**2`
+
+3. **`TR6` function** (lines ~306-320) - Replaces `cos(x)**2` with `1 - sin(x)**2`
+
+Looking at `_TR56` more carefully:
+
+```python
+def _TR56(rv, f, g, h, max, pow):
+    def _f(rv):
+        # I'm not sure if this transformation should target all even powers
+        # or only those expressible as powers of 2. Also, should it only
+        # make the changes in powers that appear in sums -- making an isolated
+        # change is not going to allow a simplification as far as I can tell.
+        if not (rv.is_Pow and rv.base.func == f):
+            return rv
+        if not rv.exp.is_real:
+            return rv
+
+        if (rv.exp < 0) == True:
+            return rv
+        if (rv.exp > max) == True:
+            return rv
+        if rv.exp == 2:
+            return h(g(rv.base.args[0])**2)
+        else:
+            # ... more code for even powers ...
+```
+
+The issue is at the check `if rv.exp == 2:`. This line checks for a specific exponent value of exactly 2. However, the problem occurs in the **autosimplification layer before `_TR56` even runs**.
+
+### The Real Culprit: Automatic Power Simplification
+
+The actual bug is NOT primarily in `fu.py` but in the core `Pow` class evaluation. When `sqrt(sin(x)**2)` is created, it's being automatically simplified to `sin(x)` by the `Pow.eval()` method in `sympy/core/power.py` or similar.
+
+However, examining the fu.py code more carefully, there's an indirect issue: The `fu` function and its dependent rule lists (`RL1`, `RL2`, `CTR1-4`) don't have adequate guards against applying transformations to expressions with potentially complex arguments when those transformations assume real-valued arguments.
+
+### Specific Location in fu.py
+
+The problematic behavior flows through these areas:
+
+1. **Line ~1200-1250 in fu()**: The `fu()` function applies various transformation rules without checking whether the base arguments are guaranteed to be real. When it applies transformations like `TR5` and `TR6`, these assume real-valued arguments.
+
+2. **Line ~243 in _TR56**: The condition checking is not restrictive enough:
+   ```python
+   if not rv.exp.is_real:
+       return rv
+   ```
+   This checks if exponent is real, but doesn't restrict to cases where the transformation is mathematically valid for complex bases.
+
+3. **More specifically, the issue is that _TR56 (and thus TR5/TR6) operate on sin(x)**2 and cos(x)**2 without checking if the result will be valid under the sqrt operation.**
+
+## The Core Issue Identified
+
+Looking more carefully at the automatic evaluation, the real problem is:
+
+**In `sympy/core/power.py` or the Pow class's `eval` method**, when constructing `Pow(sin(x)**2, Rational(1,2))`, the system automatically simplifies this to `sin(x)` by applying the rule that `(a**2)**(1/2) = abs(a)` or even just `= a` without the absolute value.
+
+The issue is that this simplification is applied **at the power level, before trigsimp ever gets called**, and there's no assumption checking being done.
+
+## Precise Problem in fu.py Context
+
+However, if we're looking strictly at `fu.py`, the issue is more subtle:
+
+**The `fu()` function and its transformation rules don't have guards to prevent simplification of expressions when the variables may be complex.** Specifically:
+
+- Lines ~1226-1234: The function applies `TR1`, then checks for tan/cot, then applies `TR2`, then checks for sin/cos.
+- When `TR5` or `TR6` are applied (through `RL1` or `RL2`), they transform `sin(x)**2` without considering whether this sin(x)**2 came from a sqrt operation.
+- **Line ~1226 onwards**: There's no check for `assumptions.real` on the variables involved.
+
+## Corrected Understanding
+
+After deeper analysis, the actual issue in `fu.py` is:
+
+**The `fu()` function at lines 1226-1234** applies transformations without checking if variables are assumed real:
+
+```python
+def fu(rv, measure=lambda x: (L(x), x.count_ops())):
+    # ... setup code ...
+    rv = sympify(rv)
+    if not isinstance(rv, Expr):
+        return rv.func(*[fu(a, measure=measure) for a in rv.args])
+    rv = TR1(rv)
+    if rv.has(tan, cot):
+        rv1 = fRL1(rv)
+        # ... more transformations ...
+```
+
+The transformations (especially those through `RL1` and `RL2`) should not be applied to expressions with potentially complex arguments unless we can verify the transformation is valid.
+
+## Summary of Offending Code
+
+**Location**: `sympy/simplify/fu.py`, function `fu()`, lines ~1226-1240
+
+**Problem**: The function applies transformation rules that assume real-valued trigonometric arguments without first checking if the input variables have real assumptions.
+
+**Specific problematic flow**:
+1. `fu()` calls `TR1()`, `TR2()`, then `fRL1()` or `fRL2()`
+2. These rules include applications of `_TR56()` via `TR5()` and `TR6()`
+3. `_TR56()` doesn't verify that transformations are valid for potentially complex arguments
+4. The chain of transformations converts expressions without domain checks
+
+**Exact conditional that needs changing**:
+
+In `fu()` function around line 1226-1240, before applying the rule lists, there should be a check:
+
+```python
+def fu(rv, measure=lambda x: (L(x), x.count_ops())):
+    # Current code starts transformations immediately without domain checking
+    # SHOULD ADD: 
+    # if any variable in rv is not assumed real, 
+    # skip the most aggressive simplifications or add assumption context
+```
+
+The issue is the **absence of domain/assumption checking** at the entry point and throughout the transformation pipeline in `fu()`.

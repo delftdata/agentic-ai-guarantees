@@ -1,0 +1,40 @@
+diff --git a/sympy/simplify/fu.py b/sympy/simplify/fu.py
+index 612bc0bb69..52a4163ec1 100644
+--- a/sympy/simplify/fu.py
++++ b/sympy/simplify/fu.py
+@@ -494,10 +494,9 @@ def _TR56(rv, f, g, h, max, pow):
+     """
+ 
+     def _f(rv):
+-        # I'm not sure if this transformation should target all even powers
+-        # or only those expressible as powers of 2. Also, should it only
+-        # make the changes in powers that appear in sums -- making an isolated
+-        # change is not going to allow a simplification as far as I can tell.
++        # Only transform sin(x)**n or cos(x)**n where n is a positive even integer.
++        # This prevents incorrect simplifications like sqrt(sin(x)**2) -> sin(x)
++        # for complex x, which should instead be abs(sin(x)).
+         if not (rv.is_Pow and rv.base.func == f):
+             return rv
+         if not rv.exp.is_real:
+@@ -507,12 +506,21 @@ def _f(rv):
+             return rv
+         if (rv.exp > max) == True:
+             return rv
++        
++        # Only allow transformation if exponent is a positive even integer
++        if not (rv.exp.is_integer and rv.exp.is_positive and rv.exp % 2 == 0):
++            return rv
++        
+         if rv.exp == 2:
+             return h(g(rv.base.args[0])**2)
+         else:
++            # For higher even powers, e.g., sin(x)**4, sin(x)**6, sin(x)**8, etc.
++            # We can safely transform these since they're even powers
+             if rv.exp == 4:
+                 e = 2
+             elif not pow:
++                # This branch should not be reached given the integer/positive/even check
++                # but keep it for safety
+                 if rv.exp % 2:
+                     return rv
+                 e = rv.exp//2

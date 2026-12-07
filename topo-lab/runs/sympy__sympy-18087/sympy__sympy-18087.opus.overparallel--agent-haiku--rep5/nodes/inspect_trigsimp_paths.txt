@@ -1,0 +1,79 @@
+# Analysis of sqrt(sin(x)**2) Rewriting in trigsimp.py
+
+## Problem Context
+The issue is that `trigsimp(cos(x) + sqrt(sin(x)**2))` incorrectly simplifies to `cos(x) + sin(x)` for general complex `x`, when it should preserve `sqrt(sin(x)**2)` or simplify it to `Abs(sin(x))`.
+
+## Code Paths That Could Cause Rewriting
+
+### 1. **_futrig() function (lines 1218-1260)**
+This is a critical entry point that applies multiple transformations via a "tree" structure. The function:
+- Calls various TR (transformation) functions from `sympy.simplify.fu`
+- Uses `_eapply()` to selectively apply transformations
+- The tree includes `TR5`, `TR6`, `TR11`, `TR14`, `TR15`, `TR16` - all potentially relevant to power simplifications
+- Line 1234 uses `lambda x: _eapply(factor, x, trigs)` which could trigger simplifications via factoring
+- Line 1236 uses `lambda x: _eapply(_mexpand, x, trigs)` which expands expressions
+
+**Key issue**: _futrig doesn't directly handle `sqrt()` but delegates to fu.py via TR functions.
+
+### 2. **futrig() function (lines 1197-1217)**
+- Wraps _futrig() with additional hyperbolic handling
+- Line 1208: `e = bottom_up(e, lambda x: _futrig(x, **kwargs))` - applies _futrig bottom-up
+- This is called from trigsimp() as the default matching method (line 548)
+
+### 3. **_trigsimp() function (lines 753-1049)**
+The older algorithm with pattern matching via `matchers_division`, `matchers_identity`, and `artifacts`:
+- Line 952: `expr = expr.func(*[_trigsimp(a, deep) for a in expr.args])` - recursive descent into args
+- **This line is dangerous**: For `cos(x) + sqrt(sin(x)**2)`, it will recursively call `_trigsimp()` on `sqrt(sin(x)**2)`
+- When the argument `sin(x)**2` is processed, power simplification patterns could trigger
+- However, the patterns in `matchers_identity`, `matchers_division`, and `artifacts` are primarily for trig identities, not sqrt simplification
+
+### 4. **bottom_up() application (line 1208 in futrig)**
+- From `sympy.simplify.simplify`, applies function bottom-up to tree
+- This means it processes innermost expressions first
+- For `cos(x) + sqrt(sin(x)**2)`, it will process `sqrt(sin(x)**2)` before the outer Add
+- Could allow fu.py transformations to work on the sqrt before context is available
+
+## Pattern Rules Analysis
+
+### matchers_division (lines 823-864)
+- Focused on sin/cos/tan/sinh/cosh/tanh ratios
+- None directly match sqrt patterns
+- Example: `(a*sin(b)**c/cos(b)**c, a*tan(b)**c, ...)`
+
+### matchers_identity (lines 870-890)
+- Identity patterns like `a*sin(b)**2` ↔ `a - a*cos(b)**2`
+- Could apply to `sin(x)**2` inside sqrt, but shouldn't directly simplify sqrt
+- **Potential issue**: Line 921 applies matchers_identity to terms in an Add
+
+### artifacts (lines 892-912)
+- Cleanup patterns to restore simpler forms
+- Primarily for reducing artifacts like `1 - cos(x)**2` back to `sin(x)**2`
+- Unlikely to cause sqrt simplification directly
+
+## Critical Code Path for the Bug
+
+The most likely mechanism:
+
+1. `trigsimp(cos(x) + sqrt(sin(x)**2))` enters via default method='matching'
+2. Calls `futrig(x)` (line 548)
+3. `futrig()` → `bottom_up(e, lambda x: _futrig(x, **kwargs))`
+4. During bottom_up traversal, `sqrt(sin(x)**2)` is processed
+5. Inside _futrig(), TR functions from fu.py are applied
+6. **fu.py contains the actual sqrt→sin rewriting logic** (likely in TR5, TR11, or similar)
+7. trigsimp.py's _futrig just orchestrates; the bug is in fu.py
+
+## Conclusion
+
+**The fix belongs primarily in fu.py**, but trigsimp.py has supporting infrastructure:
+
+### Functions in trigsimp.py that need awareness:
+1. **_futrig()** (lines 1218-1260) - orchestrator calling fu.py functions
+2. **futrig()** (lines 1197-1217) - wrapper using bottom_up traversal
+3. **_trigsimp()** (lines 753-1049) - older path that also processes arguments recursively (line 952)
+
+### Recommendation:
+- **Primary fix**: Modify fu.py TR functions (likely TR5, TR11, or general sqrt handling) to check if the expression contains only real-valued symbols before simplifying `sqrt(x**2)` to `x`
+- **Secondary check**: Verify trigsimp.py doesn't bypass symbol assumptions when calling fu.py functions
+- **Line 1208**: The `bottom_up()` call could pass context about symbol assumptions to _futrig, but this would require coordination with fu.py
+
+The TR functions in fu.py lack awareness of whether variables are real or complex, and trigsimp.py doesn't enforce this constraint when delegating to fu.py.

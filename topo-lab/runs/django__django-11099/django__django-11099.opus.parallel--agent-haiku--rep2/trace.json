@@ -12,30 +12,30 @@
       "make_diff"
     ]
   ],
-  "wall_s": 76.05,
-  "total_cost_usd": 0.1158,
+  "wall_s": 40.01,
+  "total_cost_usd": 0.0381,
   "overwrite_events": [],
   "nodes": [
     {
       "node": "add_tests",
-      "wall_s": 61.64,
+      "wall_s": 33.23,
       "reads": [
         {
           "path": "tests/auth_tests/test_validators.py",
-          "bytes": 0,
-          "writer": null
+          "bytes": 11347,
+          "writer": "__seed__"
         },
         {
           "path": "django/contrib/auth/validators.py",
-          "bytes": 0,
-          "writer": null
+          "bytes": 685,
+          "writer": "__seed__"
         }
       ],
       "missing_deps": [],
-      "input_tokens": 224,
-      "cache_read_tokens": 32175,
-      "output_tokens": 13684,
-      "cost_usd": 0.07186,
+      "input_tokens": 3531,
+      "cache_read_tokens": 0,
+      "output_tokens": 3874,
+      "cost_usd": 0.0229,
       "status": "success",
       "error": null,
       "files_written": [
@@ -44,19 +44,19 @@
     },
     {
       "node": "fix_validators",
-      "wall_s": 7.83,
+      "wall_s": 6.45,
       "reads": [
         {
           "path": "django/contrib/auth/validators.py",
-          "bytes": 0,
-          "writer": null
+          "bytes": 685,
+          "writer": "__seed__"
         }
       ],
       "missing_deps": [],
-      "input_tokens": 178,
-      "cache_read_tokens": 32175,
-      "output_tokens": 1213,
-      "cost_usd": 0.00946,
+      "input_tokens": 399,
+      "cache_read_tokens": 0,
+      "output_tokens": 517,
+      "cost_usd": 0.00298,
       "status": "success",
       "error": null,
       "files_written": [
@@ -65,13 +65,13 @@
     },
     {
       "node": "make_diff",
-      "wall_s": 14.41,
+      "wall_s": 6.77,
       "reads": [],
       "missing_deps": [],
-      "input_tokens": 13935,
+      "input_tokens": 4599,
       "cache_read_tokens": 32175,
-      "output_tokens": 3474,
-      "cost_usd": 0.03452,
+      "output_tokens": 881,
+      "cost_usd": 0.01222,
       "status": "success",
       "error": null,
       "files_written": []

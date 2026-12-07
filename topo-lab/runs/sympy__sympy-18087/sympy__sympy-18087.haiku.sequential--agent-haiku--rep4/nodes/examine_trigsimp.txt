@@ -1,0 +1,81 @@
+# Analysis of trigsimp Issue
+
+## Problem Statement
+`trigsimp` incorrectly simplifies `cos(x) + sqrt(sin(x)**2)` as though it were `cos(x) + sin(x)` for general complex `x`. It works correctly when `x` is assumed to be real.
+
+The issue is that `sqrt(sin(x)**2)` should simplify to `abs(sin(x))` for real `x`, not `sin(x)`. For general complex `x`, it should not simplify at all.
+
+## Root Cause Analysis
+
+### 1. Entry Point: `trigsimp()` function (line 282)
+The main `trigsimp` function delegates to different methods:
+- 'matching' (default) → `futrig(x)`
+- 'groebner' → `groebnersimp(x, **opts)`
+- 'combined' → combination of both
+- 'old' → `trigsimp_old(x, **opts)`
+
+### 2. Default Path: `futrig()` function (line 836)
+When using the default 'matching' method, `futrig()` is called, which applies Fu-like transformations. It calls `_futrig()` helper.
+
+### 3. The `_futrig()` function (line 854)
+This is where the problematic simplifications happen. The function uses a `tree` of transformations (line 889+) that includes:
+- `TR5`: sine power reductions
+- `TR6`: cosine power reductions
+- `TR14`: factored identities
+- And many others
+
+### 4. The Likely Culprit: `__trigsimp()` function (line 684)
+In the caching decorator `__trigsimp()`, there's a critical section at lines 723-732:
+
+```python
+try:
+    if not expr.has(*_trigs):
+        raise TypeError
+    e = expr.atoms(exp)
+    new = expr.rewrite(exp, deep=deep)
+    if new == e:
+        raise TypeError
+    fnew = factor(new)
+    if fnew != new:
+        new = sorted([new, factor(new)], key=count_ops)[0]
+    # if all exp that were introduced disappeared then accept it
+    if not (new.atoms(exp) - e):
+        expr = new
+except TypeError:
+    pass
+```
+
+This rewrite to exponential form can inadvertently simplify `sqrt(sin(x)**2)` by converting it through exponential identities without checking domain assumptions.
+
+### 5. The Real Problem: Lack of Domain Checking
+The core issue is that none of these transformations check the domain of the variables:
+- When `x` is real, `sqrt(sin(x)**2) = abs(sin(x))`
+- When `x` is complex, `sqrt(sin(x)**2)` cannot be simplified to `sin(x)` or `abs(sin(x))`
+
+The transformations assume properties that only hold for real arguments (or positive arguments).
+
+## Specific Issue with sqrt(sin(x)**2)
+
+The expression `sqrt(sin(x)**2)` involves:
+1. A power operation: `sin(x)**2`
+2. A square root: `sqrt(...)`
+
+When processed through various transformations (particularly in `__trigsimp` or through the rewrite chain), the square root and power simplify without checking if the base is positive/real.
+
+The simplification `sqrt(a**2) → a` is only valid when `a` is real. For complex `a`, we need `sqrt(a**2) → abs(a)` or leave it unsimplified.
+
+## Why It Works for Real x
+
+When `x` is assumed real, SymPy's assumption system prevents certain simplifications that would be invalid. The assumption handlers in `sympy/assumptions/handlers/` would catch this and either:
+1. Not apply the simplification
+2. Apply it correctly with the `abs()` wrapper
+
+## Solution Direction
+
+The fix should be in one of these locations:
+1. Add domain checking to `__trigsimp()` before applying the exponential rewrite (line 727)
+2. Modify power simplification rules to respect domain assumptions
+3. Add explicit handling for `sqrt(sin(x)**2)` patterns that checks if the argument is positive/real
+4. Ensure the `rewrite(exp, ...)` path respects domain assumptions
+
+The most robust solution would be to check if the variables involved have domain assumptions before applying simplifications that assume real or positive values.

@@ -1,0 +1,58 @@
+===== test_Factors: FAIL =====
+
+==================================== ERRORS ====================================
+_____________ ERROR collecting sympy/core/tests/test_exprtools.py ______________
+sympy/core/tests/test_exprtools.py:11: in <module>
+    from sympy.utilities.pytest import raises
+sympy/utilities/pytest.py:204: in <module>
+    XFAIL = py.test.mark.xfail
+E   AttributeError: module 'py' has no attribute 'test'
+=============================== warnings summary ===============================
+../../../../../../../../Users/non-admin/Documents/GitHub/agenti-ai-guarantees/topo-lab/.venv38/lib/python3.8/site-packages/_pytest/config/__init__.py:1441
+  /Users/non-admin/Documents/GitHub/agenti-ai-guarantees/topo-lab/.venv38/lib/python3.8/site-packages/_pytest/config/__init__.py:1441: PytestConfigWarning: Unknown config option: doctestplus
+  
+    self._warn_or_fail_if_strict(f"Unknown config option: {key}\n")
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+                                DO *NOT* COMMIT!                                
+=========================== short test summary info ============================
+ERROR sympy/core/tests/test_exprtools.py - AttributeError: module 'py' has no...
+1 warning, 1 error in 0.37s
+
+--- stderr ---
+ERROR: found no collectors for /private/var/folders/kd/ksjl417x31n1t8nsb5tbnybr0000gp/T/tmpxorkr_z8/wt/sympy/core/tests/test_exprtools.py::test_Factors
+
+
+
+===== test_fu: FAIL =====
+F                                                                        [100%]
+=================================== FAILURES ===================================
+___________________________________ test_fu ____________________________________
+
+    def test_fu():
+    
+        assert fu(sin(50)**2 + cos(50)**2 + sin(pi/6)) == Rational(3, 2)
+        assert fu(sqrt(6)*cos(x) + sqrt(2)*sin(x)) == 2*sqrt(2)*sin(x + pi/3)
+    
+    
+        eq = sin(x)**4 - cos(y)**2 + sin(y)**2 + 2*cos(x)**2
+>       assert fu(eq) == cos(x)**4 - 2*cos(y)**2 + 2
+E       assert (1 - cos(2*x))**2/4 + cos(2*x) - cos(2*y) + 1 == (((cos(x) ** 4) - (2 * (cos(y) ** 2))) + 2)
+E        +  where (1 - cos(2*x))**2/4 + cos(2*x) - cos(2*y) + 1 = fu(sin(x)**4 + sin(y)**2 + 2*cos(x)**2 - cos(y)**2)
+E        +  and   cos(x) = cos(x)
+E        +  and   cos(y) = cos(y)
+
+sympy/simplify/tests/test_fu.py:255: AssertionError
+=============================== warnings summary ===============================
+../../../../../../../../Users/non-admin/Documents/GitHub/agenti-ai-guarantees/topo-lab/.venv38/lib/python3.8/site-packages/_pytest/config/__init__.py:1441
+  /Users/non-admin/Documents/GitHub/agenti-ai-guarantees/topo-lab/.venv38/lib/python3.8/site-packages/_pytest/config/__init__.py:1441: PytestConfigWarning: Unknown config option: doctestplus
+  
+    self._warn_or_fail_if_strict(f"Unknown config option: {key}\n")
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+                                DO *NOT* COMMIT!                                
+=========================== short test summary info ============================
+FAILED sympy/simplify/tests/test_fu.py::test_fu - assert (1 - cos(2*x))**2/4 ...
+1 failed, 1 warning in 0.62s
+
+--- stderr ---

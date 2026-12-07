@@ -1,0 +1,76 @@
+## Analysis
+
+The bug is in the `_TR56` helper function (used by `TR5` and `TR6`), which replaces `f**2` with `h(g**2)` (e.g., `sin(x)**2 -> 1 - cos(x)**2`). Let me trace how `cos(x) + sqrt(sin(x)**2)` gets incorrectly simplified.
+
+### Root cause: `_TR56` applies even-power transformations to non-integer exponents
+
+Look at the inner `_f` function in `_TR56`:
+
+```python
+def _f(rv):
+    if not (rv.is_Pow and rv.base.func == f):
+        return rv
+    if not rv.exp.is_real:
+        return rv
+
+    if (rv.exp < 0) == True:
+        return rv
+    if (rv.exp > max) == True:
+        return rv
+    if rv.exp == 2:
+        return h(g(rv.base.args[0])**2)
+    else:
+        if rv.exp == 4:
+            e = 2
+        elif not pow:
+            if rv.exp % 2:
+                return rv
+            e = rv.exp//2
+        ...
+        return h(g(rv.base.args[0])**2)**e
+```
+
+The expression `sqrt(sin(x)**2)` is represented as `(sin(x)**2)**(1/2)`, which **after automatic power flattening becomes `sin(x)**1` ... no** — actually `sqrt(sin(x)**2)` does NOT auto-simplify to `sin(x)` for general complex `x` (that is correct). But what matters is how `_TR56` processes it.
+
+The key problem: when `TR5`/`TR6` is applied, `sin(x)**2` as a sub-power inside the `sqrt` still matches `rv.is_Pow and rv.base.func == sin` with `rv.exp == 2`, so it gets replaced by `1 - cos(x)**2`. This turns `sqrt(sin(x)**2)` into `sqrt(1 - cos(x)**2)`, and subsequent transformations / combination lead to the incorrect `cos(x) + sin(x)` result, treating the square-root argument as if `sqrt(sin(x)**2) == sin(x)`.
+
+### The specific defect
+
+The guard logic in `_f` is insufficient. It uses:
+
+```python
+if not rv.exp.is_real:
+    return rv
+if (rv.exp < 0) == True:
+    return rv
+```
+
+But it does **not** require that the exponent be an **integer** (or that the base be nonnegative/real) before applying the identity `sin(x)**2 = 1 - cos(x)**2`. While the identity `sin(x)**2 = 1 - cos(x)**2` is itself valid for complex `x`, the surrounding machinery (and the `sqrt` context) ends up producing an invalid simplification because the rewritten form combines with the `sqrt` incorrectly.
+
+The real issue is that `_TR56` is willing to rewrite `sin(x)**2` even when that power sits under a fractional outer exponent (the `sqrt`). The transformation should only fire when the exponent of the matched power is a positive **even integer**, not just any real value where `rv.exp == 2` happens to be true as a subexpression under another power.
+
+### Fix location
+
+In `_TR56`, the `_f` function needs to add a check that the exponent is an integer before applying the rewrite. The condition:
+
+```python
+if not rv.exp.is_real:
+    return rv
+```
+
+should be strengthened to:
+
+```python
+if not (rv.exp.is_integer and rv.exp.is_positive):
+    return rv
+```
+
+This prevents `sin(x)**2` (which under `sqrt(...)` participates with a fractional outer power) and any non-integer-powered trig terms from being rewritten in a way that is only valid in restricted domains.
+
+### Summary of transformations involved
+
+- **`_TR56`** (core helper) — directly responsible: rewrites `f(x)**2 -> h(g(x)**2)` without requiring an integer exponent, so `sqrt(sin(x)**2)` gets its inner `sin(x)**2` rewritten to `1 - cos(x)**2`.
+- **`TR5`** (`sin**2 -> 1 - cos**2`) and **`TR6`** (`cos**2 -> 1 - sin**2`) — call `_TR56` and thus propagate the bug.
+- The combination transforms (`CTR1`, `CTR2`, `RL2`) invoke TR5/TR6 within `fu`, which is how `trigsimp` ends up producing the wrong `cos(x) + sin(x)`.
+
+The fix is to add an integer-exponent guard in `_TR56._f` so these transformations only apply to genuine even integer powers of trig functions, never to trig powers nested under a non-integer (e.g. square-root) exponent.

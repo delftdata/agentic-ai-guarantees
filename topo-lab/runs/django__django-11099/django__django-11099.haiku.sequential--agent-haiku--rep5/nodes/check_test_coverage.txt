@@ -1,0 +1,51 @@
+# Analysis of Username Validator Tests
+
+## Current Test Coverage
+
+### UnicodeUsernameValidator Tests
+The `test_unicode_validator()` method currently tests:
+- **Valid cases**: 'joe', 'René', 'ᴮᴵᴳᴮᴵᴿᴰ', 'أحمد'
+- **Invalid cases**: "o'connell", "عبد ال", "zerowidth\u200Bspace", "nonbreaking\u00A0space", "en\u2013dash"
+
+### ASCIIUsernameValidator Tests
+The `test_ascii_validator()` method currently tests:
+- **Valid cases**: 'glenn', 'GLEnN', 'jean-marc'
+- **Invalid cases**: "o'connell", 'Éric', 'jean marc', "أحمد"
+
+## Critical Gap: No Newline/Carriage Return Tests
+
+**Current Issue**: Neither validator test includes test cases for trailing newlines or other trailing whitespace characters. This is the exact vulnerability described in the problem statement.
+
+The current tests do NOT verify that:
+1. Usernames ending with `\n` (newline) are rejected
+2. Usernames ending with `\r` (carriage return) are rejected
+3. Usernames ending with `\r\n` (Windows line ending) are rejected
+4. Usernames with newlines in the middle are rejected
+
+## Why This Gap Exists
+
+The gap exists because the current regex patterns use `^` and `$` anchors:
+- Current pattern: `r'^[\w.@+-]+$'`
+- The `$` anchor matches before a trailing newline in Python regex (not at true end of string)
+- This allows invalid usernames like `'validuser\n'` to pass validation
+
+## Tests That Need to Be Added
+
+### For UnicodeUsernameValidator:
+1. Username with trailing newline: `'joe\n'` → should be INVALID
+2. Username with trailing carriage return: `'René\r'` → should be INVALID
+3. Username with CRLF: `'joe\r\n'` → should be INVALID
+4. Username with embedded newline: `'jo\ne'` → should be INVALID
+
+### For ASCIIUsernameValidator:
+1. Username with trailing newline: `'glenn\n'` → should be INVALID
+2. Username with trailing carriage return: `'GLEnN\r'` → should be INVALID
+3. Username with CRLF: `'glenn\r\n'` → should be INVALID
+4. Username with embedded newline: `'gl\nenn'` → should be INVALID
+
+## Verification Strategy
+
+After implementing the fix (changing regex from `r'^[\w.@+-]+$'` to `r'\A[\w.@+-]+\Z'`), these new test cases should:
+- All pass (validators correctly reject usernames with newlines)
+- Confirm that the `\A` and `\Z` anchors work as intended (match only at true string boundaries)
+- Ensure no regression in existing test cases

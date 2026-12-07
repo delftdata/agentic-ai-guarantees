@@ -1,0 +1,54 @@
+Based on the task, I'll analyze the username validation tests and provide the fix for the issue.
+
+## Analysis
+
+The issue is that `ASCIIUsernameValidator` and `UnicodeUsernameValidator` in `django/contrib/auth/validators.py` use the regex `r'^[\w.@+-]+$'`. The `$` anchor in Python regex matches at the end of the string OR just before a trailing newline. This means a username like `"johndoe\n"` would incorrectly pass validation.
+
+**Current test coverage (test_validators.py):** The existing `UsernameValidatorsTests` class tests valid usernames (e.g., `'glenn'`, `'GLEnN'`, `'jean-marc'`) and invalid ones (e.g., `'o'*30 + '@'`, `'has spaces'`, etc.). However, there are **no tests for newline handling** — specifically, usernames ending with a trailing newline (`'trailingnewline\n'`) are not tested, which is exactly the gap that allowed this bug to go unnoticed.
+
+**New tests needed:** Add a username ending in `\n` (e.g., `'trailingnewline\n'`) to the list of invalid usernames to ensure the validators reject trailing newlines.
+
+## Fix
+
+The fix is to replace `^...$` with `\A...\Z` in both validators, since `\A` and `\Z` strictly anchor to the start and end of the string without the trailing-newline quirk.
+
+```diff
+--- a/django/contrib/auth/validators.py
++++ b/django/contrib/auth/validators.py
+@@ -7,7 +7,7 @@ from django.utils.translation import gettext_lazy as _
+ 
+ @deconstructible
+ class ASCIIUsernameValidator(validators.RegexValidator):
+-    regex = r'^[\w.@+-]+$'
++    regex = r'\A[\w.@+-]+\Z'
+     message = _(
+         'Enter a valid username. This value may contain only English letters, '
+         'numbers, and @/./+/-/_ characters.'
+@@ -17,7 +17,7 @@ class ASCIIUsernameValidator(validators.RegexValidator):
+ 
+ @deconstructible
+ class UnicodeUsernameValidator(validators.RegexValidator):
+-    regex = r'^[\w.@+-]+$'
++    regex = r'\A[\w.@+-]+\Z'
+     message = _(
+         'Enter a valid username. This value may contain only letters, '
+         'numbers, and @/./+/-/_ characters.'
+```
+
+And the corresponding test update:
+
+```diff
+--- a/tests/auth_tests/test_validators.py
++++ b/tests/auth_tests/test_validators.py
+@@ -237,7 +237,7 @@ class UsernameValidatorsTests(SimpleTestCase):
+         invalid_usernames = [
+-            "o'connell", "عبد ال", "zerowidth\u200Bspace", "nonbreaking space",
+-            "en\u2013dash",
++            "o'connell", "عبد ال", "zerowidth\u200Bspace", "nonbreaking space",
++            "en\u2013dash", 'trailingnewline\u000A',
+         ]
+         for invalid in invalid_usernames:
+             with self.subTest(invalid=invalid):
+```
+
+The key finding: **there were no existing tests for newline handling**, and a new test case using `'trailingnewline\u000A'` (i.e., a trailing `\n`) should be added to the `invalid_usernames` list to verify the validators now correctly reject usernames ending with a newline.

@@ -1,0 +1,40 @@
+The root cause is the `_TR56` helper in `sympy/simplify/fu.py`, which is used by `TR5` and `TR6`. It rewrites powers of sin/cos using the Pythagorean identity without verifying that the exponent is a positive integer or that the base is positive.
+
+The fix adds a guard so that the rewrite is only applied when the exponent is a positive integer or the base is known to be positive.
+
+```diff
+diff --git a/sympy/simplify/fu.py b/sympy/simplify/fu.py
+--- a/sympy/simplify/fu.py
++++ b/sympy/simplify/fu.py
+@@ -500,13 +500,13 @@ def _TR56(rv, f, g, h, max, pow):
+     def _f(rv):
+         # I'm not sure if this transformation should target all even powers
+         # or only those expressible as powers of 2. Also, should it only
+         # make the changes in powers that appear in sums -- making an isolated
+         # change is not going to allow a simplification as far as I can tell.
+         if not (rv.is_Pow and rv.base.func == f):
+             return rv
+-        if not rv.exp.is_real:
++        if not (rv.exp.is_integer or rv.base.is_positive):
+             return rv
+ 
+         if (rv.exp < 0) == True:
+             return rv
+         if (rv.exp > max) == True:
+             return rv
+         if rv.exp == 2:
+```
+
+Analysis:
+
+The `trigsimp` default method `'matching'` calls `futrig`, which runs `_futrig`, which applies a `greedy` tree of Fu-transformations including `TR5` (`sin**2 -> 1 - cos**2`) and `TR6` (`cos**2 -> 1 - sin**2`). Both call `_TR56`.
+
+For `cos(x) + sqrt(sin(x)**2)`, the term `sqrt(sin(x)**2)` is `Pow(sin(x), 2)` raised to the `1/2` power, i.e. a power of `sin(x)` with a non-integer effective exponent. The original guard in `_TR56` only checked `rv.exp.is_real`, which is satisfied by fractional exponents like `1/2`. As a result the transformation folded `sqrt(sin(x)**2)` into an expression equivalent to `sin(x)`, which is only valid when `sin(x)` is real/nonnegative (hence correct for real `x` but wrong for general complex `x`, where `sqrt(z**2) = |z| != z`).
+
+By changing the guard to `not (rv.exp.is_integer or rv.base.is_positive)`, the rewrite is only performed when:
+- the exponent is a genuine integer (so `sin(x)**2 -> 1 - cos(x)**2` is a valid identity with no branch-cut / absolute-value issues), or
+- the base is provably positive (so the fractional-power rewrite is still valid).
+
+This prevents `(sin(x)**2)**(1/2)` from being collapsed to `sin(x)` for general complex `x`, while preserving all legitimate simplifications of integer powers.
+
+The analyses of `radsimp.py` correctly concluded that nothing in that file performs this transformation, and the `trigsimp.py` analysis correctly traced the problem to `_TR56` in `fu.py`. The exact offending code is the exponent guard in `_TR56`.

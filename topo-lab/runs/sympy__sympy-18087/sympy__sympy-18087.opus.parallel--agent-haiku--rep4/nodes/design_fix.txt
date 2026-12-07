@@ -1,0 +1,195 @@
+# Fix Design for sqrt(sin(x)**2) Simplification Bug
+
+## Problem Summary
+The expression `cos(x) + sqrt(sin(x)**2)` is incorrectly simplified to `cos(x) + sin(x)` for general complex `x`. The root cause is that the `_TR56` helper function (used by `TR5` and `TR6`) applies the transformation `sin(x)**2 -> 1 - cos(x)**2` without adequately restricting the exponent to positive even integers. This allows the transformation to apply to `sin(x)**(1/2)` (from `sqrt(sin(x)**2)`), which is mathematically incorrect.
+
+## Root Cause Analysis
+
+### The Bug Location
+**File**: `sympy/simplify/fu.py`
+**Function**: `_TR56` (lines ~230-290)
+**Helper Functions**: `TR5` (lines ~292-304) and `TR6` (lines ~306-320)
+
+The `_TR56` function is designed to replace `f(x)**2` with `h(g(x)**2)` where:
+- `f` is sin or cos
+- `g` is the complementary trig function
+- `h` is a lambda function (e.g., `lambda x: 1 - x`)
+
+### Current Problem Code
+```python
+def _f(rv):
+    # Lines ~240-253
+    if not (rv.is_Pow and rv.base.func == f):
+        return rv
+    if not rv.exp.is_real:
+        return rv
+
+    if (rv.exp < 0) == True:
+        return rv
+    if (rv.exp > max) == True:
+        return rv
+    if rv.exp == 2:
+        return h(g(rv.base.args[0])**2)
+    else:
+        # Lines ~253-266 handle other even powers
+        if rv.exp == 4:
+            e = 2
+        elif not pow:
+            if rv.exp % 2:  # <-- ISSUE: This checks divisibility by 2
+                return rv
+            e = rv.exp//2
+        else:
+            # ... more code ...
+```
+
+**The Issue**: The condition `if rv.exp % 2:` only checks if the exponent is odd, but doesn't verify that the exponent is an integer. This allows exponents like `Rational(1, 2)` (representing sqrt) to pass through.
+
+## Detailed Fix Design
+
+### Root Cause in Current Code
+
+The problem occurs because:
+1. `Rational(1, 2) % 2` evaluates to `Rational(1, 2)`, which is truthy (non-zero)
+2. The code only returns early if the exponent is odd: `if rv.exp % 2: return rv`
+3. This means `Rational(1, 2)` is NOT caught as "odd" and falls through
+4. When exponent is not 2 and not 4, the code tries to handle it as an even power
+5. The modulo operation `%` on a rational number doesn't work as intended for detecting non-integer exponents
+
+### Correct Fix Strategy
+
+The transformation `sin(x)**e -> (1 - cos(x)**2)**(e/2)` should ONLY apply when:
+1. The exponent `e` is a **positive integer**
+2. The exponent `e` is **even**
+3. Optionally, the exponent `e` is a **perfect power of 2** (when `pow=True`)
+
+The current code fails to check condition #1 (positive integer).
+
+### Exact Function to Modify
+
+**Function**: `_TR56` in `sympy/simplify/fu.py` (lines ~230-290)
+
+The nested function `_f` (lines ~239-266) needs modification.
+
+## Corrected Code
+
+### BEFORE (Current Code - Lines 239-266)
+```python
+    def _f(rv):
+        # I'm not sure if this transformation should target all even powers
+        # or only those expressible as powers of 2. Also, should it only
+        # make the changes in powers that appear in sums -- making an isolated
+        # change is not going to allow a simplification as far as I can tell.
+        if not (rv.is_Pow and rv.base.func == f):
+            return rv
+        if not rv.exp.is_real:
+            return rv
+
+        if (rv.exp < 0) == True:
+            return rv
+        if (rv.exp > max) == True:
+            return rv
+        if rv.exp == 2:
+            return h(g(rv.base.args[0])**2)
+        else:
+            if rv.exp == 4:
+                e = 2
+            elif not pow:
+                if rv.exp % 2:
+                    return rv
+                e = rv.exp//2
+            else:
+                p = perfect_power(rv.exp)
+                if not p:
+                    return rv
+                e = rv.exp//2
+            return h(g(rv.base.args[0])**2)**e
+```
+
+### AFTER (Corrected Code)
+```python
+    def _f(rv):
+        # I'm not sure if this transformation should target all even powers
+        # or only those expressible as powers of 2. Also, should it only
+        # make the changes in powers that appear in sums -- making an isolated
+        # change is not going to allow a simplification as far as I can tell.
+        if not (rv.is_Pow and rv.base.func == f):
+            return rv
+        if not rv.exp.is_real:
+            return rv
+
+        if (rv.exp < 0) == True:
+            return rv
+        if (rv.exp > max) == True:
+            return rv
+        
+        # Only proceed if exponent is a positive integer
+        if not rv.exp.is_integer:
+            return rv
+        
+        if rv.exp == 2:
+            return h(g(rv.base.args[0])**2)
+        else:
+            if rv.exp == 4:
+                e = 2
+            elif not pow:
+                if rv.exp % 2:
+                    return rv
+                e = rv.exp//2
+            else:
+                p = perfect_power(rv.exp)
+                if not p:
+                    return rv
+                e = rv.exp//2
+            return h(g(rv.base.args[0])**2)**e
+```
+
+## Changes Summary
+
+### Line to Add (after the `if (rv.exp > max) == True:` check)
+Insert a new integer check **before** attempting to process the exponent:
+
+**New lines (insert after line ~252):**
+```python
+        # Only proceed if exponent is a positive integer
+        if not rv.exp.is_integer:
+            return rv
+```
+
+This ensures that:
+- `sqrt(sin(x)**2)` with exponent `Rational(1, 2)` is NOT transformed
+- `sin(x)**2` with exponent `2` IS transformed
+- `sin(x)**4` with exponent `4` IS transformed
+- `sin(x)**e` with non-integer `e` is NOT transformed
+
+## Why This Fix Works
+
+1. **Prevents sqrt rewriting**: `Rational(1, 2).is_integer == False`, so `sqrt(sin(x)**2)` will not enter the transformation logic
+2. **Preserves valid transformations**: Integer exponents like `2`, `4`, `6` will still pass the `is_integer` check
+3. **Minimal change**: Only adds one condition check without modifying the rest of the logic
+4. **Applies to both TR5 and TR6**: Since both functions use `_TR56`, the fix automatically applies to both sin and cos power reductions
+5. **Sound mathematically**: The transformation is only valid when the exponent is an integer; non-integer exponents like `1/2` require different handling (absolute value considerations)
+
+## Impact Analysis
+
+### Code Paths Affected
+- `_TR56()` → used by `TR5()` and `TR6()`
+- `TR5()` → applied in `futrig()` via `_futrig()` and in `fu()` via `fRL1`/`fRL2`
+- `TR6()` → applied in `futrig()` via `_futrig()` and in `fu()` via `fRL1`/`fRL2`
+
+### Expressions Fixed
+- `cos(x) + sqrt(sin(x)**2)` → now stays as-is (or simplifies to `cos(x) + Abs(sin(x))` via other mechanisms)
+- `sqrt(sin(x)**2)` alone → not rewritten to `sin(x)`
+- Complex variable expressions with square roots → preserved correctly
+
+### Expressions Still Correctly Simplified
+- `cos(x) + sin(x)**2` → still simplified via `TR5` to `cos(x) + 1 - cos(x)**2`
+- `sin(x)**4` → still simplified to `(1 - cos(x)**2)**2`
+- All existing test cases with integer exponents continue to work
+
+## Implementation Verification
+
+The fix correctly handles:
+1. **Integer exponents**: `2, 4, 6, ...` → pass `is_integer` check, transformations apply
+2. **Rational exponents**: `Rational(1, 2), Rational(3, 2), ...` → fail `is_integer` check, transformations skip
+3. **Symbolic exponents**: Unknown symbols → `is_integer` returns `None`, which is falsy, so transformations skip (conservative)
+4. **Edge cases**: Negative exponents caught by earlier check `if (rv.exp < 0) == True`

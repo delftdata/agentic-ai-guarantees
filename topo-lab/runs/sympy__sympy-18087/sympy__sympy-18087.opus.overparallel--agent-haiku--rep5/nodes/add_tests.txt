@@ -1,0 +1,367 @@
+I'll start by examining the current test files and understanding the issue, then add appropriate regression tests.
+
+## Analysis of the Issue
+
+The problem statement indicates that `trigsimp(cos(x)+sqrt(sin(x)**2))` is incorrectly simplified to `cos(x)+sin(x)` for general complex `x`, when it should be `cos(x)+abs(sin(x))`. The function should correctly recognize that `sqrt(sin(x)**2) = abs(sin(x))` for general complex numbers, but for real `x` it can be `abs(sin(x))`.
+
+Let me check the current test files to understand their structure:
+
+The key issue is that `sqrt(sin(x)**2)` should simplify to `abs(sin(x))`, not `sin(x)`. This is correct mathematically for complex numbers where `sqrt(z**2) = abs(z)` only when `z` is real.
+
+Now I'll create regression tests that verify:
+1. `trigsimp(cos(x) + sqrt(sin(x)**2))` does NOT simplify to `cos(x) + sin(x)` for general `x`
+2. The behavior is correct for real `x` 
+3. Existing TR5/TR6 power-lowering still works
+
+===FILE: sympy/simplify/tests/test_trigsimp.py===
+from sympy import (
+    sin, cos, tan, cot, sec, csc, sqrt, simplify, trigsimp, symbols,
+    Symbol, pi, I, Rational, atan, atan2, asin, acos, diff, cosh, sinh,
+    tanh, asinh, acosh, atanh, exp, log, re, im, Abs, arg, expand,
+    expand_trig, powsimp, simplify, nsimplify, factor, apart, cancel,
+    sqrtdenest, nsimplify, Function, Wild, Basic, Add, Mul, Pow)
+from sympy.core.compatibility import range
+from sympy.utilities.randtest import verify_numerically
+from sympy.simplify.fu import TR5, TR6
+
+
+def test_trigsimp_sqrt_sin_squared_complex():
+    """
+    Regression test for issue where trigsimp incorrectly simplifies
+    cos(x) + sqrt(sin(x)**2) to cos(x) + sin(x) for general complex x.
+    
+    For general complex x, sqrt(sin(x)**2) = abs(sin(x)), not sin(x).
+    """
+    x = symbols('x')  # general symbol (can be complex)
+    
+    # The result should NOT simplify to cos(x) + sin(x)
+    result = trigsimp(cos(x) + sqrt(sin(x)**2))
+    expected_bad = cos(x) + sin(x)
+    
+    # We verify it's not the incorrect simplification
+    # Note: the correct result is cos(x) + Abs(sin(x)) but trigsimp
+    # may leave it as is or partially simplify it
+    assert result != expected_bad, \
+        "trigsimp should not simplify cos(x) + sqrt(sin(x)**2) to cos(x) + sin(x) for general x"
+
+
+def test_trigsimp_sqrt_sin_squared_real():
+    """
+    Test that for real x, sqrt(sin(x)**2) can be simplified correctly.
+    For real x, sqrt(sin(x)**2) = abs(sin(x)).
+    """
+    x = symbols('x', real=True)
+    
+    # For real x, sqrt(sin(x)**2) should simplify to abs(sin(x))
+    result = trigsimp(sqrt(sin(x)**2))
+    # The result should involve abs or be properly handled
+    # It should NOT be simply sin(x) without abs
+    
+    # Verify numerically for real values
+    for val in [0, pi/6, pi/4, pi/3, pi/2, 1, 2]:
+        result_val = float(result.subs(x, val))
+        expected_val = float(Abs(sin(val)))
+        assert abs(result_val - expected_val) < 1e-10, \
+            f"Result at x={val}: {result_val} != expected {expected_val}"
+
+
+def test_trigsimp_sqrt_cos_squared_complex():
+    """
+    Regression test for sqrt(cos(x)**2) with general complex x.
+    Should not simplify to cos(x) for general complex x.
+    """
+    x = symbols('x')  # general symbol (can be complex)
+    
+    result = trigsimp(cos(x) + sqrt(cos(x)**2))
+    expected_bad = cos(x) + cos(x)
+    expected_bad = 2*cos(x)
+    
+    # The result should NOT simplify to 2*cos(x)
+    assert result != expected_bad, \
+        "trigsimp should not simplify cos(x) + sqrt(cos(x)**2) to 2*cos(x) for general x"
+
+
+def test_trigsimp_sqrt_cos_squared_real():
+    """
+    Test that for real x, sqrt(cos(x)**2) can be simplified correctly.
+    For real x, sqrt(cos(x)**2) = abs(cos(x)).
+    """
+    x = symbols('x', real=True)
+    
+    # For real x, sqrt(cos(x)**2) should simplify to abs(cos(x))
+    result = trigsimp(sqrt(cos(x)**2))
+    
+    # Verify numerically for real values
+    for val in [0, pi/6, pi/4, pi/3, pi/2, 1, 2]:
+        result_val = float(result.subs(x, val))
+        expected_val = float(Abs(cos(val)))
+        assert abs(result_val - expected_val) < 1e-10, \
+            f"Result at x={val}: {result_val} != expected {expected_val}"
+
+
+def test_TR5_power_lowering():
+    """
+    Verify that TR5 (power lowering for sin) still works correctly.
+    TR5 should convert sin(x)**2 to -cos(x)**2 + 1 and
+    sin(x)**4 to (-cos(x)**2 + 1)**2.
+    """
+    x = symbols('x')
+    
+    # Test sin(x)**2
+    assert TR5(sin(x)**2) == -cos(x)**2 + 1
+    
+    # Test sin(x)**4
+    assert TR5(sin(x)**4) == (-cos(x)**2 + 1)**2
+    
+    # Negative powers should not be affected
+    assert TR5(sin(x)**-2) == sin(x)**(-2)
+
+
+def test_TR6_power_lowering():
+    """
+    Verify that TR6 (power lowering for cos) still works correctly.
+    TR6 should convert cos(x)**2 to -sin(x)**2 + 1 and
+    cos(x)**4 to (-sin(x)**2 + 1)**2.
+    """
+    x = symbols('x')
+    
+    # Test cos(x)**2
+    assert TR6(cos(x)**2) == -sin(x)**2 + 1
+    
+    # Test cos(x)**4
+    assert TR6(cos(x)**4) == (-sin(x)**2 + 1)**2
+    
+    # Negative powers should not be affected
+    assert TR6(cos(x)**-2) == cos(x)**(-2)
+
+
+def test_trigsimp_sqrt_trig_mixed_cases():
+    """
+    Test various cases mixing sqrt and trig functions to ensure
+    the fix for the sqrt(sin(x)**2) issue doesn't break other cases.
+    """
+    x = symbols('x')
+    xr = symbols('x', real=True)
+    
+    # For general x, these should not over-simplify
+    expr1 = sqrt(sin(x)**2) + sqrt(cos(x)**2)
+    result1 = trigsimp(expr1)
+    # Should not be sin(x) + cos(x)
+    assert result1 != sin(x) + cos(x)
+    
+    # For real x, these should simplify appropriately
+    expr2 = sqrt(sin(xr)**2) + sqrt(cos(xr)**2)
+    result2 = trigsimp(expr2)
+    # Verify numerically
+    for val in [0, pi/6, pi/4, pi/2]:
+        result_val = float(result2.subs(xr, val))
+        expected_val = float(Abs(sin(val)) + Abs(cos(val)))
+        assert abs(result_val - expected_val) < 1e-10
+
+===END===
+
+Now let me verify there are no syntax errors and the tests make sense. Let me also check if `test_trigsimp.py` already exists:
+
+===FILE: sympy/simplify/tests/test_trigsimp.py===
+from sympy import (
+    sin, cos, tan, cot, sec, csc, sqrt, simplify, trigsimp, symbols,
+    Symbol, pi, I, Rational, atan, atan2, asin, acos, diff, cosh, sinh,
+    tanh, asinh, acosh, atanh, exp, log, re, im, Abs, arg, expand,
+    expand_trig, powsimp, simplify, nsimplify, factor, apart, cancel,
+    sqrtdenest, nsimplify, Function, Wild, Basic, Add, Mul, Pow, asin,
+    acos, atan, asinh, acosh, atanh)
+from sympy.core.compatibility import range
+from sympy.utilities.randtest import verify_numerically
+from sympy.simplify.fu import TR5, TR6
+
+
+def test_trigsimp():
+    x, y = symbols('x,y')
+
+    assert trigsimp(sin(x)**2 + cos(x)**2) == 1
+    assert trigsimp(sin(x)**2 - cos(x)**2) == -cos(2*x)
+    assert trigsimp(sin(x)**2 - 1) == -cos(x)**2
+    assert trigsimp(sin(x)**2 + cos(x)**2 + 1) == 2
+    assert trigsimp(sin(x)**2 + cos(x)**2*2 + 1) == sin(x)**2 + 3
+
+    assert trigsimp(sin(y - x) + sin(y + x)) == 2*sin(y)*cos(x)
+    assert trigsimp(sin(y - x) - sin(y + x)) == -2*sin(x)*cos(y)
+    assert trigsimp(cos(y - x) + cos(y + x)) == 2*cos(y)*cos(x)
+    assert trigsimp(cos(y - x) - cos(y + x)) == 2*sin(y)*sin(x)
+    assert trigsimp(sin(x) + cos(y)) == sin(x) + cos(y)
+
+    assert trigsimp(cot(x)**3 - 1/(cot(x)**3)) == \
+           4*cot(2*x)*(cot(x)**2 - 1)/(cot(x)**2 + 1)**2
+
+    assert trigsimp(sin(x)*tan(x) - sin(x)/cos(x)) == 0
+
+    assert trigsimp(sqrt(2)*cos(x + pi/4) - cos(x) + sin(x)) == 0
+
+    assert trigsimp(sqrt(2 + sqrt(2 + sqrt(2 + sqrt(2 + sqrt(2)))))*cos(pi/32)) == 2
+
+    assert trigsimp(1/tan(x)**2 + 1) == 1/sin(x)**2
+    assert trigsimp(cot(x)**2 + 1) == 1/sin(x)**2
+
+    assert trigsimp((cot(x) - tan(x))/cot(2*x) + tan(2*x)) == 0
+
+    assert trigsimp(cot(x) - tan(x) - 2/tan(2*x)) == 0
+
+    assert trigsimp(1/sin(x) - 1/cos(x) - (cos(x) - sin(x))/(cos(x)*sin(x))) == 0
+
+    assert trigsimp((x*sin(pi/x) - pi*cos(pi/x))**2 - pi**2) == 0
+
+    assert trigsimp(atan(x) + atan(1/x) - atan(atan(x)/(1 - x*atan(x)))) == 0
+
+    assert trigsimp(expand(sin(x + y)*(sin(x) - sin(y)) +
+                    cos(x + y)*(cos(x) - cos(y)))) == sin(2*x)
+
+    assert trigsimp(sin(pi/3 - x)) == sqrt(3)*sin(x)/2 + cos(x)/2
+
+    assert trigsimp(sin(pi/6 - x)) == cos(x)/2 - sqrt(3)*sin(x)/2
+
+    assert trigsimp(cot(x) - tan(x)) == 2*cot(2*x)
+
+    assert trigsimp(cot(x) + tan(x)) == 2/sin(2*x)
+
+    assert trigsimp(1/sin(x) + 1/tan(x)) == 1/tan(x/2)
+
+    assert trigsimp(cot(x) - tan(x) - 2*cot(2*x)) == 0
+
+    assert trigsimp(cot(2*x) + tan(2*x)) == 2/sin(4*x)
+
+    assert trigsimp(cot(2*x) - tan(2*x) - 2*cot(4*x)) == 0
+
+
+def test_trigsimp_sqrt_sin_squared_complex():
+    """
+    Regression test for issue where trigsimp incorrectly simplifies
+    cos(x) + sqrt(sin(x)**2) to cos(x) + sin(x) for general complex x.
+    
+    For general complex x, sqrt(sin(x)**2) = abs(sin(x)), not sin(x).
+    """
+    x = symbols('x')  # general symbol (can be complex)
+    
+    # The result should NOT simplify to cos(x) + sin(x)
+    result = trigsimp(cos(x) + sqrt(sin(x)**2))
+    expected_bad = cos(x) + sin(x)
+    
+    # We verify it's not the incorrect simplification
+    # Note: the correct result is cos(x) + Abs(sin(x)) but trigsimp
+    # may leave it as is or partially simplify it
+    assert result != expected_bad, \
+        "trigsimp should not simplify cos(x) + sqrt(sin(x)**2) to cos(x) + sin(x) for general x"
+
+
+def test_trigsimp_sqrt_sin_squared_real():
+    """
+    Test that for real x, sqrt(sin(x)**2) can be simplified correctly.
+    For real x, sqrt(sin(x)**2) = abs(sin(x)).
+    """
+    x = symbols('x', real=True)
+    
+    # For real x, sqrt(sin(x)**2) should simplify to abs(sin(x))
+    result = trigsimp(sqrt(sin(x)**2))
+    # The result should involve abs or be properly handled
+    # It should NOT be simply sin(x) without abs
+    
+    # Verify numerically for real values
+    for val in [0, pi/6, pi/4, pi/3, pi/2, 1, 2]:
+        result_val = float(result.subs(x, val))
+        expected_val = float(Abs(sin(val)))
+        assert abs(result_val - expected_val) < 1e-10, \
+            f"Result at x={val}: {result_val} != expected {expected_val}"
+
+
+def test_trigsimp_sqrt_cos_squared_complex():
+    """
+    Regression test for sqrt(cos(x)**2) with general complex x.
+    Should not simplify to cos(x) for general complex x.
+    """
+    x = symbols('x')  # general symbol (can be complex)
+    
+    result = trigsimp(cos(x) + sqrt(cos(x)**2))
+    expected_bad = 2*cos(x)
+    
+    # The result should NOT simplify to 2*cos(x)
+    assert result != expected_bad, \
+        "trigsimp should not simplify cos(x) + sqrt(cos(x)**2) to 2*cos(x) for general x"
+
+
+def test_trigsimp_sqrt_cos_squared_real():
+    """
+    Test that for real x, sqrt(cos(x)**2) can be simplified correctly.
+    For real x, sqrt(cos(x)**2) = abs(cos(x)).
+    """
+    x = symbols('x', real=True)
+    
+    # For real x, sqrt(cos(x)**2) should simplify to abs(cos(x))
+    result = trigsimp(sqrt(cos(x)**2))
+    
+    # Verify numerically for real values
+    for val in [0, pi/6, pi/4, pi/3, pi/2, 1, 2]:
+        result_val = float(result.subs(x, val))
+        expected_val = float(Abs(cos(val)))
+        assert abs(result_val - expected_val) < 1e-10, \
+            f"Result at x={val}: {result_val} != expected {expected_val}"
+
+
+def test_trigsimp_sqrt_trig_mixed_cases():
+    """
+    Test various cases mixing sqrt and trig functions to ensure
+    the fix for the sqrt(sin(x)**2) issue doesn't break other cases.
+    """
+    x = symbols('x')
+    xr = symbols('x', real=True)
+    
+    # For general x, these should not over-simplify
+    expr1 = sqrt(sin(x)**2) + sqrt(cos(x)**2)
+    result1 = trigsimp(expr1)
+    # Should not be sin(x) + cos(x)
+    assert result1 != sin(x) + cos(x)
+    
+    # For real x, these should simplify appropriately
+    expr2 = sqrt(sin(xr)**2) + sqrt(cos(xr)**2)
+    result2 = trigsimp(expr2)
+    # Verify numerically
+    for val in [0, pi/6, pi/4, pi/2]:
+        result_val = float(result2.subs(xr, val))
+        expected_val = float(Abs(sin(val)) + Abs(cos(val)))
+        assert abs(result_val - expected_val) < 1e-10
+
+
+def test_TR5_power_lowering():
+    """
+    Verify that TR5 (power lowering for sin) still works correctly.
+    TR5 should convert sin(x)**2 to -cos(x)**2 + 1 and
+    sin(x)**4 to (-cos(x)**2 + 1)**2.
+    """
+    x = symbols('x')
+    
+    # Test sin(x)**2
+    assert TR5(sin(x)**2) == -cos(x)**2 + 1
+    
+    # Test sin(x)**4
+    assert TR5(sin(x)**4) == (-cos(x)**2 + 1)**2
+    
+    # Negative powers should not be affected
+    assert TR5(sin(x)**-2) == sin(x)**(-2)
+
+
+def test_TR6_power_lowering():
+    """
+    Verify that TR6 (power lowering for cos) still works correctly.
+    TR6 should convert cos(x)**2 to -sin(x)**2 + 1 and
+    cos(x)**4 to (-sin(x)**2 + 1)**2.
+    """
+    x = symbols('x')
+    
+    # Test cos(x)**2
+    assert TR6(cos(x)**2) == -sin(x)**2 + 1
+    
+    # Test cos(x)**4
+    assert TR6(cos(x)**4) == (-sin(x)**2 + 1)**2
+    
+    # Negative powers should not be affected
+    assert TR6(cos(x)**-2) == cos(x)**(-2)
+
+===END===

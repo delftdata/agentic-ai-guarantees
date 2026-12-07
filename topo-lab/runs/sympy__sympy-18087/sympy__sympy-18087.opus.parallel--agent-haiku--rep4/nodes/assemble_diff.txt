@@ -1,0 +1,81 @@
+```diff
+--- a/sympy/simplify/fu.py
++++ b/sympy/simplify/fu.py
+@@ -249,6 +249,7 @@ def _TR56(rv, f, g, h, max, pow):
+         if (rv.exp < 0) == True:
+             return rv
+         if (rv.exp > max) == True:
+             return rv
++        # Only proceed if exponent is a positive integer
++        if not rv.exp.is_integer:
++            return rv
+         
+         if rv.exp == 2:
+             return h(g(rv.base.args[0])**2)
+--- a/sympy/simplify/tests/test_fu.py
++++ b/sympy/simplify/tests/test_fu.py
+@@ -123,6 +123,17 @@ def test_TR5():
+     assert TR5(sin(x)**4) == (-cos(x)**2 + 1)**2
+ 
+ 
++def test_TR5_sqrt_issue():
++    # Regression test for issue where sqrt(sin(x)**2) was incorrectly
++    # transformed. The transformation sin(x)**e -> (1-cos(x)**2)**(e/2)
++    # should only apply to integer exponents, not Rational(1,2) from sqrt.
++    # See sympy issue #18087
++    expr = sqrt(sin(x)**2)
++    result = TR5(expr)
++    assert result == expr
++    # Verify TR5 still works for integer powers
++    assert TR5(sin(x)**2) == 1 - cos(x)**2
++    assert TR5(sin(x)**4) == (1 - cos(x)**2)**2
+ 
+ def test_TR6():
+     assert TR6(cos(x)**2) == -sin(x)**2 + 1
+@@ -130,6 +141,17 @@ def test_TR6():
+     assert TR6(cos(x)**4) == (-sin(x)**2 + 1)**2
+ 
+ 
++def test_TR6_sqrt_issue():
++    # Regression test for issue where sqrt(cos(x)**2) was incorrectly
++    # transformed. The transformation cos(x)**e -> (1-sin(x)**2)**(e/2)
++    # should only apply to integer exponents, not Rational(1,2) from sqrt.
++    # See sympy issue #18087
++    expr = sqrt(cos(x)**2)
++    result = TR6(expr)
++    assert result == expr
++    # Verify TR6 still works for integer powers
++    assert TR6(cos(x)**2) == 1 - sin(x)**2
++    assert TR6(cos(x)**4) == (1 - sin(x)**2)**2
+ 
+ def test_TR7():
+     assert TR7(cos(x)**2) == cos(2*x)/2 + S.Half
+@@ -256,6 +278,24 @@ def test_fu():
+     assert fu(
+         tan(pi*Rational(7, 18)) + tan(pi*Rational(5, 18)) - sqrt(3)*tan(pi*Rational(5, 18))*tan(pi*Rational(7, 18))) == \
+         -sqrt(3)
+ 
+     assert fu(tan(1)*tan(2)) == tan(1)*tan(2)
+ 
+     expr = Mul(*[cos(2**i) for i in range(10)])
+     assert fu(expr) == sin(1024)/(1024*sin(1))
+ 
+ 
++def test_fu_sqrt_sin_cos_issue():
++    # Regression test for issue #18087
++    # trigsimp incorrectly simplified cos(x)+sqrt(sin(x)**2) to cos(x)+sin(x)
++    # for general complex x. The fix ensures sqrt(sin(x)**2) is NOT rewritten
++    # by TR5/TR6 transformations.
++    
++    # For general complex x, sqrt(sin(x)**2) should NOT simplify to sin(x)
++    expr = cos(x) + sqrt(sin(x)**2)
++    result = fu(expr)
++    # Should not equal cos(x) + sin(x)
++    assert result != cos(x) + sin(x)
++    
++    # Verify that TR5/TR6 transformations with integer exponents still work
++    assert fu(sin(x)**2) == -cos(x)**2 + 1
++    assert fu(cos(x)**2) == -sin(x)**2 + 1
+ 
+ def test_objective():
+     assert fu(sin(x)/cos(x), measure=lambda x: x.count_ops()) == \

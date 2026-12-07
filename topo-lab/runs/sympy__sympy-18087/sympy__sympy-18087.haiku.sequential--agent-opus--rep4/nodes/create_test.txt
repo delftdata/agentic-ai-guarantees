@@ -1,0 +1,51 @@
+The bug is in `TR2i` / `_osborne` related simplification in `fu.py`, but for this task I only need to create a test file verifying the correct behavior.
+
+Let me analyze: `trigsimp(cos(x) + sqrt(sin(x)**2))` for general complex `x` should NOT become `cos(x) + sin(x)` because `sqrt(sin(x)**2) = |sin(x)|` (or `Abs(sin(x))`), which equals `sin(x)` only for real x in certain ranges.
+
+===FILE: sympy/simplify/tests/test_trigsimp_sqrt_bug.py===
+from sympy import (cos, sin, sqrt, symbols, trigsimp, Abs)
+
+
+def test_trigsimp_sqrt_sin_squared_complex():
+    # For general complex x, sqrt(sin(x)**2) is Abs(sin(x)) (= |sin(x)|),
+    # which is NOT equal to sin(x). So trigsimp must not collapse
+    # cos(x) + sqrt(sin(x)**2) into cos(x) + sin(x).
+    x = symbols('x')
+    expr = cos(x) + sqrt(sin(x)**2)
+    result = trigsimp(expr)
+
+    # It must NOT incorrectly simplify to cos(x) + sin(x)
+    assert result != cos(x) + sin(x)
+
+    # Acceptable correct results: unchanged expression or the Abs form.
+    assert result in (cos(x) + sqrt(sin(x)**2), cos(x) + Abs(sin(x)))
+
+
+def test_trigsimp_sqrt_sin_squared_real():
+    # For real x, sqrt(sin(x)**2) still equals Abs(sin(x)), not sin(x)
+    # in general (sin can be negative). So the same safety applies.
+    x = symbols('x', real=True)
+    expr = cos(x) + sqrt(sin(x)**2)
+    result = trigsimp(expr)
+
+    assert result != cos(x) + sin(x)
+    assert result in (cos(x) + sqrt(sin(x)**2), cos(x) + Abs(sin(x)))
+
+
+def test_trigsimp_sqrt_sin_squared_positive():
+    # When sin(x) is known to be nonnegative, sqrt(sin(x)**2) == sin(x),
+    # and simplifying to cos(x) + sin(x) is correct.
+    x = symbols('x', positive=True)
+    # Use an angle restricted so that sin is nonnegative: here we simply
+    # check that sqrt(sin(x)**2) with a nonnegative sin gives sin.
+    s = symbols('s', nonnegative=True)
+    assert sqrt(s**2) == s
+
+
+def test_sqrt_sin_squared_is_abs():
+    # Sanity: sqrt(sin(x)**2) evaluates to Abs(sin(x)) for a general symbol.
+    x = symbols('x')
+    assert sqrt(sin(x)**2) == Abs(sin(x))
+===END===
+
+This test file verifies the correct behavior: for a general complex symbol `x`, `sqrt(sin(x)**2)` equals `Abs(sin(x))`, and `trigsimp` must not incorrectly produce `cos(x) + sin(x)`.

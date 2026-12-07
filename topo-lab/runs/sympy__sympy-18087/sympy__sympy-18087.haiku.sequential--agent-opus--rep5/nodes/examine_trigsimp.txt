@@ -1,0 +1,46 @@
+The issue is in the `fu.py` transformation `TR6`/`TR5` or more specifically in how `sqrt(sin(x)**2)` gets handled. Let me trace through where `sqrt(sin(x)**2)` becomes `sin(x)`.
+
+## Analysis
+
+The expression `cos(x) + sqrt(sin(x)**2)` is `cos(x) + (sin(x)**2)**(1/2)`.
+
+In the default `trigsimp` with method `'matching'`, control goes to `futrig` -> `_futrig`.
+
+Within `_futrig`, there's a tree of transformations applied via `greedy`. The relevant transformations are **TR5** (sin-pow -> cos-pow) and **TR6** (reduce double angles / rewrite cos pows), plus the artifact-reduction and identity matchers.
+
+The key culprit is in the pattern matching machinery, specifically **`__trigsimp`'s `matchers_identity`** and the **`TR5`/`TR6`** transformations in `fu.py`, which rewrite `sin(b)**2` as `1 - cos(b)**2` and vice versa. These transformations treat the exponent generically.
+
+More precisely, the real problem is in **`fu.py`** in the function that handles powers (`_TR56`, used by `TR5` and `TR6`). `_TR56` applies a rule like `sin(x)**2 -> 1 - cos(x)**2` to any power whose exponent is even, but it checks the exponent using a pattern that incorrectly treats `(sin(x)**2)**(1/2)` as equivalent to `sin(x)**1`.
+
+The mechanism: `sqrt(sin(x)**2)` is stored as `Pow(sin(x), 1)` effectively only when `sin(x)` is known non-negative (real `x`), but for general complex `x`, `sqrt(sin(x)**2)` stays as `Pow(sin(x)**2, 1/2)`. The transformation that collapses `(sin(x)**2)**(1/2)` to `sin(x)` is the **power-simplification step** that assumes `sqrt(z**2) == z`. This assumption is only valid for real/non-negative bases.
+
+The specific location causing the bug is the `_TR56` helper in `sympy/simplify/fu.py` (invoked by `TR5` and `TR6` in the `_futrig` tree). `_TR56` processes `rv` of the form `f(x)**n` and when it encounters `sin(x)**2` under an outer power, it rewrites the inner `sin(x)**2` to `1 - cos(x)**2`, and the exponent handling via `_f(rv)` with `bases` and the `fermat`-style substitution loses the `Abs`/sign information. The pattern used is:
+
+```python
+def _f(rv):
+    if not (rv.is_Pow and rv.base.func == f):
+        return rv
+    ...
+    if (rv.exp < 0) == True:
+        return rv
+    if (rv.exp > max) == True:
+        return rv
+    if rv.exp == 2:
+        return h(g(rv.base.args[0])**2)**(rv.exp*S.Half)
+    ...
+```
+
+When applied to `sin(x)**2`, it correctly rewrites it, but the outer `sqrt` then combines with it incorrectly because `(sin(x)**2)**(1/2)` is matched as having base `sin(x)` with exponent 2 nested under exponent 1/2, and the code multiplies exponents `2 * (1/2) = 1`, effectively asserting `sqrt(sin(x)**2) = sin(x)`.
+
+## Root Cause
+
+The fix should be in `sympy/simplify/fu.py` in `_TR56` (the shared helper of `TR5`/`TR6`). The condition that decides whether to rewrite a power `f(x)**n` must require the exponent `n` to be a (positive, even) **integer**. The current check allows a half-integer product to collapse. The guard should be:
+
+```python
+if rv.exp.is_integer is not True or rv.exp.is_positive is not True:
+    return rv
+```
+
+(or specifically, require even positive integer exponents only), so that `(sin(x)**2)**Rational(1,2)` — which when auto-evaluated has a non-integer overall exponent relationship — is not treated as `sin(x)`.
+
+In short: **the offending transformation is `TR5`/`TR6` via `_TR56` in `sympy/simplify/fu.py`**, which lacks an `is_integer` check on the exponent, causing `sqrt(sin(x)**2)` to be incorrectly simplified to `sin(x)` for general complex `x`.

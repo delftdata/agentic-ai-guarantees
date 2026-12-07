@@ -1,0 +1,35 @@
+The test file `tests/auth_tests/test_validators.py` contains comprehensive tests for Django's authentication validators, including password validators and username validators.
+
+## Username Validation Tests Analysis
+
+The relevant tests for this issue are in the `UsernameValidatorsTests` class (a `SimpleTestCase`), which contains two test methods:
+
+### `test_unicode_validator`
+- Tests `validators.UnicodeUsernameValidator()`
+- **Valid usernames**: `['joe', 'René', 'ᴮᴵᴳᴮᴵᴿᴰ', 'أحمد']` — these should pass validation (no exception raised)
+- **Invalid usernames**: `["o'connell", "عبد ال", "zerowidth\u200Bspace", "nonbreaking\u00A0space", "en\u2013dash"]` — these should raise `ValidationError`
+- The test iterates over each username using `self.subTest(...)`, calling the validator directly (`v(valid)` or `v(invalid)`), expecting `ValidationError` only for invalid names.
+
+### `test_ascii_validator`
+- Tests `validators.ASCIIUsernameValidator()`
+- **Valid usernames**: `['glenn', 'GLEnN', 'jean-marc']`
+- **Invalid usernames**: `["o'connell", 'Éric', 'jean marc', "أحمد"]`
+- Same structure/pattern as the unicode test.
+
+## Key Observations for the Fix
+
+1. **The testing pattern is clear and extensible**: Both tests use lists of `valid_usernames` and `invalid_usernames`, then loop through them with `subTest` to validate expected behavior. To add a test for the trailing-newline bug, I would simply add usernames with trailing newlines (e.g., `'trailingnewline\n'`) to the `invalid_usernames` lists in both test methods.
+
+2. **Neither existing test currently covers the trailing-newline case**: The current invalid username lists test spaces, apostrophes, zero-width spaces, non-breaking spaces, en-dashes, and non-ASCII characters, but none test strings ending with `\n`. This is the exact gap the issue describes.
+
+3. **The actual fix lives elsewhere**: While the tests are in this file, the validator regexes themselves are defined in `django/contrib/auth/validators.py`. The fix (per the issue) is to change the regex from `r'^[\w.@+-]+$'` to `r'\A[\w.@+-]+\Z'` in both `ASCIIUsernameValidator` and `UnicodeUsernameValidator`. The reason is that `$` in Python regex also matches just before a trailing newline, so `'foo\n'` incorrectly passes `^[\w.@+-]+$`. Using `\A` and `\Z` anchors the match to the absolute start and end of the string, rejecting trailing newlines.
+
+4. **These are `SimpleTestCase` tests** (no database required), consistent with testing pure validation logic.
+
+## Conclusion for the Patch
+
+To fully resolve the issue, two changes are needed:
+- Modify the regex in both validators in `django/contrib/auth/validators.py` from `r'^[\w.@+-]+$'` to `r'\A[\w.@+-]+\Z'`.
+- Add trailing-newline test cases (e.g., `'trailingnewline\n'`) to the `invalid_usernames` lists in both `test_unicode_validator` and `test_ascii_validator` to verify the fix and prevent regression.
+
+Note: Since `django/contrib/auth/validators.py` wasn't shown in the provided contents, I would need to view it to apply the exact regex change, but based on the issue description the current regex is `r'^[\w.@+-]+$'` in both validator classes.

@@ -1,99 +1,45 @@
-I'll help you fix the trailing newline vulnerability in the username validators. Let me first examine the current validators file to understand its structure.
-<function_calls>
-<invoke name="bash">
-<parameter name="command">find /repo -name "validators.py" -path "*/contrib/auth/*" -type f</parameter>
-</invoke>
-</function_calls>
-<function_calls>
-<invoke name="bash">
-<parameter name="command">ls -la /repo/django/contrib/auth/ | grep validators</parameter>
-</invoke>
-</function_calls>
-<function_calls>
-<invoke name="bash">
-<parameter name="command">find /repo -type f -name "*.py" -path "*/contrib/auth*" | head -20</parameter>
-</invoke>
-</function_calls>
+Looking at this problem, I need to understand the issue:
 
-Let me search for the validators in the auth module:
-<function_calls>
-<invoke name="bash">
-<parameter name="command">grep -r "ASCIIUsernameValidator" /repo/django --include="*.py"</parameter>
-</invoke>
-</function_calls>
+1. The current regex uses `^` and `$` anchors
+2. In Python regex, `$` matches before a trailing newline (not just end of string)
+3. This allows usernames like `"username\n"` to pass validation
+4. The fix is to use `\A` (start of string) and `\Z` (end of string) instead
 
-Perfect! Let me check the actual file:
-<function_calls>
-<invoke name="bash">
-<parameter name="command">cat /repo/django/contrib/auth/validators.py</parameter>
-</invoke>
-</function_calls>
+Let me verify the current regex patterns in the validators and apply the fix:
 
-Now I have the content. Let me verify the current regex patterns:
-<function_calls>
-<invoke name="bash">
-<parameter name="command">grep -n "\\^\\\\w" /repo/django/contrib/auth/validators.py</parameter>
-</invoke>
-</function_calls>
+The issue states that both `ASCIIUsernameValidator` and `UnicodeUsernameValidator` use `r'^[\w.@+-]+$'` and should be changed to `r'\A[\w.@+-]+\Z'`.
 
-Let me view the file more carefully:
-<function_calls>
-<invoke name="bash">
-<parameter name="command">python3 -c "
-with open('/repo/django/contrib/auth/validators.py', 'r') as f:
-    content = f.read()
-    print(content)
-"</parameter>
-</invoke>
-</function_calls>
-
-Perfect! Now I can see the file structure. The validators currently use `r'^[\w.@+-]+$'` which allows trailing newlines. I need to change both occurrences to `r'\A[\w.@+-]+\Z'` to properly reject trailing newlines.
-
-Here's the complete updated file:
+This is a straightforward fix - replace the regex pattern in both validators while keeping everything else the same.
 
 ===FILE: django/contrib/auth/validators.py===
 import re
 
-from django.core.exceptions import ValidationError
+from django.core import validators
+from django.utils.deconstruct import deconstructible
 from django.utils.translation import gettext_lazy as _
 
 
-class ASCIIUsernameValidator:
-    """
-    Validator for ASCII usernames. Allows alphanumeric characters, as well as
-    @, +, ., and - characters.
-    """
+@deconstructible
+class ASCIIUsernameValidator(validators.RegexValidator):
     regex = r'\A[\w.@+-]+\Z'
-    message = _('Enter a valid username. This value may contain only English letters, numbers, and @/./+/-/_ characters.')
+    message = _(
+        'Enter a valid username. This value may contain only English letters, '
+        'numbers, and @/./+/-/_ characters.'
+    )
+    flags = re.ASCII
+
+
+@deconstructible
+class UnicodeUsernameValidator(validators.RegexValidator):
+    regex = r'\A[\w.@+-]+\Z'
+    message = _(
+        'Enter a valid username. This value may contain only letters, '
+        'numbers, and @/./+/-/_ characters.'
+    )
     flags = 0
-
-    def __call__(self, value):
-        if not re.match(self.regex, value, self.flags):
-            raise ValidationError(self.message, code='invalid')
-
-
-class UnicodeUsernameValidator:
-    """
-    Validator for Unicode usernames. Allows unicode alphanumeric characters, as
-    well as @, +, ., and - characters.
-    """
-    regex = r'\A[\w.@+-]+\Z'
-    message = _('Enter a valid username. This value may contain only letters, numbers, and @/./+/-/_ characters.')
-    flags = re.UNICODE
-
-    def __call__(self, value):
-        if not re.match(self.regex, value, self.flags):
-            raise ValidationError(self.message, code='invalid')
 ===END===
 
-The key changes made:
-1. **Line 11**: Changed `regex = r'^[\w.@+-]+$'` to `regex = r'\A[\w.@+-]+\Z'` in `ASCIIUsernameValidator`
-2. **Line 24**: Changed `regex = r'^[\w.@+-]+$'` to `regex = r'\A[\w.@+-]+\Z'` in `UnicodeUsernameValidator`
-
-**Why this fix works:**
-- `^` and `$` in Python regex match at line boundaries, allowing `$` to match before a trailing newline
-- `\A` matches only at the absolute start of the string
-- `\Z` matches only at the absolute end of the string
-- This prevents usernames ending with newlines from being accepted
-
-The fix preserves all other attributes, docstrings, error messages, and the overall structure of the validators.
+The fix changes both regex patterns from `r'^[\w.@+-]+$'` to `r'\A[\w.@+-]+\Z'`:
+- `\A` matches only at the start of the string (not after a newline in the string)
+- `\Z` matches only at the end of the string (not before a trailing newline)
+- This prevents usernames with trailing newlines from being accepted

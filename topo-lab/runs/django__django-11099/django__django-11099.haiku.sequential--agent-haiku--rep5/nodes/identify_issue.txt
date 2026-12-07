@@ -1,0 +1,72 @@
+# Analysis of Username Validator Regex Issue
+
+## Current State
+
+The Django authentication validators in `django/contrib/auth/validators.py` contain two classes:
+
+1. **ASCIIUsernameValidator**
+   - Current regex: `r'^[\w.@+-]+$'`
+   - Compiled with `re.ASCII` flag
+   - Intended to allow: English letters (a-z, A-Z), digits (0-9), and special characters (@, ., +, -, _)
+
+2. **UnicodeUsernameValidator**
+   - Current regex: `r'^[\w.@+-]+$'`
+   - Compiled with default flags (no special flags)
+   - Intended to allow: Unicode letters, digits, and special characters (@, ., +, -, _)
+
+Both validators use identical regex patterns with the same anchoring mechanism.
+
+## The Problem
+
+The regex patterns use `^` and `$` anchors, which have a critical flaw in Python's `re` module:
+
+- `^` anchors to the start of the string (correct behavior)
+- `$` anchors to the end of the string OR just before a trailing newline character
+
+This is documented Python regex behavior: the `$` anchor matches at the end of the string and also immediately before a newline at the end of the string.
+
+## Security Impact
+
+This flaw allows usernames containing trailing newline characters to pass validation:
+
+- A username like `"admin\n"` would be accepted by the validators
+- The literal character `\n` becomes part of the username string
+- This creates a security vulnerability where newline injection is possible
+- It violates the original intent to only allow valid username characters
+
+## The Solution
+
+Replace both regex patterns from:
+```
+r'^[\w.@+-]+$'
+```
+
+To:
+```
+r'\A[\w.@+-]+\Z'
+```
+
+### Why This Works
+
+- `\A` is a string anchor that matches ONLY at the absolute beginning of the input string
+- `\Z` is a string anchor that matches ONLY at the absolute end of the input string
+- These anchors are not affected by MULTILINE flags
+- These anchors do not have special behavior with trailing newlines
+- Together, they enforce that the entire string must consist solely of valid characters with no trailing or leading content
+
+## Validation of the Fix
+
+The new pattern `r'\A[\w.@+-]+\Z'` will:
+- ✓ Reject `"admin\n"` (trailing newline)
+- ✓ Reject `"\nadmin"` (leading newline)
+- ✓ Reject `"ad\nmin"` (embedded newline)
+- ✓ Accept `"admin"` (valid username)
+- ✓ Accept `"admin_123"` (valid with underscore)
+- ✓ Accept `"user@example"` (valid with @)
+- ✓ Accept `"user+tag"` (valid with +)
+- ✓ Accept `"user-name"` (valid with hyphen)
+- ✓ Accept `"user.name"` (valid with dot)
+
+## Implementation Scope
+
+Both validators must be updated identically since they serve different character sets but have the same anchoring vulnerability.

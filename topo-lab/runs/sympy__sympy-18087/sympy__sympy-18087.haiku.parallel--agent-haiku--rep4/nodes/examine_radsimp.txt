@@ -1,0 +1,53 @@
+# Analysis of sqrt(sin(x)**2) Issue in radsimp.py
+
+## Problem Statement
+The issue is that `trigsimp` incorrectly simplifies `cos(x) + sqrt(sin(x)**2)` as `cos(x) + sin(x)` for general complex `x`, when it should recognize that `sqrt(sin(x)**2) = |sin(x)|`, not `sin(x)`.
+
+## Root Cause Analysis
+
+After examining `radsimp.py`, the issue is **NOT primarily in this file**. Here's why:
+
+### What radsimp.py Does
+The `radsimp()` function and related helpers are specifically designed to:
+1. Rationalize denominators by removing square roots
+2. Collect similar radical terms
+3. Simplify expressions like `1/(2 + sqrt(2))`
+
+The function does NOT attempt to simplify things like `sqrt(sin(x)**2)` to `|sin(x)|`.
+
+### Why radsimp.py Isn't the Source
+
+1. **sqrt() simplification is handled elsewhere**: The core simplification of `sqrt(a**2)` to `abs(a)` is NOT in radsimp.py. This is typically handled by:
+   - `sympy/core/power.py` (Power class evaluation)
+   - `sympy/functions/elementary/complexes.py` (Abs function)
+   - `sympy/simplify/simplify.py` or `sympy/simplify/fu.py` (top-level simplification)
+
+2. **radsimp.py has no special handling for sin/cos**: The file contains no trigonometric logic. It deals with generic radicals and surds.
+
+3. **No assumptions checking**: radsimp.py doesn't evaluate assumptions about whether variables are real or complex. It operates structurally on expressions.
+
+## The Real Issue
+
+The problem is that somewhere in the simplification pipeline (likely in `trigsimp.py` or higher-level simplification functions), when processing `sqrt(sin(x)**2)`:
+
+1. For **real x**: The system correctly recognizes `x.is_real` and simplifies `sqrt(sin(x)**2)` to `|sin(x)|`
+2. For **general/complex x**: The system incorrectly simplifies `sqrt(sin(x)**2)` to `sin(x)` without the absolute value
+
+This suggests the bug is in:
+- `sympy/simplify/trigsimp.py` - main trigonometric simplification
+- `sympy/core/power.py` - Power class evaluation logic
+- Or assumption-checking code that doesn't properly handle the complex case
+
+## Recommendation
+
+The fix should ensure that:
+```python
+sqrt(sin(x)**2) → |sin(x)|  # Always correct
+```
+
+Not:
+```python
+sqrt(sin(x)**2) → sin(x)    # Only correct when sin(x) ≥ 0
+```
+
+The assumption checking needs to be tightened so that `sqrt(a**2)` is only simplified to `a` when it's proven that `a ≥ 0` (or `a.is_nonnegative` is True), and otherwise defaults to `|a|`.

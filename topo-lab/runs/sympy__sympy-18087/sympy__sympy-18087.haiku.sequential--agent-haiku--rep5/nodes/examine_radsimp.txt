@@ -1,0 +1,41 @@
+# Analysis of radsimp.py and the sqrt(sin(x)**2) Issue
+
+## Problem Summary
+The issue is that `trigsimp(cos(x) + sqrt(sin(x)**2))` incorrectly simplifies to `cos(x) + sin(x)` for general complex `x`, when it should recognize that `sqrt(sin(x)**2) = |sin(x)|`, not `sin(x)`.
+
+## Examination of radsimp.py
+
+After reviewing the radsimp.py file, I can see this module handles:
+1. `collect()` - collecting additive terms
+2. `rcollect()` - recursive collection
+3. `collect_sqrt()` - collecting square root terms
+4. `collect_const()` - collecting constant coefficients
+5. `radsimp()` - rationalizing denominators
+6. Various helper functions for fraction manipulation
+
+## Key Observations
+
+1. **radsimp() function**: This function is primarily designed for rationalizing denominators by removing square roots. It doesn't appear to handle simplification of `sqrt(x**2)` expressions in the numerator context.
+
+2. **No direct handling of sqrt(power(2))**: While `radsimp()` has logic to detect `ispow2()` conditions (checking for base**p/2), this is focused on denominator rationalization, not on simplifying `sqrt(a**2)` to `|a|` in general expressions.
+
+3. **collect_sqrt() function**: This function collects square root terms but doesn't simplify them - it only groups them together. It treats `sqrt()` as an algebraic object without considering the mathematical identity `sqrt(a**2) = |a|`.
+
+## Root Cause Assessment
+
+**radsimp.py is NOT the direct source of this bug.** The issue lies elsewhere:
+
+1. The problematic simplification is likely happening in `trigsimp()` or in lower-level simplification routines that don't properly account for the absolute value semantics of `sqrt(x**2)`.
+
+2. radsimp.py would need explicit logic to recognize and simplify `sqrt(sin(x)**2)` to `|sin(x)|`, but it currently doesn't have this capability for arbitrary expressions.
+
+3. The fact that the issue states "it gets this right if x is real" suggests the problem is in conditional logic that checks for real assumptions but fails for general complex expressions.
+
+## Conclusion
+
+The issue is **not in radsimp.py**. The problematic simplification must be occurring in:
+- `sympy/simplify/trigsimp.py` (most likely)
+- `sympy/functions/elementary/complexes.py` (which handles Abs, sqrt, etc.)
+- Or in `sympy/core/power.py` or `sympy/functions/elementary/exponential.py`
+
+The fix should be in the trigonometric simplification logic or in the power/sqrt simplification to properly handle `sqrt(expr**2)` → `|expr|` for all cases, not just real cases.

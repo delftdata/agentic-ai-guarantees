@@ -1,0 +1,37 @@
+Analysis:
+
+The current contents of `django/contrib/auth/validators.py` show that the regex patterns have NOT yet been changed. Both validators still use the old anchors:
+
+- `ASCIIUsernameValidator`: `regex = r'^[\w.@+-]+$'` — still uses `^` and `$`
+- `UnicodeUsernameValidator`: `regex = r'^[\w.@+-]+$'` — still uses `^` and `$`
+
+Therefore the verification fails: neither validator currently uses `\A` and `\Z`. The fix still needs to be applied. Below is the required change expressed as a unified diff.
+
+```diff
+--- a/django/contrib/auth/validators.py
++++ b/django/contrib/auth/validators.py
+@@ -7,7 +7,7 @@ from django.utils.translation import gettext_lazy as _
+ 
+ @deconstructible
+ class ASCIIUsernameValidator(validators.RegexValidator):
+-    regex = r'^[\w.@+-]+$'
++    regex = r'\A[\w.@+-]+\Z'
+     message = _(
+         'Enter a valid username. This value may contain only English letters, '
+         'numbers, and @/./+/-/_ characters.'
+@@ -17,7 +17,7 @@ class ASCIIUsernameValidator(validators.RegexValidator):
+ 
+ @deconstructible
+ class UnicodeUsernameValidator(validators.RegexValidator):
+-    regex = r'^[\w.@+-]+$'
++    regex = r'\A[\w.@+-]+\Z'
+     message = _(
+         'Enter a valid username. This value may contain only letters, '
+         'numbers, and @/./+/-/_ characters.'
+```
+
+After applying this diff:
+- `ASCIIUsernameValidator` will use `regex = r'\A[\w.@+-]+\Z'`
+- `UnicodeUsernameValidator` will use `regex = r'\A[\w.@+-]+\Z'`
+
+Both now use `\A` and `\Z` anchors, which do not match a trailing newline (unlike `$`), resolving the issue where usernames ending with a newline were incorrectly accepted.

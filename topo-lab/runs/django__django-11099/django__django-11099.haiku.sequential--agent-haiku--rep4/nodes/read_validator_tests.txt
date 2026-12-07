@@ -1,0 +1,46 @@
+# Analysis of test_validators.py
+
+## Current Test Structure
+
+The file contains tests for password validators and username validators. The relevant section for this issue is the `UsernameValidatorsTests` class at the end.
+
+### Username Validator Tests
+
+There are two test methods:
+
+1. **`test_unicode_validator()`** - Tests `UnicodeUsernameValidator`
+   - Valid usernames: `['joe', 'René', 'ᴮᴵᴳᴮᴵᴿᴰ', 'أحمد']`
+   - Invalid usernames: `["o'connell", "عبد ال", "zerowidth\u200Bspace", "nonbreaking\u00A0space", "en\u2013dash"]`
+
+2. **`test_ascii_validator()`** - Tests `ASCIIUsernameValidator`
+   - Valid usernames: `['glenn', 'GLEnN', 'jean-marc']`
+   - Invalid usernames: `["o'connell", 'Éric', 'jean marc', "أحمد"]`
+
+## Issue Analysis
+
+### The Problem
+The problem statement indicates that both `ASCIIUsernameValidator` and `UnicodeUsernameValidator` currently use the regex pattern `r'^[\w.@+-]+$'`. 
+
+A Python regex quirk is that `$` matches:
+- End of string
+- **Also** before a trailing newline (like `'username\n'`)
+
+This means usernames ending with a newline character would incorrectly pass validation.
+
+### What's Missing from Current Tests
+The current test suite does **not** test for the trailing newline vulnerability. There are no test cases that verify rejection of usernames like:
+- `'joe\n'` (trailing newline)
+- `'glenn\n'` (trailing newline)
+
+### The Solution
+The fix requires changing the regex from `r'^[\w.@+-]+$'` to `r'\A[\w.@+-]+\Z'`:
+- `\A` matches only at the start of string (not after newline)
+- `\Z` matches only at the end of string (not before trailing newline)
+
+### Test Gap
+To properly verify the fix, the test suite should include test cases that:
+1. Confirm usernames with trailing newlines are **rejected** by both validators
+2. Confirm usernames with leading newlines are **rejected** by both validators
+3. Confirm normal usernames (without newlines) still **pass** validation
+
+These tests would ensure the regex anchors work correctly and prevent the regression of this security issue.

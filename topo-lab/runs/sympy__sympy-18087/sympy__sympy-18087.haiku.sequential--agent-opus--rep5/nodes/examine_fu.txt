@@ -1,0 +1,76 @@
+The bug is in `_TR56`, the helper for `TR5` and `TR6`. These transformations replace powers of sin/cos, and they are used (via `TR5`/`TR6` and the CTR1/CTR2 combination transforms) during `fu`/`trigsimp`.
+
+Consider the expression `cos(x) + sqrt(sin(x)**2)`. Here `sqrt(sin(x)**2)` is `Pow(sin(x), 2)` raised to the `1/2` power — internally it is `Pow(sin(x), S.Half*2)`? No — more precisely, `sqrt(sin(x)**2)` is `(sin(x)**2)**(1/2)`, i.e. a `Pow` whose base is `sin(x)**2` and exponent `1/2`. But during traversal `bottom_up` hits the inner `sin(x)**2` as `Pow(sin(x), 2)`.
+
+Look at the guard logic in `_f` inside `_TR56`:
+
+```python
+def _f(rv):
+    if not (rv.is_Pow and rv.base.func == f):
+        return rv
+    if not rv.exp.is_real:
+        return rv
+
+    if (rv.exp < 0) == True:
+        return rv
+    if (rv.exp > max) == True:
+        return rv
+    if rv.exp == 2:
+        return h(g(rv.base.args[0])**2)
+    ...
+```
+
+The problem is the `rv.exp == 2` branch. When `TR5` is applied, the rule says `sin(x)**2 -> 1 - cos(x)**2`. This identity (`sin^2 = 1 - cos^2`) is always valid even for complex arguments, so `TR5`/`TR6` on a bare `sin(x)**2` or `cos(x)**2` is actually fine.
+
+The real issue is how this interacts with the surrounding `sqrt`. The expression `sqrt(sin(x)**2)` should NOT be simplified to `sin(x)` for general complex `x`, because `sqrt(z**2) != z` in general. But `_TR56` only transforms the exponent-2 power and leaves the `sqrt` wrapper; so `sqrt(1 - cos(x)**2)` results, not `sin(x)`.
+
+However, the subtle problem is in the exponent check. The guard `if (rv.exp < 0) == True` and `if (rv.exp > max) == True` only reject negative or too-large exponents, but there is no check that the exponent is an *even integer*. The `rv.exp == 2` branch literally matches exponent exactly 2, which is fine. But the else branch does:
+
+```python
+else:
+    if rv.exp == 4:
+        e = 2
+    elif not pow:
+        if rv.exp % 2:
+            return rv
+        e = rv.exp//2
+    ...
+    return h(g(rv.base.args[0])**2)**e
+```
+
+Here `rv.exp % 2` and `rv.exp // 2` assume `rv.exp` is an integer. If `rv.exp` is a non-integer real (e.g. a fractional exponent on `sin`), `rv.exp % 2` can be nonzero and return `rv`, but for exponents like `rv.exp` being a half-integer times 2 etc., the logic can misfire. More importantly, the check `rv.exp.is_real` only ensures reality, not integrality, so a half-power base could pass through.
+
+The core fix needed: the transformations should only apply when the exponent is a positive *even integer* (so the identity `sin**(2k) = (1 - cos**2)**k` holds), and the `rv.exp == 2` fast path should be guarded the same way. Specifically:
+
+- Replace the loose guards with a check that the exponent is an integer and even (or more generally require `rv.exp.is_Integer` before doing the modular arithmetic and the `== 2`/`== 4` special cases).
+
+The reason the complex-vs-real difference appears: when `x` is declared real, `sqrt(sin(x)**2)` is automatically simplified by SymPy's assumption system to `Abs(sin(x))` (not `sin(x)`), which then is handled differently; the trig machinery doesn't incorrectly fold it. But for general complex `x`, `sin(x)**2` remains a raw `Pow` that `_TR56` happily rewrites, and the net result after the full `fu`/`trigsimp` pipeline (with `TR5`/`TR6` and later `TR0`/powsimp collapsing) ends up treating `sqrt(sin(x)**2)` as `sin(x)`.
+
+In summary:
+
+- The offending function is `_TR56` (used by `TR5` and `TR6`).
+- The bug is that its exponent guards do not require the exponent to be an integer. The `if rv.exp == 2:` fast-path and the `rv.exp // 2` / `rv.exp % 2` arithmetic in the else branch assume integer exponents, but only `rv.exp.is_real` is checked.
+- Fix: add a check that `rv.exp.is_Integer` (and positive/even as appropriate) before applying the rewrite, so that fractional/half-integer powers such as those arising inside `sqrt(sin(x)**2)` are left unchanged. The correct guard is something like:
+
+```python
+if not rv.exp.is_real:
+    return rv
+if (rv.exp < 0) == True:
+    return rv
+if (rv.exp > max) == True:
+    return rv
+if rv.exp == 4:
+    e = 2
+elif not pow:
+    if rv.exp % 2:
+        return rv
+    e = rv.exp//2
+else:
+    p = perfect_power(rv.exp)
+    if not p:
+        return rv
+    e = rv.exp//2
+return h(g(rv.base.args[0])**2)**e
+```
+
+with the `rv.exp == 2` case folded into returning `h(g(...)**2)` only when the exponent is genuinely an integer. The key is ensuring integer exponents, which prevents `sqrt(sin(x)**2)`-style fractional powers from being rewritten.

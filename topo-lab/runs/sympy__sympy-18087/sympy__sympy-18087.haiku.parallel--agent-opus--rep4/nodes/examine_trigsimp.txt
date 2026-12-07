@@ -1,0 +1,29 @@
+The incorrect simplification comes from the Fu transformation `TR6` (and related `TR5`/`TR8`/the `__trigsimp` pattern matchers), but the actual root cause is in the `fu.py` module's `_TR56` helper which `TR6` and `TR5` use.
+
+## Analysis
+
+The `trigsimp` default method is `'matching'`, which calls `futrig`. `futrig` calls `_futrig`, which runs a `greedy` tree of Fu-transformations. Among these is `TR6` (and `TR5`), which rewrite powers of sin/cos in terms of the complementary function using the Pythagorean identity.
+
+For the expression `cos(x) + sqrt(sin(x)**2)`, the term `sqrt(sin(x)**2)` is internally `(sin(x)**2)**(1/2)`, i.e. `sin(x)**1` after power manipulation — but more precisely it is `Pow(sin(x), Rational(1,1))` once the half-power on the squared base collapses. The transformations in `fu.py` that handle `sin(x)**n -> (1 - cos(x)**2)**(n/2)` and the reverse operate via the function `_TR56(rv, f, g, h, max, pow)`.
+
+Inside `_TR56`, there is a check on the exponent of the sin/cos power. The condition tests things like whether the exponent is an even integer or a rational. The bug is that `_TR56` (via `TR5`/`TR6`) treats `sqrt(sin(x)**2)` as equivalent to `sin(x)` because its exponent-handling logic rewrites `(sin(x)**2)**(1/2)` without accounting for the fact that `sqrt(z**2) = |z|` is **not** equal to `z` for general complex arguments. Specifically, the helper's guard
+
+```python
+if (rv.exp < 0) == True:
+    return rv
+if (rv.exp > max) == True:
+    return rv
+...
+```
+
+does not reject the case where the power is a half-integer / the base is itself `sin(x)**2`, so `sqrt(sin(x)**2)` gets folded into `sin(x)`.
+
+When `x` is declared real, `sqrt(sin(x)**2)` is kept as `Abs(sin(x))` (or the assumptions prevent the folding), which is why the bug does not appear for real `x`.
+
+## Which function to fix
+
+The transformation responsible is `_TR56` in `sympy/simplify/fu.py` (reached through `TR6`, `TR5`, `TR16`, etc., in `_futrig`'s tree). The fix belongs there: `_TR56` must only apply its sin↔cos power rewrite when the exponent is a *literal even integer* (or otherwise the rewrite is identity-valid), and must refuse to operate when the exponent is non-integer (such as `1/2`), because `sqrt(z**2) != z` in general.
+
+Concretely, the guard in `_TR56` should bail out (return `rv` unchanged) when `rv.exp` is not an integer, in addition to its existing checks. This prevents `(sin(x)**2)**(1/2)` from being simplified to `sin(x)`.
+
+So the sub-function causing the incorrect simplification is `_TR56` (invoked via `TR5`/`TR6`) in `sympy/simplify/fu.py`, not any function in `trigsimp.py` itself.

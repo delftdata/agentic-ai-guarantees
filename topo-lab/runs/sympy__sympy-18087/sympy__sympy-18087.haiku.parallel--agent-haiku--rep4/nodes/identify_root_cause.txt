@@ -1,0 +1,83 @@
+# Analysis: Root Cause of sqrt(sin(x)**2) → sin(x) Simplification
+
+## The Core Problem
+
+The issue is **NOT** in `trigsimp.py`, `fu.py`, or `radsimp.py` directly. Those files don't contain code that simplifies `sqrt(sin(x)**2)`.
+
+The problem occurs in **earlier stages** of SymPy's expression evaluation, specifically in:
+
+1. **sympy/core/power.py** - In the `Pow` class's automatic evaluation logic
+2. **sympy/functions/elementary/complexes.py** - In sqrt/Abs handling
+3. **sympy/core/basic.py** - In the sympify/canonicalization process
+
+## Why trigsimp Shows the Bug
+
+When you call `trigsimp(cos(x) + sqrt(sin(x)**2))`:
+
+1. The expression is first canonicalized/evaluated automatically
+2. The `sqrt(sin(x)**2)` gets simplified to `sin(x)` by SymPy's core power simplification (NOT by any code in the three files examined)
+3. Then `trigsimp` receives `cos(x) + sin(x)` and correctly processes it
+
+The behavior difference with real `x` happens because:
+- When `x.is_real` is True, the assumption system guides the simplification toward `|sin(x)|`
+- When `x` is general/complex, the assumption system doesn't prevent the incorrect `sin(x)` simplification
+
+## The Missing Link
+
+The three files examined (`trigsimp.py`, `fu.py`, `radsimp.py`) all work **after** the core power simplification has already occurred. They contain:
+
+- **trigsimp.py**: Trigonometric identity application (via futrig, groebner, etc.)
+- **fu.py**: Fu transformation rules (TR1-TR22, TRpower, etc.)
+- **radsimp.py**: Radical rationalization and collection
+
+**None of these files simplify `sqrt(x**2)` expressions.**
+
+## What Should Be Checked
+
+To fix this bug, examine:
+
+1. **sympy/core/power.py**:
+   - `Pow._eval_simplify()` method
+   - `Pow._eval_expand_basic()` method
+   - Any code handling `Pow.rewrite()`
+
+2. **sympy/functions/elementary/complexes.py**:
+   - `sqrt` class evaluation
+   - `Abs` class and its simplification
+   - Interaction between `sqrt` and `**2`
+
+3. **sympy/core/assumptions.py** or related:
+   - How `is_nonnegative`, `is_positive`, `is_real` are checked during power simplification
+   - Why the check works for real `x` but not general complex `x`
+
+4. **sympy/core/basic.py** or **sympy/core/sympify.py**:
+   - Auto-evaluation/canonicalization of `sqrt(expr**2)` expressions
+
+## Likely Culprit Code Pattern
+
+The bug is in code that does something like:
+
+```python
+# INCORRECT - in some Pow._eval_* method
+if self.exp == S.Half and base.is_Pow and base.exp % 2 == 0:
+    # Simplify sqrt(x**2) to x without checking sign!
+    return base.base ** (base.exp / 2)
+```
+
+Instead of:
+
+```python
+# CORRECT
+if self.exp == S.Half and base.is_Pow and base.exp % 2 == 0:
+    # Only simplify if we know base.base is nonnegative
+    if base.base.is_nonnegative:
+        return base.base ** (base.exp / 2)
+    else:
+        return Abs(base.base) ** (base.exp / 2)
+```
+
+## Conclusion
+
+**The bug is NOT in trigsimp.py, fu.py, or radsimp.py.** These files receive an already-simplified expression where `sqrt(sin(x)**2)` has been incorrectly converted to `sin(x)` by SymPy's core power/radical simplification system.
+
+To fix the issue reported, you must modify the core power simplification logic in `sympy/core/power.py` or `sympy/functions/elementary/complexes.py` to properly respect absolute value semantics when simplifying `sqrt(expr**2)` for non-real expressions.

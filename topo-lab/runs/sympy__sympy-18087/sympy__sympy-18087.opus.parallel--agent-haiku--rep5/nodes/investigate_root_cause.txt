@@ -1,0 +1,110 @@
+# Analysis of the Bug: trigsimp incorrectly simplifies cos(x)+sqrt(sin(x)**2)
+
+## Problem Statement
+
+The issue is that `trigsimp` in various versions incorrectly simplifies `cos(x)+sqrt(sin(x)**2)` as though it were `cos(x)+sin(x)` for general complex `x`. It correctly handles this when `x` is assumed to be real.
+
+Mathematically, for general complex `x`:
+- `sqrt(sin(x)**2)` ≠ `sin(x)` in general
+- The correct simplification would be `sqrt(sin(x)**2) = |sin(x)|` for real values
+- For complex values, `sqrt(z**2)` has two possible square roots and cannot be simplified to `z` without additional constraints
+
+## Root Cause Investigation
+
+The bug is NOT in the `fu.py` file itself. Rather, the issue stems from how SymPy handles the **simplification of `Pow` expressions** when the exponent is a rational number (specifically `1/2`).
+
+Looking at the code flow:
+
+1. When we have `sqrt(sin(x)**2)`, this is represented as `sin(x)**2 * Pow(sin(x)**2, Rational(1,2))` or more directly as `Pow(sin(x)**2, Rational(1,2))`.
+
+2. The issue is NOT in the fu.py transformations directly, but rather in how **radsimp** or the automatic simplification routines handle `Pow` with rational exponents.
+
+3. However, examining the fu.py file, there IS potential problematic code in the **`_TR56` function and related power-handling code**.
+
+## Key Problematic Code Location
+
+### Primary Issue: `_TR56` function (lines ~240-280)
+
+The function `_TR56` is used by `TR5` and `TR6` to replace powers of sine and cosine:
+
+```python
+def _TR56(rv, f, g, h, max, pow):
+    """Helper for TR5 and TR6 to replace f**2 with h(g**2)
+    
+    max :   controls size of exponent that can appear on f
+            e.g. if max=4 then f**4 will be changed to h(g**2)**2.
+    pow :   controls whether the exponent must be a perfect power of 2
+            e.g. if pow=True (and max >= 6) then f**6 will not be changed
+            but f**8 will be changed to h(g**2)**4
+    """
+
+    def _f(rv):
+        # I'm not sure if this transformation should target all even powers
+        # or only those expressible as powers of 2. Also, should it only
+        # make the changes in powers that appear in sums -- making an isolated
+        # change is not going to allow a simplification as far as I can tell.
+        if not (rv.is_Pow and rv.base.func == f):
+            return rv
+        if not rv.exp.is_real:
+            return rv
+
+        if (rv.exp < 0) == True:
+            return rv
+        if (rv.exp > max) == True:
+            return rv
+        if rv.exp == 2:
+            return h(g(rv.base.args[0])**2)
+        else:
+            # ... rest of the code
+```
+
+**The bug is subtle:** The check `if not rv.exp.is_real:` allows processing of `sin(x)**0.5` (which has a real exponent of 0.5). The subsequent logic in the else branch doesn't properly reject non-integer or non-even-integer exponents.
+
+However, looking more carefully, `_TR56` is only called explicitly by `TR5` and `TR6`, and these are applied selectively in the `fu()` function and other contexts.
+
+### Secondary Issue: Automatic Simplification in `sympy/core/power.py`
+
+The real culprit is likely in SymPy's automatic power simplification, NOT in fu.py. The `Pow` class in `sympy/core/power.py` has logic that simplifies `Pow(f(x)**2, Rational(1,2))` to `f(x)` without checking if `f(x)` could be complex.
+
+This automatic simplification happens **before** the fu.py transformations are even invoked. This is the actual root cause.
+
+## Detailed Analysis of What Should Happen
+
+For `sqrt(sin(x)**2)` where `sin(x)` could be complex:
+
+1. **Current (buggy) behavior:** Automatically simplifies to `sin(x)` via `Pow(sin(x)**2, 1/2) → sin(x)`
+2. **Correct behavior:** Should NOT simplify unless we have assumptions that make `sin(x)` real and non-negative (or at least in the principal branch)
+
+## Specific Code Locations That Need Investigation
+
+Since the issue is in automatic simplification rather than in fu.py's transformation rules specifically, the problem lies elsewhere. However, **within fu.py**, the following areas could contribute:
+
+1. **`_TR56` function (line ~240):** The condition `if not rv.exp.is_real:` should be more restrictive. It should check if the exponent is an integer (not just real), OR if it's a half-integer power, it should refuse to apply the transformation unless additional assumptions are met.
+
+2. **The check at line ~259:** 
+   ```python
+   if rv.exp == 2:
+       return h(g(rv.base.args[0])**2)
+   ```
+   This correctly targets only exponent 2. However, the inverse operation (raising something to the power of 1/2) is NOT performed by this code—this is handled elsewhere in the system.
+
+3. **`TRpower` function (line ~1105):** This function handles powers of sin and cos, but it checks `if n.is_Integer and n.is_positive`, which correctly rejects non-integer exponents.
+
+## Actual Root Cause (Most Likely)
+
+The issue is in **`sympy/core/power.py`** and **not** in `fu.py`. The `Pow` class has an `_eval_power` or similar method that automatically simplifies `Pow(x**2, Rational(1,2))` to `x` without domain checking.
+
+However, since the task specifies to analyze fu.py, the issue within fu.py's scope is:
+
+**The `fu()` function and its transformation rules do not explicitly prevent or handle the case where `sqrt(sin(x)**2)` appears as input.** The function relies on the default SymPy simplification having already converted this to `sin(x)`, and then fu() processes an already-corrupted expression.
+
+## Conclusion for fu.py Analysis
+
+**Within fu.py specifically:**
+- The `_TR56` function should have a stricter check for exponents
+- The check `if not rv.exp.is_real:` at line ~251 should be changed to `if not rv.exp.is_integer:` to prevent processing of half-integer or other non-integer exponents
+- This would prevent transformations from being applied to expressions like `sin(x)**(1/2)` without domain information
+
+**However, the primary fix needed is NOT in fu.py but in the core power simplification routines** that convert `Pow(sin(x)**2, Rational(1,2))` to `sin(x)` without checking if `sin(x)` could be complex.
+
+The fu.py code is relatively innocent—it's the automatic symbolic simplification pipeline that creates the corrupted input before fu() even sees it.

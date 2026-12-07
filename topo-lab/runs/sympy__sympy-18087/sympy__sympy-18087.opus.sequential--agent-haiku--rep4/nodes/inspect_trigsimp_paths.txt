@@ -1,0 +1,74 @@
+# Analysis: sqrt(sin(x)**2) Rewriting in trigsimp.py
+
+## Problem Context
+The issue is that `trigsimp(cos(x) + sqrt(sin(x)**2))` incorrectly simplifies to `cos(x) + sin(x)` for general complex `x`, when it should remain `cos(x) + sqrt(sin(x)**2)` or simplify to `cos(x) + Abs(sin(x))`.
+
+## Code Paths That Could Cause Rewriting
+
+### 1. **_futrig() Function (Lines 1104-1152)**
+   - **Location**: Lines 1104-1152
+   - **Role**: Helper for the `futrig()` transformation pipeline
+   - **Relevant Call**: Line 1105 extracts trigonometric independence using `e.as_independent(TrigonometricFunction)`
+   - **Transformation Tree**: Lines 1113-1148 define a greedy transformation sequence using Fu-like transformations imported from `sympy.simplify.fu`
+   - **Issue**: The tree applies multiple transformations (TR1-TR22) that are piped through the greedy optimizer. If `sqrt(sin(x)**2)` appears in an expression before Fu transformations are applied, the subsequent chain could incorrectly simplify it.
+   - **Key Detail**: Line 1148 uses `greedy(tree, objective=Lops)(e)`, which means all transformations are applied sequentially to minimize expression complexity.
+
+### 2. **futrig() Function (Lines 1082-1102)**
+   - **Location**: Lines 1082-1102
+   - **Role**: Main entry point for Fu-like transformations
+   - **Call Chain**: Line 1095 calls `bottom_up(e, lambda x: _futrig(x, **kwargs))`
+   - **Bottom-up Processing**: The `bottom_up` strategy processes child expressions before parents, meaning `sqrt(sin(x)**2)` could be simplified before the outer `Add` sees it
+   - **Hyper Processing**: Lines 1097-1098 also apply hyperbolic transformations that could affect complex expressions
+
+### 3. **trigsimp() Function (Lines 497-563)**
+   - **Location**: Lines 497-563
+   - **Role**: Main dispatcher that selects between different simplification methods
+   - **Relevant Paths**: 
+     - Line 549: `'matching': (lambda x: futrig(x))` - calls futrig
+     - Line 550-551: `'combined': (lambda x: futrig(groebnersimp(x, polynomial=True, hints=[2, tan])))` - applies futrig after groebner
+   - **Default Method**: Line 548 shows method defaults to `'matching'`, which uses `futrig()`
+
+### 4. **__trigsimp() Function (Lines 970-1077)**
+   - **Location**: Lines 970-1077 (old trigsimp routines)
+   - **Pattern Matching**: Lines 1013-1050 contain division rewriting patterns that could affect power expressions
+   - **Deep Recursion**: Line 1059 shows `expr = expr.func(*[_trigsimp(a, deep) for a in expr.args])` which recursively processes all arguments
+   - **Issue**: When `deep=True`, this recursively processes `sqrt(sin(x)**2)` as an argument, potentially simplifying it incorrectly
+
+## Critical Transformation Points
+
+### In _futrig() - The TR Transformations (Lines 1113-1148)
+The transformation tree imports from `sympy.simplify.fu`:
+- **TR5** (Line 1130): Handles `sin-pow -> cos_pow` conversions
+- **TR14** (Line 1127, 1136): Handles `factored identities`
+- These could interact with radicals if sqrt is not properly handled
+
+### In bottom_up Processing (futrig, Line 1095)
+The `bottom_up` traversal in `sympy.simplify.simplify` processes innermost expressions first:
+```python
+e = bottom_up(e, lambda x: _futrig(x, **kwargs))
+```
+This means `sqrt(sin(x)**2)` gets processed by `_futrig` before the outer `Add(cos(x), ...)` sees it.
+
+## Verdict: Fix Location Required
+
+**The fix requires changes in BOTH fu.py AND trigsimp.py:**
+
+1. **fu.py Changes Required**: The root cause is in Fu transformations (TR rules) that simplify radicals of powers without checking domain assumptions. Specifically:
+   - TR5, TR14, or related transformations that handle power simplifications
+   - The import and application of these rules needs guards for complex numbers
+
+2. **trigsimp.py Changes Required**: 
+   - **_futrig() function (Lines 1104-1152)**: The transformation tree needs to avoid applying certain TR rules to expressions containing unevaluated radicals of trigonometric squares
+   - **futrig() function (Lines 1082-1102)**: The bottom_up traversal should potentially check for and preserve unevaluated sqrt(trig**2) patterns
+   - **trigsimp() function (Lines 497-563)**: May need to add pre-processing to protect sqrt expressions before passing to futrig
+   - **__trigsimp() function (Lines 970-1077)**: The deep recursion path needs guards against simplifying sqrt(sin**2) in non-real domains
+
+## Specific Line Contexts for trigsimp.py Changes
+
+- **Line 1095** in `futrig()`: The `bottom_up` call that processes children first
+- **Line 1148** in `_futrig()`: The greedy optimizer that applies all transformations
+- **Lines 1113-1130** in `_futrig()`: The transformation tree definition where TR5, TR14, etc. are applied
+- **Line 1059** in `__trigsimp()`: Deep recursive simplification of arguments
+- **Lines 548-551** in `trigsimp()`: Method dispatch to futrig-based simplification
+
+The transformations are fundamentally coming from fu.py, but trigsimp.py's orchestration through futrig and _futrig is enabling them to be applied without proper domain checking.

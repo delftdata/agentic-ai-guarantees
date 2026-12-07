@@ -1,0 +1,13 @@
+The issue is not in `radsimp.py`. 
+
+Looking at this file, the radical simplification functions here (`radsimp`, `collect_sqrt`, `rad_rationalize`, `split_surds`, etc.) are concerned with rationalizing denominators and collecting terms with numeric square roots like `sqrt(2)`, `sqrt(3)`. The functions that handle square roots consistently check for `is_number`, `is_Rational`, or numeric/positive conditions:
+
+- In `collect_sqrt`, the code only collects things where `m.is_number` is true (e.g. `m.is_Pow and m.exp.is_Rational and m.exp.q == 2`).
+- In `radsimp`'s `handle`/`ispow2`, powers are only treated as removable radicals based on rational exponents and numeric considerations.
+- `split_surds`/`_split_gcd` operate on surds whose squares are positive rationals.
+
+None of these would transform `sqrt(sin(x)**2)` into `sin(x)` for general complex `x`. That kind of rewrite—`sqrt(sin(x)**2) -> sin(x)`—is a `Pow` simplification that only holds when `sin(x)` is real/nonnegative, i.e. it comes from power simplification logic, not from this radical-denominator machinery.
+
+The actual source of the reported bug is the trig/power simplification path (in `trigsimp.py` / `fu.py` / `powsimp.py`), where `sqrt(x**2) == Abs(x)` is incorrectly collapsed to `x` without checking that `x` is real. The fix belongs there (e.g. in how `_eapply`/`TR*` transformations or `powsimp` treat `(sin(x)**2)**(1/2)`), ensuring that `sqrt(sin(x)**2)` becomes `Abs(sin(x))` rather than `sin(x)` for general complex arguments.
+
+Conclusion: `radsimp.py` is not the location of the defect, so no change should be made to this file. The correct fix is in the trigonometric/power simplification code that mishandles `(expr**2)**(1/2)` for non-real `expr`.

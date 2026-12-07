@@ -1,0 +1,56 @@
+Based on the examination, the culprit is `_TR56` in `sympy/simplify/fu.py`, which is the shared helper backing the Fu transformations `TR5`, `TR6`, `TR15`, `TR16`, and `TR22`. It is reached through `trigsimp → futrig → _futrig`.
+
+The relevant code guards only check `rv.exp.is_real` and sign, but never confirm the exponent is an integer. This lets a fractional exponent like `1/2` (i.e. `sqrt(sin(x)**2)`) through and rewrites it as though `sqrt(sin(x)**2) == sin(x)`, which is only valid when `sin(x)` is nonnegative (real `x`), not for general complex `x`.
+
+The fix is to require the exponent to be a positive integer before applying the power-reduction rewrite.
+
+```diff
+--- a/sympy/simplify/fu.py
++++ b/sympy/simplify/fu.py
+@@ def _TR56(rv, f, g, h, max, pow):
+     def _f(rv):
+         # I'm not sure if this transformation should target all even powers
+         # or only those expressible as powers of 2. Also, should it only
+         # make the changes in powers that appear in sums -- making an isolated
+         # change is not going to allow a simplification as far as I can tell.
+         if not (rv.is_Pow and rv.base.func == f):
+             return rv
+-        if not rv.exp.is_real:
+-            return rv
+-
+-        if (rv.exp < 0) == True:
+-            return rv
+-        if (rv.exp > max) == True:
++        if not (rv.exp.is_integer and rv.exp.is_positive):
++            return rv
++        if (rv.exp > max) == True:
+             return rv
+         if rv.exp == 2:
+             return h(g(rv.base.args[0])**2)
+```
+
+Here is the full unified diff against the repository root:
+
+```diff
+--- a/sympy/simplify/fu.py
++++ b/sympy/simplify/fu.py
+@@ -501,11 +501,9 @@ def _TR56(rv, f, g, h, max, pow):
+         # make the changes in powers that appear in sums -- making an isolated
+         # change is not going to allow a simplification as far as I can tell.
+         if not (rv.is_Pow and rv.base.func == f):
+             return rv
+-        if not rv.exp.is_real:
+-            return rv
+-
+-        if (rv.exp < 0) == True:
+-            return rv
+-        if (rv.exp > max) == True:
++        if not (rv.exp.is_integer and rv.exp.is_positive):
++            return rv
++        if (rv.exp > max) == True:
+             return rv
+         if rv.exp == 2:
+             return h(g(rv.base.args[0])**2)
+```
+
+This ensures `sqrt(sin(x)**2)` (exponent `1/2`) is left untouched, while preserving the valid behavior for genuine integer powers like `sin(x)**2`, `sin(x)**4`, etc.

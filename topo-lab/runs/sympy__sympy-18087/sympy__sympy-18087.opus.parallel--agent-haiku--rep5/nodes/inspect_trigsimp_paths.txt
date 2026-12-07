@@ -1,0 +1,77 @@
+# Analysis of sqrt(sin(x)**2) Rewriting in trigsimp.py
+
+## Problem Context
+The issue is that `trigsimp(cos(x) + sqrt(sin(x)**2))` incorrectly simplifies to `cos(x) + sin(x)` for general complex `x`, when it should recognize that `sqrt(sin(x)**2) = |sin(x)|`, not `sin(x)`.
+
+## Code Paths in trigsimp.py That Could Affect This
+
+### 1. **futrig() Function (Lines 1118-1145)**
+- **Role**: Main entry point for Fu-like transformations, called by default from `trigsimp()`
+- **Issue**: Calls `bottom_up(e, lambda x: _futrig(x, **kwargs))` which recursively applies `_futrig` to all subexpressions
+- **Concern**: If `_futrig` contains problematic square root handling, this would propagate the error
+
+### 2. **_futrig() Function (Lines 1148-1215)**
+- **Role**: Core helper that applies a tree of transformation rules to trigonometric expressions
+- **Issue**: Contains a complex `tree` structure with multiple TR* transformations
+- **Key Line (1162-1178)**: The tree includes transformations like `TR5`, `TR10`, `TR11`, `TR6`, which operate on trigonometric expressions
+- **Concern**: While this module focuses on trig identities, it doesn't appear to directly manipulate square roots. However, it could be called on subexpressions containing sqrt terms.
+
+### 3. **_replace_mul_fpowxgpow() Function (Lines 844-879)**
+- **Role**: Helper for rewriting products/powers of sin/cos/tan functions
+- **Issue**: Checks conditions like `b.is_positive or e.is_integer` (line 858)
+- **Analysis**: This is specifically for handling products of trig functions, not square roots
+
+### 4. **__trigsimp() Function (Lines 970-1114)**
+- **Role**: Recursive helper that applies pattern matching via `matchers_division`, `matchers_identity`, etc.
+- **Analysis**: Contains pattern matching rules for trig simplifications but doesn't directly handle sqrt expressions
+
+### 5. **Pattern Matchers in _trigpats() (Lines 894-961)**
+- **Components**: `matchers_division`, `matchers_add`, `matchers_identity`, `artifacts`
+- **Analysis**: These are purely trigonometric patterns. None directly target `sqrt(sin(x)**2)` or similar radical expressions
+
+## Code Paths That Rewrite sqrt(sin(x)**2)
+
+### Traced Through _futrig Tree (Lines 1162-1178):
+The transformations in the tree don't explicitly handle radicals, BUT:
+
+1. **TR5, TR10, TR11, TR6** (imported from `sympy.simplify.fu`) - These are defined in fu.py, not trigsimp.py
+2. **factor() calls** (lines 1167, 1174) - Could theoretically extract from under radicals
+3. **_mexpand() calls** (lines 1169, 1176) - Could expand products including those with radicals
+4. **expand_mul() calls** (lines 1180-1187) - Applied to results of TR15, TR16
+
+## Critical Finding
+
+**The primary issue lies in fu.py**, specifically in transformation rules like those imported in `_futrig()`:
+- These are the functions that would actually perform the `sqrt(sin(x)**2) → sin(x)` simplification
+- The trigsimp.py module mainly orchestrates WHEN and HOW OFTEN these rules are applied
+
+## Does the Fix Belong Solely in fu.py?
+
+**Analysis**: 
+
+1. **If the problem is in a specific TR* transformation** (e.g., TR5, TR10, etc.):
+   - Fix should be in fu.py only
+   - trigsimp.py just calls these functions
+
+2. **If the problem involves improper conditions in trigsimp.py** (e.g., not checking is_real when it should):
+   - The conditions in `_replace_mul_fpowxgpow()` lines 858-859 check `b.is_positive or e.is_integer`
+   - Similar guards should exist for radical handling, but they're absent
+   - Fix might be needed in trigsimp.py to add guards against radical simplification for complex variables
+
+3. **More Likely Scenario**:
+   - The TR* functions in fu.py perform radical simplification unconditionally
+   - trigsimp.py would need an additional guard to skip certain simplifications when variables are complex
+   - Or trigsimp.py needs to pass a flag to fu.py functions indicating whether to apply unconditional sqrt simplifications
+
+## Conclusion
+
+**The fix likely requires changes in BOTH modules**:
+
+1. **fu.py** (primary): The TR* transformation rules themselves need to check if a variable is real before simplifying `sqrt(sin(x)**2)` to `sin(x)`
+
+2. **trigsimp.py** (potentially): 
+   - The `_futrig()` function may need to pass context about variable assumptions to fu.py functions
+   - Alternatively, guards could be added in trigsimp.py before calling fu.py transformations on expressions containing radicals
+   - Lines 1162-1178 in the tree structure might need conditional logic to skip certain transformations for complex variables
+
+The most surgical fix would be in fu.py's transformation rules themselves, but trigsimp.py's orchestration layer might also need awareness of when certain transformations are unsafe for complex numbers.

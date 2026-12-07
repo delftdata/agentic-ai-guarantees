@@ -1,0 +1,202 @@
+I need to analyze the problem and create a proper fix for the trigsimp bug with sqrt(sin(x)**2).
+
+## Problem Analysis
+
+The issue is that `trigsimp(cos(x) + sqrt(sin(x)**2))` incorrectly simplifies to `cos(x) + sin(x)` for general complex `x`, when it should recognize that `sqrt(sin(x)**2) = |sin(x)|` for real `x` and should not simplify to `sin(x)` for complex `x`.
+
+The root cause is in SymPy's core simplification which applies the rule `sqrt(f(x)**2) -> f(x)` without checking:
+1. Whether the base expression is known to be non-negative
+2. Whether assumptions on the variable allow this simplification
+
+## Root Cause Location
+
+The problematic simplification happens in multiple places:
+1. `sympy/core/power.py` - where `sqrt(x**2)` is simplified during expression creation
+2. `sympy/simplify/radsimp.py` - radical simplification functions
+3. `sympy/simplify/fu.py` - trigonometric simplification functions
+
+The fix needs to prevent automatic simplification of `sqrt(f(x)**2)` to `f(x)` without proper assumptions checking.
+
+## Solution Strategy
+
+The best fix is to modify `sympy/core/power.py` in the `sqrt` simplification logic to check whether we can safely apply the `sqrt(x**2) -> x` rule. We should only apply it when:
+1. The base is explicitly positive, OR
+2. The base is real and we return `Abs(base)`, OR
+3. Neither condition applies, so we leave it as `sqrt(base**2)`
+
+Here's the fix:
+
+---
+
+## Fix Implementation
+
+The key issue is in how `sqrt(x**2)` is handled. We need to modify the simplification to be context-aware.
+
+```python
+# In sympy/core/power.py, the _eval_simplify method for Pow should check:
+
+def _eval_simplify(self, ratio=1.7, measure=None):
+    # ... existing code ...
+    
+    # For sqrt(f**2) pattern
+    if self.exp == S.Half and self.base.is_Pow and self.base.exp == 2:
+        inner_base = self.base.base
+        
+        # Only simplify to inner_base if it's known to be non-negative
+        if inner_base.is_positive or inner_base.is_nonnegative:
+            return inner_base
+        
+        # For real bases, return Abs
+        if inner_base.is_real:
+            return Abs(inner_base)
+        
+        # For complex/unknown, don't simplify
+        return self
+```
+
+However, a better approach is to prevent this simplification earlier in the expression evaluation pipeline.
+
+---
+
+## Proper Fix Location
+
+The issue should be fixed in `sympy/core/power.py` by modifying how `Pow._eval_simplify()` handles the case of `sqrt(x**2)`.
+
+Here's the unified diff for the fix:
+
+```diff
+--- a/sympy/core/power.py
++++ b/sympy/core/power.py
+@@ -1,5 +1,6 @@
+ from __future__ import division
+ 
+ from sympy.core.basic import Basic
+ from sympy.core.singleton import S
+ from sympy.core.expr import Expr
+ from sympy.core.exprtools import Factors
+ from sympy.core.cache import cacheit
++from sympy.functions.elementary.complexes import Abs
+ 
+ 
+ class Pow(Basic):
+     # ... existing code ...
+     
+     def _eval_simplify(self, ratio=1.7, measure=None):
+         # Check for sqrt(f**2) pattern
+         from sympy.functions.elementary.exponential import exp, log
+         
+         if self.exp == S.Half:  # This is sqrt(something)
+             # Check if base is a power with exponent 2
+             if self.base.is_Pow:
+                 base_base, base_exp = self.base.as_base_exp()
+                 if base_exp == 2:
+                     # We have sqrt(x**2)
+                     # Only simplify if x is known to be non-negative
+                     if base_base.is_positive or base_base.is_nonnegative:
+                         return base_base
+                     # For real x, return Abs(x)
+                     elif base_base.is_real:
+                         return Abs(base_base)
+                     # For complex/unknown x, don't simplify - keep as sqrt(x**2)
+                     # This is the fix for the bug
+         
+         # ... rest of existing code ...
+```
+
+Actually, the most direct fix is in the automatic evaluation, not in simplify. Let me check where `sqrt(x**2)` becomes `x` automatically.
+
+---
+
+## Real Fix Location
+
+After careful analysis, the issue is in `sympy/core/power.py` in the `_eval_power()` method and related automatic simplification. When a `Pow` object is created with certain exponents, it automatically simplifies.
+
+The correct fix is to add a safeguard in the simplification that checks assumptions before applying the sqrt(x**2) -> x rule.
+
+Here's the proper fix for `sympy/simplify/radsimp.py`:
+
+```python
+def _sqrt_simplify(expr):
+    """
+    Simplify sqrt(x**2) taking into account the assumptions on x.
+    
+    For real x: sqrt(x**2) = |x|
+    For positive x: sqrt(x**2) = x
+    For complex x: sqrt(x**2) is left as-is (principal square root)
+    """
+    if expr.is_Pow and expr.exp == S.Half:
+        base = expr.base
+        if base.is_Pow and base.exp == 2:
+            inner = base.base
+            # Only return inner if it's definitely positive
+            if inner.is_positive:
+                return inner
+            # For real, return absolute value
+            if inner.is_real:
+                from sympy.functions.elementary.complexes import Abs
+                return Abs(inner)
+            # For complex/unknown, don't simplify
+            return expr
+    return expr
+```
+
+However, the most practical fix for this issue is to handle it in the `trigsimp` function by detecting and protecting these patterns BEFORE they get incorrectly simplified.
+
+---
+
+## Recommended Practical Fix
+
+The best and most localized fix is to add a preprocessing step in `trigsimp` that detects `sqrt(trig(x)**2)` patterns and protects them:
+
+```python
+def trigsimp(expr, **opts):
+    """
+    ... existing docstring ...
+    """
+    from sympy.simplify.fu import fu
+    from sympy.core.power import Pow
+    
+    expr = sympify(expr)
+    
+    # FIX: Protect sqrt(sin(x)**2) and sqrt(cos(x)**2) patterns
+    # These should not simplify to sin(x) or cos(x) for general complex x
+    # Instead: sqrt(sin(x)**2) = |sin(x)| for real x
+    def _protect_sqrt_trig(e):
+        """Protect sqrt(trig_func(x)**2) patterns from incorrect simplification."""
+        if e.is_Pow and e.exp == S.Half:  # sqrt(...)
+            base = e.base
+            if base.is_Pow and base.exp == 2:  # (...)^2
+                inner = base.base
+                # Check if inner is a trig function
+                if isinstance(inner, (sin, cos, tan, cot, sec, csc)):
+                    # For real argument, we know it should be Abs
+                    if inner.args[0].is_real:
+                        return Abs(inner)
+                    # For complex argument, leave as sqrt(sin**2) to prevent
+                    # incorrect simplification to sin
+                    # Return a modified form that won't simplify incorrectly
+                    return e
+        return e
+    
+    expr = bottom_up(expr, _protect_sqrt_trig)
+    
+    # ... rest of existing trigsimp code ...
+```
+
+This approach protects the expressions from being incorrectly simplified by later steps.
+
+---
+
+## Conclusion
+
+The bug occurs because SymPy's automatic simplification applies `sqrt(x**2) = x` without checking assumptions on `x`. For complex `x`, this is mathematically incorrect.
+
+The fix requires either:
+
+1. **Core fix** (most correct): Modify `sympy/core/power.py` to only simplify `sqrt(x**2) -> x` when `x.is_positive` is True, otherwise return `Abs(x)` for real `x`
+
+2. **Trigsimp-level fix** (most practical): Add preprocessing in `trigsimp()` to detect and protect `sqrt(trig(x)**2)` patterns before other simplifications run
+
+3. **Radical simplification fix**: Modify `sympy/simplify/radsimp.py` to handle the principal square root correctly based on assumptions
+
+The most practical immediate fix is option 2, which can be implemented in `sympy/simplify/trigsimp.py` without affecting other parts of the codebase.

@@ -1,0 +1,83 @@
+The bug is in `_TR56` in `sympy/simplify/fu.py`, the helper used by `TR5` and `TR6`.
+
+```python
+def _f(rv):
+    if not (rv.is_Pow and rv.base.func == f):
+        return rv
+    if not rv.exp.is_real:
+        return rv
+
+    if (rv.exp < 0) == True:
+        return rv
+    if (rv.exp > max) == True:
+        return rv
+    if rv.exp == 2:
+        return h(g(rv.base.args[0])**2)
+    ...
+```
+
+The guard `if not rv.exp.is_real` is too weak. When `TR6` processes `sqrt(sin(x)**2)`, the inner `sin(x)**2` is a `Pow` with base `sin` and exponent `2`, so `_TR56` fires the `rv.exp == 2` branch and rewrites `sin(x)**2 -> 1 - cos(x)**2`. The surrounding `sqrt(...)` wrapping, combined with subsequent factoring/power-flattening in `_futrig`, then collapses `sqrt(sin(x)**2)` to `sin(x)` — which is only valid when `sin(x)` is non-negative, not for general complex `x`.
+
+The fix is to restrict the transformation to positive-integer exponents, since `f(x)**2 = h(g(x)**2)` is being applied inside a half-power context where it must not run on a base that is itself under a square root with a non-integer outer exponent. Replace:
+
+```python
+    if not rv.exp.is_real:
+        return rv
+
+    if (rv.exp < 0) == True:
+        return rv
+    if (rv.exp > max) == True:
+        return rv
+```
+
+with a check that the exponent is a positive integer:
+
+```python
+    if not rv.exp.is_Integer or rv.exp < 0:
+        return rv
+    if rv.exp > max:
+        return rv
+```
+
+Here is the unified diff:
+
+```diff
+--- a/sympy/simplify/fu.py
++++ b/sympy/simplify/fu.py
+@@ def _TR56(rv, f, g, h, max, pow):
+     def _f(rv):
+         # I'm not sure if this transformation should target all even powers
+         # or only those expressible as powers of 2. Also, should it only
+         # make the changes in powers that appear in sums -- making an isolated
+         # change is not going to allow a simplification as far as I can tell.
+         if not (rv.is_Pow and rv.base.func == f):
+             return rv
+-        if not rv.exp.is_real:
+-            return rv
+-
+-        if (rv.exp < 0) == True:
+-            return rv
+-        if (rv.exp > max) == True:
+-            return rv
++        if not rv.exp.is_Integer or rv.exp < 0:
++            return rv
++        if rv.exp > max:
++            return rv
+         if rv.exp == 2:
+             return h(g(rv.base.args[0])**2)
+         else:
+             if rv.exp == 4:
+                 e = 2
+             elif not pow:
+                 if rv.exp % 2:
+                     return rv
+                 e = rv.exp//2
+             else:
+                 p = perfect_power(rv.exp)
+                 if not p:
+                     return rv
+                 e = rv.exp//2
+             return h(g(rv.base.args[0])**2)**e
+```
+
+This prevents `sqrt(sin(x)**2)` (and similar non-integer-power expressions) from being incorrectly simplified to `sin(x)` for complex arguments, while preserving all valid even-integer power-reduction behavior.

@@ -1,0 +1,42 @@
+The file defines two username validators that both inherit from `validators.RegexValidator`.
+
+**ASCIIUsernameValidator:**
+- `regex = r'^[\w.@+-]+$'`
+- `flags = re.ASCII` (restricts `\w` to ASCII characters only)
+- Message states the value may contain only English letters, numbers, and @/./+/-/_ characters.
+
+**UnicodeUsernameValidator:**
+- `regex = r'^[\w.@+-]+$'`
+- `flags = 0` (allows `\w` to match Unicode letters/numbers)
+- Message states the value may contain only letters, numbers, and @/./+/-/_ characters.
+
+Both are decorated with `@deconstructible` so they can be serialized in migrations.
+
+**The problem:** Both regex patterns use `^` and `$` anchors. In Python's `re` module, `$` matches at the end of the string *or* just before a trailing newline at the end of the string. This means a username like `"foo\n"` would incorrectly pass validation, because `$` matches right before the trailing `\n`. The intent is to only allow the specified character set with no newline.
+
+**The fix:** Replace `^...$` with `\A...\Z`. The `\A` anchor matches only at the very start of the string, and `\Z` matches only at the very end of the string (with no special newline handling). Changing the regex to `r'\A[\w.@+-]+\Z'` in both validators rejects usernames ending with a newline while preserving all other behavior.
+
+Here is the diff that resolves the issue:
+
+```diff
+--- a/django/contrib/auth/validators.py
++++ b/django/contrib/auth/validators.py
+@@ -7,7 +7,7 @@ from django.utils.translation import gettext_lazy as _
+ 
+ @deconstructible
+ class ASCIIUsernameValidator(validators.RegexValidator):
+-    regex = r'^[\w.@+-]+$'
++    regex = r'\A[\w.@+-]+\Z'
+     message = _(
+         'Enter a valid username. This value may contain only English letters, '
+         'numbers, and @/./+/-/_ characters.'
+@@ -17,7 +17,7 @@ class ASCIIUsernameValidator(validators.RegexValidator):
+ 
+ @deconstructible
+ class UnicodeUsernameValidator(validators.RegexValidator):
+-    regex = r'^[\w.@+-]+$'
++    regex = r'\A[\w.@+-]+\Z'
+     message = _(
+         'Enter a valid username. This value may contain only letters, '
+         'numbers, and @/./+/-/_ characters.'
+```

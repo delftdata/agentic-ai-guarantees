@@ -1,0 +1,65 @@
+# Analysis of trigsimp.py
+
+## Problem Statement
+The trigsimp function incorrectly simplifies `cos(x) + sqrt(sin(x)**2)` as though it were `cos(x) + sin(x)` for general complex `x`, when it should be `cos(x) + abs(sin(x))` or remain unchanged.
+
+## Root Cause Analysis
+
+### The Issue with sqrt(sin(x)**2)
+Mathematically, `sqrt(sin(x)**2) = abs(sin(x))`, not `sin(x)`. For real `x`, we have:
+- `sqrt(sin(x)**2) = |sin(x)|`
+
+The problem is that sympy's simplification routines are treating `sqrt(sin(x)**2)` as equivalent to `sin(x)` without considering the absolute value, which is only valid when we know that `sin(x) >= 0`.
+
+### Code Path Analysis
+
+Looking at the trigsimp function flow:
+
+1. **Main entry point** (line 405): `trigsimp(expr, **opts)` 
+   - Defaults to `method='matching'` which calls `futrig(x)` (line 441)
+
+2. **futrig function** (line 1091):
+   - Calls `bottom_up(e, lambda x: _futrig(x, **kwargs))` on line 1109
+   - This applies `_futrig` recursively to all subexpressions
+
+3. **_futrig function** (line 1120):
+   - This is where the actual transformations happen
+   - Uses a tree of transformations including: `TR5`, `TR6`, `TR10`, `TR11`, `TR14`, etc.
+   - These transformations are applied via the `greedy` strategy (line 1163)
+
+### Likely Culprit: Power Simplification
+
+The issue likely stems from one of these areas:
+
+1. **Power reduction transformations** (TR5, TR6, TR15, TR16 around lines 1148-1157):
+   - `TR5`: "sin-pow -> cos_pow" - reduces powers of sine/cosine
+   - `TR6`: related to cosine powers
+   - `TR15`, `TR16`: handle positive/negative powers of sin/cos
+   
+   These transformations may be simplifying expressions like `sqrt(f(x)**2)` without properly handling the absolute value semantics.
+
+2. **expand_mul and factor operations** (lines 1142, 1145, 1148-1157):
+   - These operations may be expanding/factoring `sqrt(sin(x)**2)` expressions in ways that lose the absolute value information
+   - Called with `_eapply` which recursively applies to subexpressions
+
+3. **sqrt simplification in core/power.py or sympy.sqrt**:
+   - Before trigsimp is even called, `sqrt(sin(x)**2)` might already be incorrectly simplified
+   - The issue could be in how sqrt handles squares of functions
+
+### Why It Works for Real x
+
+When `x` is assumed to be real, sympy's assumption system can correctly deduce that `abs(sin(x))` can simplify to either `sin(x)` or `-sin(x)` depending on context. However, for general complex `x`, there is no such simplification.
+
+## Key Observation
+
+The transformations in `_futrig` don't appear to be **explicitly** rewriting `sqrt(sin(x)**2)` to `sin(x)`. Instead, the issue is likely:
+
+1. **Upstream**: `sqrt(sin(x)**2)` is being incorrectly simplified before reaching `trigsimp`
+2. **In radsimp or power simplification**: The core power/radical simplification logic is not checking assumptions when simplifying `sqrt(expr**2)`
+3. **Missing absolute value handling**: None of the trigonometric transformations explicitly handle the absolute value that should result from `sqrt(x**2)`
+
+## Solution Direction
+
+The fix should likely be in:
+- **sympy/core/power.py** or **sympy/simplify/radsimp.py**: Ensure `sqrt(x**2)` → `Abs(x)` and don't simplify further without explicit assumptions
+- Or add a check in `trigsimp` to avoid simplifying expressions containing `sqrt(trig_func**2)` without proper assumptions

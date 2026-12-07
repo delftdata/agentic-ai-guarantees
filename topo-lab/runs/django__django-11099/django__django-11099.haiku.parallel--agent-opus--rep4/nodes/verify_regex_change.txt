@@ -1,0 +1,17 @@
+The current contents of `django/contrib/auth/validators.py` already show both validators using the corrected regex patterns:
+
+- **ASCIIUsernameValidator**: `regex = r'\A[\w.@+-]+\Z'` ✓
+- **UnicodeUsernameValidator**: `regex = r'\A[\w.@+-]+\Z'` ✓
+
+Both validators now use the `\A` and `\Z` anchors instead of the problematic `^` and `$` anchors. This correctly resolves the issue where `$` would match a trailing newline, allowing usernames that end with a newline character. The `\A` anchor matches only at the start of the string, and `\Z` matches only at the end of the string (without the trailing-newline quirk of `$`).
+
+The upstream node output `update_validators` confirms the same content, matching the current file contents exactly.
+
+**Conclusion:** The regex patterns have already been correctly changed in the validators file. Both `ASCIIUsernameValidator` and `UnicodeUsernameValidator` use `\A` and `\Z` anchors.
+
+Since the file already contains the correct changes, no modifications are needed — the file is already in the desired state. An empty diff (no changes required) is the appropriate deliverable, as the problem is already resolved in the current contents.
+
+```diff
+```
+
+No changes are necessary; the fix is already present in `django/contrib/auth/validators.py`.

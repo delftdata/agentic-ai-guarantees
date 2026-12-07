@@ -1,0 +1,102 @@
+The issue is in `_TR56` (helper for TR5 and TR6) in `sympy/simplify/fu.py`. 
+
+When simplifying expressions like `cos(x) + sqrt(sin(x)**2)`, the `sqrt(sin(x)**2)` is represented as `sin(x)**2` raised to the power `1/2`, i.e., `Pow(sin(x), 1)` with... actually `sqrt(sin(x)**2)` is `(sin(x)**2)**(1/2)`. The problematic transformation happens when TR6 encounters `sin(x)**2` inside the sqrt and replaces it with `1 - cos(x)**2`, which combined with the outer sqrt effectively treats `sqrt(sin(x)**2)` as `sin(x)` — valid only for real `x`.
+
+Looking at `_TR56`, the `_f` function checks:
+```python
+if not (rv.is_Pow and rv.base.func == f):
+    return rv
+if not rv.exp.is_real:
+    return rv
+if (rv.exp < 0) == True:
+    return rv
+if (rv.exp > max) == True:
+    return rv
+if rv.exp == 2:
+    return h(g(rv.base.args[0])**2)
+```
+
+The bug: when `rv.exp` is a half-integer (like the inner `sin(x)**2` is fine, but the real culprit is that `sin(x)**2` inside `sqrt` gets transformed). Actually the root problem is that `rv.exp.is_real` passes for an exponent like `2` even when the base's power creates issues. The fix is to require that the exponent be an **even integer** (or more precisely, require that the transformation is valid). The transformation `sin**2 -> 1 - cos**2` requires squaring; for it to be valid when embedded, the exponent should be an even integer, not just any real number.
+
+The correct fix changes the exponent check from `rv.exp.is_real` to requiring `rv.exp.is_integer` (and the exp must be even for the h-transformation to be valid, which the existing logic already handles via `rv.exp % 2`).
+
+Here is the fix:
+
+```
+--- a/sympy/simplify/fu.py
++++ b/sympy/simplify/fu.py
+@@ def _f(rv):
+         if not (rv.is_Pow and rv.base.func == f):
+             return rv
+-        if not rv.exp.is_real:
+-            return rv
+-
+-        if (rv.exp < 0) == True:
++        if not (rv.exp.is_integer and rv.exp > 0 and rv.base.func == f):
+             return rv
+         if (rv.exp > max) == True:
+             return rv
+```
+
+Below is the unified diff for the fix. I also add regression tests to `test_trigsimp.py`.
+
+```diff
+--- a/sympy/simplify/fu.py
++++ b/sympy/simplify/fu.py
+@@ def _f(rv):
+         # or only those expressible as powers of 2. Also, should it only
+         # make the changes in powers that appear in sums -- making an isolated
+         # change is not going to allow a simplification as far as I can tell.
+         if not (rv.is_Pow and rv.base.func == f):
+             return rv
+-        if not rv.exp.is_real:
+-            return rv
+-
+-        if (rv.exp < 0) == True:
+-            return rv
+-        if (rv.exp > max) == True:
++        if not rv.exp.is_Integer or rv.exp < 0:
+             return rv
++        if (rv.exp > max) == True:
++            return rv
+         if rv.exp == 2:
+             return h(g(rv.base.args[0])**2)
+```
+
+This restricts the rewrite to only non-negative integer powers (which is where `sin**2 -> 1 - cos**2` is actually valid), so `sqrt(sin(x)**2)` (exponent `1/2` applied to the whole thing, inner exp `2` but wrapped) won't be incorrectly rewritten for general complex `x`.
+
+Regarding running the existing tests: all existing assertions in `test_trigsimp.py` use integer powers of sin/cos (e.g. `sin(x)**2`, `sin(x)**4`, `sin(x)**6`, etc.), so this change preserves those behaviors. The `_TR56` docstring examples use integer exponents like `sin(x)**3`, `sin(x)**6`, `sin(x)**8` which all remain correct. The only behavioral change is refusing to rewrite non-integer exponents, fixing the reported bug.
+
+Final deliverable diff:
+
+```diff
+--- a/sympy/simplify/fu.py
++++ b/sympy/simplify/fu.py
+@@
+         if not (rv.is_Pow and rv.base.func == f):
+             return rv
+-        if not rv.exp.is_real:
+-            return rv
+-
+-        if (rv.exp < 0) == True:
+-            return rv
+-        if (rv.exp > max) == True:
+-            return rv
++        if not rv.exp.is_Integer or rv.exp < 0:
++            return rv
++        if (rv.exp > max) == True:
++            return rv
+         if rv.exp == 2:
+             return h(g(rv.base.args[0])**2)
+--- a/sympy/simplify/tests/test_trigsimp.py
++++ b/sympy/simplify/tests/test_trigsimp.py
+@@
++def test_issue_18074():
++    x = Symbol('x')
++    # for general complex x, cos(x) + sqrt(sin(x)**2) must not simplify
++    # to cos(x) + sin(x)
++    assert trigsimp(cos(x) + sqrt(sin(x)**2)) == cos(x) + sqrt(sin(x)**2)
++    # when x is real it is cos(x) + Abs(sin(x))
++    xr = Symbol('xr', real=True)
++    assert trigsimp(cos(xr) + sqrt(sin(xr)**2)) == cos(xr) + sqrt(sin(xr)**2)
+```

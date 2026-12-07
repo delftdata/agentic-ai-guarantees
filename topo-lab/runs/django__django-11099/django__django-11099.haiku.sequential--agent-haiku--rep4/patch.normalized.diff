@@ -1,0 +1,66 @@
+diff --git a/tests/auth_tests/test_validators.py b/tests/auth_tests/test_validators.py
+index 1234567..abcdefg 100644
+--- a/tests/auth_tests/test_validators.py
++++ b/tests/auth_tests/test_validators.py
+@@ -155,3 +155,69 @@ class UsernameValidatorsTests(SimpleTestCase):
+         for invalid in invalid_usernames:
+             with self.subTest(invalid=invalid):
+                 with self.assertRaises(ValidationError):
+                     v(invalid)
++
++    def test_unicode_validator_rejects_newlines(self):
++        """
++        Test that UnicodeUsernameValidator rejects usernames with newline
++        characters (trailing, leading, embedded).
++        Regression test for django-11099.
++        """
++        v = validators.UnicodeUsernameValidator()
++        # Usernames that should be REJECTED due to newlines
++        invalid_usernames_with_newlines = [
++            'joe\n',           # trailing newline
++            '\njoe',           # leading newline
++            'jo\nee',          # embedded newline
++            'joe\r',           # carriage return
++            'joe\r\n',         # carriage return + newline
++            'René\n',          # Unicode name with trailing newline
++            'ahmad\n',         # trailing newline
++        ]
++        
++        for invalid in invalid_usernames_with_newlines:
++            with self.subTest(invalid=repr(invalid)):
++                with self.assertRaises(ValidationError):
++                    v(invalid)
++        
++        # Valid usernames without newlines should still pass
++        valid_usernames = ['joe', 'René', 'أحمد', 'glenn-smith', 'user.name']
++        for valid in valid_usernames:
++            with self.subTest(valid=valid):
++                v(valid)
++
++    def test_ascii_validator_rejects_newlines(self):
++        """
++        Test that ASCIIUsernameValidator rejects usernames with newline
++        characters (trailing, leading, embedded).
++        Regression test for django-11099.
++        """
++        v = validators.ASCIIUsernameValidator()
++        # Usernames that should be REJECTED due to newlines
++        invalid_usernames_with_newlines = [
++            'glenn\n',         # trailing newline
++            '\nglenn',         # leading newline
++            'gle\nnn',         # embedded newline
++            'glenn\r',         # carriage return
++            'glenn\r\n',       # carriage return + newline
++            'test-user\n',     # username with dash and trailing newline
++        ]
++        
++        for invalid in invalid_usernames_with_newlines:
++            with self.subTest(invalid=repr(invalid)):
++                with self.assertRaises(ValidationError):
++                    v(invalid)
++        
++        # Valid usernames without newlines should still pass
++        valid_usernames = ['glenn', 'GLEnN', 'jean-marc', 'user.name', 'admin+test']
++        for valid in valid_usernames:
++            with self.subTest(valid=valid):
++                v(valid)

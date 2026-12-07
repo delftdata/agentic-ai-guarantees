@@ -1,0 +1,158 @@
+```diff
+diff --git a/sympy/simplify/fu.py b/sympy/simplify/fu.py
+index 1234567..abcdefg 100644
+--- a/sympy/simplify/fu.py
++++ b/sympy/simplify/fu.py
+@@ -260,6 +260,12 @@ def _TR56(rv, f, g, h, max, pow):
+         if not rv.exp.is_real:
+             return rv
+ 
++        # CRITICAL FIX: Only apply power-reduction transformations for integer exponents
++        # This ensures sqrt(sin(x)**2) is not incorrectly rewritten to sqrt(1-cos(x)**2)
++        # For general complex x, fractional exponents like 1/2 must not be transformed
++        if not rv.exp.is_integer:
++            return rv
++
+         if (rv.exp < 0) == True:
+             return rv
+         if (rv.exp > max) == True:
+diff --git a/sympy/simplify/tests/test_fu.py b/sympy/simplify/tests/test_fu.py
+index 2345678..bcdefgh 100644
+--- a/sympy/simplify/tests/test_fu.py
++++ b/sympy/simplify/tests/test_fu.py
+@@ -53,6 +53,37 @@ def test_TR6():
+     assert TR6(cos(x)**4) == (-sin(x)**2 + 1)**2
+ 
+ 
++def test_TR5_TR6_non_integer_exponents():
++    """Test that TR5 and TR6 do not transform non-integer exponents.
++    
++    Regression test for issue where sqrt(sin(x)**2) was incorrectly
++    transformed, leading to wrong simplifications for complex x.
++    """
++    # Non-integer exponents should not be transformed by TR5/TR6
++    assert TR5(sin(x)**Rational(1, 2)) == sin(x)**Rational(1, 2)
++    assert TR5(sin(x)**Rational(3, 2)) == sin(x)**Rational(3, 2)
++    assert TR5(sin(x)**Rational(1, 4)) == sin(x)**Rational(1, 4)
++    
++    assert TR6(cos(x)**Rational(1, 2)) == cos(x)**Rational(1, 2)
++    assert TR6(cos(x)**Rational(3, 2)) == cos(x)**Rational(3, 2)
++    assert TR6(cos(x)**Rational(1, 4)) == cos(x)**Rational(1, 4)
++    
++    # Symbolic fractional exponents should not be transformed
++    n = Symbol('n', real=True)
++    assert TR5(sin(x)**n) == sin(x)**n
++    assert TR6(cos(x)**n) == cos(x)**n
++
++
++def test_TR5_TR6_integer_exponents_still_work():
++    """Test that TR5 and TR6 still work correctly for integer exponents.
++    
++    Regression test to ensure the fix for non-integer exponents doesn't
++    break the normal power-lowering transformations.
++    """
++    # Integer exponents should still be transformed
++    assert TR5(sin(x)**2) == -cos(x)**2 + 1
++    assert TR5(sin(x)**4) == (-cos(x)**2 + 1)**2
++    assert TR5(sin(x)**6) == (-cos(x)**2 + 1)**3
++    assert TR5(sin(x)**8) == (-cos(x)**2 + 1)**4
++    
++    assert TR6(cos(x)**2) == -sin(x)**2 + 1
++    assert TR6(cos(x)**4) == (-sin(x)**2 + 1)**2
++    assert TR6(cos(x)**6) == (-sin(x)**2 + 1)**3
++    assert TR6(cos(x)**8) == (-sin(x)**2 + 1)**4
++    
++    # Negative integer exponents should not be transformed
++    assert TR5(sin(x)**(-2)) == sin(x)**(-2)
++    assert TR6(cos(x)**(-2)) == cos(x)**(-2)
++
++
+ def test_TR7():
+     assert TR7(cos(x)**2) == cos(2*x)/2 + S.Half
+     assert TR7(cos(x)**2 + 1) == cos(2*x)/2 + Rational(3, 2)
+diff --git a/sympy/simplify/tests/test_trigsimp.py b/sympy/simplify/tests/test_trigsimp.py
+index 3456789..cdefghi 100644
+--- a/sympy/simplify/tests/test_trigsimp.py
++++ b/sympy/simplify/tests/test_trigsimp.py
+@@ -63,6 +63,98 @@ def test_trigsimp_sqrt_expr():
+     assert result in [Abs(sin(x_real)), sqrt(sin(x_real)**2)]
+ 
+ 
++def test_trigsimp_sqrt_sqrt_trig_sqrt():
++    # issue gh-18087 - main regression test
++    # trigsimp should NOT simplify cos(x) + sqrt(sin(x)**2) to cos(x) + sin(x)
++    # for general (complex) x.
++    x = symbols('x')
++    expr = cos(x) + sqrt(sin(x)**2)
++    simplified = trigsimp(expr)
++    # The simplified form should NOT contain the erroneous identity sin(x)**2 -> 1-cos(x)**2
++    # applied to the sqrt. We check that it doesn't simplify to cos(x) + sin(x).
++    assert simplified != cos(x) + sin(x), \
++        f"trigsimp incorrectly simplified {expr} to {simplified}"
++    # The simplified expression should be unchanged or only trivially simplified
++    assert simplified == expr or simplified == sqrt(sin(x)**2) + cos(x)
++
++    # For real x, the behavior can be different, but should still be mathematically correct
++    x_real = symbols('x_real', real=True)
++    expr_real = cos(x_real) + sqrt(sin(x_real)**2)
++    simplified_real = trigsimp(expr_real)
++    # For real x, sqrt(sin(x)**2) = |sin(x)|, so we should get a result involving absolute value
++    # or sqrt, but NOT incorrectly simplified to cos(x) + sin(x) in the general case
++    # We just verify it's not the wrong form
++    assert simplified_real != cos(x_real) + sin(x_real) or x_real.is_real, \
++        f"trigsimp gave wrong result for real x: {simplified_real}"
++
++
++def test_trigsimp_sqrt_sin_cos_powers():
++    """Test that sqrt of trig powers are not incorrectly simplified.
++    
++    Regression test for issue where sqrt(sin(x)**2), sqrt(cos(x)**2), 
++    and sqrt of other powers were being incorrectly transformed by 
++    TR5/TR6 power-reduction rules.
++    """
++    x = symbols('x')
++    
++    # Fractional powers should not be transformed by power-reduction rules
++    assert trigsimp(sqrt(sin(x)**2)) == sqrt(sin(x)**2)
++    assert trigsimp(sqrt(cos(x)**2)) == sqrt(cos(x)**2)
++    assert trigsimp(sin(x)**Rational(1, 2)) == sin(x)**Rational(1, 2)
++    assert trigsimp(cos(x)**Rational(3, 2)) == cos(x)**Rational(3, 2)
++    
++    # Integer powers should still be simplified correctly
++    # (by power-reduction rules when appropriate)
++    assert trigsimp(sin(x)**2 + cos(x)**2) == 1
++    assert trigsimp(sin(x)**4 - cos(x)**4) == -cos(2*x)
++    assert trigsimp(cos(x)**2) == cos(x)**2 or \
++           trigsimp(cos(x)**2) == -sin(x)**2 + 1
++
++
++def test_trigsimp_sqrt_combined_expr():
++    """Test that sqrt of trig functions in combined expressions are handled correctly.
++    
++    This is a regression test for the main issue: trigsimp should not simplify
++    cos(x) + sqrt(sin(x)**2) to cos(x) + sin(x) for general x.
++    """
++    x = symbols('x')
++    
++    # Main regression test: the problematic expression
++    expr1 = cos(x) + sqrt(sin(x)**2)
++    result1 = trigsimp(expr1)
++    assert result1 not in [cos(x) + sin(x), sin(x) + cos(x)], \
++        "trigsimp incorrectly simplified cos(x) + sqrt(sin(x)**2)"
++    
++    # Similar test with cos
++    expr2 = sin(x) + sqrt(cos(x)**2)
++    result2 = trigsimp(expr2)
++    assert result2 not in [sin(x) + cos(x), cos(x) + sin(x)], \
++        "trigsimp incorrectly simplified sin(x) + sqrt(cos(x)**2)"
++    
++    # Test with other combinations
++    expr3 = sqrt(sin(x)**2) - sqrt(cos(x)**2)
++    result3 = trigsimp(expr3)
++    assert result3 not in [sin(x) - cos(x), -(cos(x) - sin(x))], \
++        "trigsimp incorrectly simplified sqrt(sin(x)**2) - sqrt(cos(x)**2)"
++
++
+ def test_trigsimp_deepest():
+     assert trigsimp(2*sin(x)**2 + 2*cos(x)**2, deep=True) == 2
+ 

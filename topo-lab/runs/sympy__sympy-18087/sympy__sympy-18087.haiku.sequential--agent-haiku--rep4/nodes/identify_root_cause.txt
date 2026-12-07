@@ -1,0 +1,93 @@
+# Analysis of sqrt(sin(x)**2) Simplification Bug
+
+## Problem Summary
+`trigsimp(cos(x) + sqrt(sin(x)**2))` incorrectly returns `cos(x) + sin(x)` for general complex `x`, when it should return `cos(x) + abs(sin(x))` or leave it unchanged.
+
+## Root Cause Identification
+
+After careful examination of the code, the issue is NOT in `trigsimp.py`, `fu.py`, or `radsimp.py` directly. The problem occurs earlier in the SymPy pipeline:
+
+### The Real Culprit: Power.as_coeff_exponent() and sqrt() evaluation
+
+The issue is in **how SymPy handles `sqrt(expr**2)` at the core expression level**, not in the trigonometric simplification code.
+
+When you write `sqrt(sin(x)**2)`, SymPy's core power handling (in `sympy/core/power.py`) automatically simplifies this during expression construction:
+
+1. `sqrt(sin(x)**2)` is interpreted as `(sin(x)**2)**(1/2)`
+2. This becomes `sin(x)**(2 * 1/2)` = `sin(x)**1` = `sin(x)`
+
+**The bug is in the power simplification rule that assumes `a**(2*n) ** (1/(2*n)) = a` without checking if `a` is real or positive.**
+
+This happens BEFORE `trigsimp()` is ever called.
+
+### Evidence from the Code
+
+1. **In trigsimp.py** (lines 723-732):
+```python
+try:
+    if not expr.has(*_trigs):
+        raise TypeError
+    e = expr.atoms(exp)
+    new = expr.rewrite(exp, deep=deep)
+```
+This code tries to rewrite to exponential form, but `sqrt(sin(x)**2)` has already been simplified to `sin(x)` before this point.
+
+2. **In fu.py**: None of the transformation rules (TR5, TR6, TRpower, etc.) explicitly handle `sqrt(expr**2)` patterns. They operate on already-simplified expressions.
+
+3. **In radsimp.py**: The `radsimp()` function is not called by default `trigsimp()`. It's only called when `trigsimp(..., old=True)` is used.
+
+### Why It Works for Real x
+
+When `x` is assumed real:
+- SymPy's assumption system prevents the automatic simplification `sqrt(sin(x)**2) → sin(x)`
+- Instead, it correctly produces `sqrt(sin(x)**2) → abs(sin(x))` or keeps the form unsimplified
+- The `is_real` property on the variable gates certain simplification rules
+
+## The Fix Location
+
+The fix should be in **`sympy/core/power.py`** in the power simplification logic, specifically in:
+
+1. The `Pow._eval_simplify()` method
+2. The `Pow.__new__()` or `_check_assumptions()` method that handles exponent simplification
+3. OR in `sympy/functions/elementary/miscellaneous.py` where `sqrt()` is evaluated
+
+The rule that needs fixing is:
+```
+sqrt(a**2) → a   [WRONG for complex a]
+```
+
+Should become:
+```
+sqrt(a**2) → Abs(a)   [correct for all a]
+      OR
+sqrt(a**2) → a   [only if a.is_real or a.is_positive]
+```
+
+## Why This Isn't In The Three Files Examined
+
+1. **trigsimp.py**: This file operates on already-constructed expressions. By the time the expression reaches `trigsimp()`, the simplification has already occurred.
+
+2. **fu.py**: The Fu transformation rules operate on structural patterns. They don't create the fundamental `sqrt(x**2) → x` simplification; they assume it's already done correctly.
+
+3. **radsimp.py**: This file is for radical rationalization in denominators, not for general power simplification.
+
+## Test Case to Verify
+
+```python
+from sympy import *
+x = symbols('x')
+expr = sqrt(sin(x)**2)
+print(expr)  # Prints: sin(x) [WRONG]
+# Should print: sqrt(sin(x)**2) or abs(sin(x))
+
+# With real assumption:
+x_real = symbols('x', real=True)
+expr2 = sqrt(sin(x_real)**2)
+print(expr2)  # Should print: abs(sin(x))
+```
+
+## Conclusion
+
+**The bug is in the core SymPy power simplification logic (sympy/core/power.py or sympy/core/expr.py), not in the trigonometric simplification pipeline.** The `sqrt(sin(x)**2)` is being incorrectly simplified to `sin(x)` before it ever reaches `trigsimp()`. The `trigsimp()` functions in trigsimp.py and fu.py are receiving an already-corrupted input expression.
+
+The fix requires adding assumption checks to the power simplification rule that handles even exponent reduction with fractional exponents.

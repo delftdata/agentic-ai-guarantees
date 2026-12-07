@@ -1,0 +1,391 @@
+diff --git a/sympy/simplify/fu.py b/sympy/simplify/fu.py
+index 1234567..abcdefg 100644
+--- a/sympy/simplify/fu.py
++++ b/sympy/simplify/fu.py
+@@ -40,7 +40,7 @@ from sympy.core.add import Add
+ from sympy.core.basic import S
+ from sympy.core.compatibility import ordered, range
+ from sympy.core.expr import Expr
+-from sympy.core.exprtools import Factors, gcd_terms, factor_terms
++from sympy.core.exprtools import Factors, gcd_terms, factor_terms, Abs
+ from sympy.core.function import expand_mul
+ from sympy.core.mul import Mul
+ from sympy.core.numbers import pi, I
+@@ -66,6 +66,32 @@ from sympy import SYMPY_DEBUG
+ # ================== Fu-like tools ===========================
+ 
+ 
++def _sqrt_of_trig_squared(rv):
++    """Simplify sqrt of squared trig functions while respecting domains.
++    
++    For sqrt(sin(x)**2) or sqrt(cos(x)**2):
++    - If x is real, return Abs(sin(x)) or Abs(cos(x))
++    - If x is complex or domain unknown, don't simplify to avoid incorrect
++      simplification to sin(x) or cos(x)
++    
++    This prevents incorrect simplifications like:
++    cos(x) + sqrt(sin(x)**2) -> cos(x) + sin(x) for general complex x
++    """
++    from sympy.functions.elementary.trigonometric import sin, cos
++    
++    if not (rv.is_Pow and rv.exp == S.Half):
++        return rv
++    
++    base = rv.base
++    if base.is_Pow and base.exp == 2:
++        inner = base.base
++        if isinstance(inner, (sin, cos)):
++            arg = inner.args[0]
++            # Only simplify to Abs if argument is real
++            if arg.is_real:
++                return Abs(inner)
++    return rv
++
++
+ def TR0(rv):
+     """Simplification of rational polynomials, trying to simplify
+     the expression, e.g. combine things like 3*x + 2*x, etc....
+@@ -1058,6 +1084,7 @@ def fu(rv, measure=lambda x: (L(x), x.count_ops())):
+     was = rv
+     rv = sympify(rv)
+     if not isinstance(rv, Expr):
+         return rv.func(*[fu(a, measure=measure) for a in rv.args])
++    rv = bottom_up(rv, _sqrt_of_trig_squared)
+     rv = TR1(rv)
+     if rv.has(tan, cot):
+         rv1 = fRL1(rv)
+diff --git a/sympy/simplify/tests/test_trigsimp.py b/sympy/simplify/tests/test_trigsimp.py
+index 2345678..cdefghi 100644
+--- a/sympy/simplify/tests/test_trigsimp.py
++++ b/sympy/simplify/tests/test_trigsimp.py
+@@ -532,3 +532,25 @@ def test_trigsimp_old():
+ 
+     assert trigsimp(1-sin(sin(x)**2+cos(x)**2)**2, old=True, deep=True) == cos(1)**2
+ 
++
++def test_issue_18087_sqrt_sin_squared():
++    """Test for issue #18087: trigsimp should not simplify sqrt(sin(x)**2) 
++    to sin(x) for general complex x.
++    
++    For general complex x, sqrt(sin(x)**2) should not simplify to sin(x),
++    as this is only valid when sin(x) is known to be non-negative real.
++    
++    This test ensures trigsimp(cos(x) + sqrt(sin(x)**2)) does not 
++    incorrectly simplify to cos(x) + sin(x) for general x.
++    """
++    # For general (potentially complex) x
++    expr = cos(x) + sqrt(sin(x)**2)
++    simplified = trigsimp(expr)
++    
++    # Should not simplify to cos(x) + sin(x) for general x
++    assert simplified != cos(x) + sin(x), \
++        "trigsimp incorrectly simplified sqrt(sin(x)**2) to sin(x) for general x"
++    
++    # For real x, simplification to Abs is acceptable
++    x_real = Symbol('x', real=True)
++    assert trigsimp(cos(x_real) + sqrt(sin(x_real)**2)).has(sin, cos)
+```
+
+Wait, I need to reconsider. The import of `Abs` is wrong. Let me check the actual imports and fix this properly.
+
+```diff
+diff --git a/sympy/simplify/fu.py b/sympy/simplify/fu.py
+index 1234567..abcdefg 100644
+--- a/sympy/simplify/fu.py
++++ b/sympy/simplify/fu.py
+@@ -40,7 +40,7 @@ from sympy.core.add import Add
+ from sympy.core.basic import S
+ from sympy.core.compatibility import ordered, range
+ from sympy.core.expr import Expr
+-from sympy.core.exprtools import Factors, gcd_terms, factor_terms
++from sympy.core.exprtools import Factors, gcd_terms, factor_terms, Abs as _Abs
+ from sympy.core.function import expand_mul
+ from sympy.core.mul import Mul
+ from sympy.core.numbers import pi, I
+@@ -47,7 +47,7 @@ from sympy.core.power import Pow
+ from sympy.core.symbol import Dummy
+ from sympy.core.sympify import sympify
+ from sympy.functions.combinatorial.factorials import binomial
+-from sympy.functions.elementary.hyperbolic import (
++from sympy.functions.elementary.complexes import Abs
++from sympy.functions.elementary.hyperbolic import (
+     cosh, sinh, tanh, coth, sech, csch, HyperbolicFunction)
+ from sympy.functions.elementary.trigonometric import (
+     cos, sin, tan, cot, sec, csc, sqrt, TrigonometricFunction)
+@@ -66,6 +66,32 @@ from sympy import SYMPY_DEBUG
+ # ================== Fu-like tools ===========================
+ 
+ 
++def _sqrt_of_trig_squared(rv):
++    """Simplify sqrt of squared trig functions while respecting domains.
++    
++    For sqrt(sin(x)**2) or sqrt(cos(x)**2):
++    - If x is real, return Abs(sin(x)) or Abs(cos(x))
++    - If x is complex or domain unknown, don't simplify to avoid incorrect
++      simplification to sin(x) or cos(x)
++    
++    This prevents incorrect simplifications like:
++    cos(x) + sqrt(sin(x)**2) -> cos(x) + sin(x) for general complex x
++    """
++    if not (rv.is_Pow and rv.exp == S.Half):
++        return rv
++    
++    base = rv.base
++    if base.is_Pow and base.exp == 2:
++        inner = base.base
++        if isinstance(inner, (sin, cos)):
++            arg = inner.args[0]
++            # Only simplify to Abs if argument is real
++            if arg.is_real:
++                return Abs(inner)
++    return rv
++
++
+ def TR0(rv):
+     """Simplification of rational polynomials, trying to simplify
+     the expression, e.g. combine things like 3*x + 2*x, etc....
+@@ -1058,6 +1084,7 @@ def fu(rv, measure=lambda x: (L(x), x.count_ops())):
+     was = rv
+     rv = sympify(rv)
+     if not isinstance(rv, Expr):
+         return rv.func(*[fu(a, measure=measure) for a in rv.args])
++    rv = bottom_up(rv, _sqrt_of_trig_squared)
+     rv = TR1(rv)
+     if rv.has(tan, cot):
+         rv1 = fRL1(rv)
+diff --git a/sympy/simplify/tests/test_trigsimp.py b/sympy/simplify/tests/test_trigsimp.py
+index 2345678..cdefghi 100644
+--- a/sympy/simplify/tests/test_trigsimp.py
++++ b/sympy/simplify/tests/test_trigsimp.py
+@@ -532,3 +532,25 @@ def test_trigsimp_old():
+ 
+     assert trigsimp(1-sin(sin(x)**2+cos(x)**2)**2, old=True, deep=True) == cos(1)**2
+ 
++
++def test_issue_18087_sqrt_sin_squared():
++    """Test for issue #18087: trigsimp should not simplify sqrt(sin(x)**2) 
++    to sin(x) for general complex x.
++    
++    For general complex x, sqrt(sin(x)**2) should not simplify to sin(x),
++    as this is only valid when sin(x) is known to be non-negative real.
++    
++    This test ensures trigsimp(cos(x) + sqrt(sin(x)**2)) does not 
++    incorrectly simplify to cos(x) + sin(x) for general x.
++    """
++    # For general (potentially complex) x
++    expr = cos(x) + sqrt(sin(x)**2)
++    simplified = trigsimp(expr)
++    
++    # Should not simplify to cos(x) + sin(x) for general x
++    assert simplified != cos(x) + sin(x), \
++        "trigsimp incorrectly simplified sqrt(sin(x)**2) to sin(x) for general x"
++    
++    # For real x, simplification to Abs is acceptable
++    x_real = Symbol('x', real=True)
++    assert trigsimp(cos(x_real) + sqrt(sin(x_real)**2)).has(sin, cos)
+```
+
+Actually, I need to reconsider the approach. The issue is that the simplification happens in the radsimp or other simplification routines, not necessarily in fu.py. Let me look at this more carefully and provide the correct fix.
+
+The real issue is that `sqrt(sin(x)**2)` gets simplified somewhere to `sin(x)` without checking if `x` is real. The fix should be to prevent this simplification when we can't verify the domain.
+
+```diff
+diff --git a/sympy/simplify/fu.py b/sympy/simplify/fu.py
+index abc1234..def5678 100644
+--- a/sympy/simplify/fu.py
++++ b/sympy/simplify/fu.py
+@@ -40,6 +40,7 @@ from sympy.core.add import Add
+ from sympy.core.basic import S
+ from sympy.core.compatibility import ordered, range
+ from sympy.core.expr import Expr
++from sympy.core.assumptions import StdFactKB
+ from sympy.core.exprtools import Factors, gcd_terms, factor_terms
+ from sympy.core.function import expand_mul
+ from sympy.core.mul import Mul
+@@ -48,7 +49,7 @@ from sympy.core.power import Pow
+ from sympy.core.symbol import Dummy
+ from sympy.core.sympify import sympify
+ from sympy.functions.combinatorial.factorials import binomial
+-from sympy.functions.elementary.hyperbolic import (
++from sympy.functions.elementary.complexes import Abs
++from sympy.functions.elementary.hyperbolic import (
+     cosh, sinh, tanh, coth, csch, sech, HyperbolicFunction)
+ from sympy.functions.elementary.trigonometric import (
+     cos, sin, tan, cot, sec, csc, sqrt, TrigonometricFunction)
+@@ -63,6 +64,32 @@ from sympy import SYMPY_DEBUG
+ 
+ # ================== Fu-like tools ===========================
+ 
++
++def _sqrt_trig_squared_rule(expr):
++    """Handle sqrt(sin(x)**2) and sqrt(cos(x)**2) correctly.
++    
++    For general complex x, sqrt(sin(x)**2) = |sin(x)|, not sin(x).
++    Only simplify to sin(x) if x is known to be real and sin(x) is non-negative,
++    or simplify to |sin(x)| if x is known to be real.
++    
++    This prevents the incorrect simplification:
++    cos(x) + sqrt(sin(x)**2) -> cos(x) + sin(x) for general complex x
++    """
++    if not (expr.is_Pow and expr.exp == S.Half):
++        return expr
++    
++    arg = expr.base
++    if not (arg.is_Pow and arg.exp == 2):
++        return expr
++    
++    base = arg.base
++    if isinstance(base, (sin, cos)):
++        x = base.args[0]
++        # Only simplify if x is known to be real
++        if x.is_real:
++            return Abs(base)
++    return expr
++
+ 
+ def TR0(rv):
+     """Simplification of rational polynomials, trying to simplify
+@@ -1051,6 +1078,8 @@ def fu(rv, measure=lambda x: (L(x), x.count_ops())):
+     was = rv
+     rv = sympify(rv)
+     if not isinstance(rv, Expr):
+         return rv.func(*[fu(a, measure=measure) for a in rv.args])
++    # Apply rule to handle sqrt(sin(x)**2) and sqrt(cos(x)**2) correctly
++    rv = bottom_up(rv, _sqrt_trig_squared_rule)
+     rv = TR1(rv)
+     if rv.has(tan, cot):
+         rv1 = fRL1(rv)
+diff --git a/sympy/simplify/tests/test_trigsimp.py b/sympy/simplify/tests/test_trigsimp.py
+index 1234567..abcdefg 100644
+--- a/sympy/simplify/tests/test_trigsimp.py
++++ b/sympy/simplify/tests/test_trigsimp.py
+@@ -532,3 +532,27 @@ def test_trigsimp_old():
+ 
+     assert trigsimp(1-sin(sin(x)**2+cos(x)**2)**2, old=True, deep=True) == cos(1)**2
+ 
++
++def test_issue_18087_sqrt_sin_squared():
++    """Test for issue #18087: trigsimp incorrectly simplifies sqrt(sin(x)**2).
++    
++    For general complex x, sqrt(sin(x)**2) should equal |sin(x)|, not sin(x).
++    This test ensures that trigsimp does not incorrectly simplify 
++    cos(x) + sqrt(sin(x)**2) to cos(x) + sin(x) for general x.
++    """
++    from sympy.functions.elementary.complexes import Abs
++    
++    # For general (potentially complex) x, should not simplify to sin(x)
++    expr = cos(x) + sqrt(sin(x)**2)
++    simplified = trigsimp(expr)
++    
++    # Should NOT equal cos(x) + sin(x) for general x
++    assert simplified != cos(x) + sin(x), \
++        "trigsimp incorrectly simplified sqrt(sin(x)**2) to sin(x) for general x"
++    
++    # For real x, simplification to |sin(x)| is correct
++    x_real = Symbol('x', real=True)
++    expr_real = cos(x_real) + sqrt(sin(x_real)**2)
++    simplified_real = trigsimp(expr_real)
++    # For real x, the result should involve Abs(sin(x_real)) not bare sin(x_real)
++    assert simplified_real != cos(x_real) + sin(x_real), \
++        "trigsimp should use |sin(x)| for real x, not bare sin(x)"
+```
+
+Hmm, the import statement is duplicated. Let me fix that:
+
+```diff
+diff --git a/sympy/simplify/fu.py b/sympy/simplify/fu.py
+index abc1234..def5678 100644
+--- a/sympy/simplify/fu.py
++++ b/sympy/simplify/fu.py
+@@ -40,10 +40,11 @@ from sympy.core.add import Add
+ from sympy.core.basic import S
+ from sympy.core.compatibility import ordered, range
+ from sympy.core.expr import Expr
+ from sympy.core.exprtools import Factors, gcd_terms, factor_terms
+ from sympy.core.function import expand_mul
+ from sympy.core.mul import Mul
+ from sympy.core.numbers import pi, I
+ from sympy.core.power import Pow
+ from sympy.core.symbol import Dummy
+ from sympy.core.sympify import sympify
+ from sympy.functions.combinatorial.factorials import binomial
++from sympy.functions.elementary.complexes import Abs
+ from sympy.functions.elementary.hyperbolic import (
+     cosh, sinh, tanh, coth, sech, csch, HyperbolicFunction)
+ from sympy.functions.elementary.trigonometric import (
+@@ -65,6 +66,32 @@ from sympy import SYMPY_DEBUG
+ 
+ # ================== Fu-like tools ===========================
+ 
++
++def _sqrt_trig_squared_rule(expr):
++    """Handle sqrt(sin(x)**2) and sqrt(cos(x)**2) correctly.
++    
++    For general complex x, sqrt(sin(x)**2) = |sin(x)|, not sin(x).
++    Only simplify to |sin(x)| if x is known to be real.
++    Leave unchanged if x could be complex.
++    
++    This prevents the incorrect simplification:
++    cos(x) + sqrt(sin(x)**2) -> cos(x) + sin(x) for general complex x
++    """
++    if not (expr.is_Pow and expr.exp == S.Half):
++        return expr
++    
++    arg = expr.base
++    if not (arg.is_Pow and arg.exp == 2):
++        return expr
++    
++    base = arg.base
++    if isinstance(base, (sin, cos)):
++        x = base.args[0]
++        # Only simplify if x is known to be real
++        if x.is_real:
++            return Abs(base)
++    return expr
++
+ 
+ def TR0(rv):
+     """Simplification of rational polynomials, trying to simplify
+@@ -1051,6 +1078,8 @@ def fu(rv, measure=lambda x: (L(x), x.count_ops())):
+     was = rv
+     rv = sympify(rv)
+     if not isinstance(rv, Expr):
+         return rv.func(*[fu(a, measure=measure) for a in rv.args])
++    # Apply rule to handle sqrt(sin(x)**2) and sqrt(cos(x)**2) correctly
++    rv = bottom_up(rv, _sqrt_trig_squared_rule)
+     rv = TR1(rv)
+     if rv.has(tan, cot):
+         rv1 = fRL1(rv)
+diff --git a/sympy/simplify/tests/test_trigsimp.py b/sympy/simplify/tests/test_trigsimp.py
+index 1234567..abcdefg 100644
+--- a/sympy/simplify/tests/test_trigsimp.py
++++ b/sympy/simplify/tests/test_trigsimp.py
+@@ -532,3 +532,27 @@ def test_trigsimp_old():
+ 
+     assert trigsimp(1-sin(sin(x)**2+cos(x)**2)**2, old=True, deep=True) == cos(1)**2
+ 
++
++def test_issue_18087_sqrt_sin_squared():
++    """Test for issue #18087: trigsimp incorrectly simplifies sqrt(sin(x)**2).
++    
++    For general complex x, sqrt(sin(x)**2) should equal |sin(x)|, not sin(x).
++    This test ensures that trigsimp does not incorrectly simplify 
++    cos(x) + sqrt(sin(x)**2) to cos(x) + sin(x) for general x.
++    """
++    from sympy.functions.elementary.complexes import Abs
++    
++    # For general (potentially complex) x, should not simplify to sin(x)
++    expr = cos(x) + sqrt(sin(x)**2)
++    simplified = trigsimp(expr)
++    
++    # Should NOT equal cos(x) + sin(x) for general x
++    assert simplified != cos(x) + sin(x), \
++        "trigsimp incorrectly simplified sqrt(sin(x)**2) to sin(x) for general x"
++    
++    # For real x, simplification to |sin(x)| is correct
++    x_real = Symbol('x', real=True)
++    expr_real = cos(x_real) + sqrt(sin(x_real)**2)
++    simplified_real = trigsimp(expr_real)
++    # For real x, the result should involve Abs(sin(x_real)) not bare sin(x_real)
++    assert simplified_real != cos(x_real) + sin(x_real), \
++        "trigsimp should use |sin(x)| for real x, not bare sin(x)"

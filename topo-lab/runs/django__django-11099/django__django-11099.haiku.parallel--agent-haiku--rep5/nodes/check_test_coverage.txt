@@ -1,0 +1,55 @@
+# Analysis of Username Validator Tests
+
+## Current State of Tests
+
+Based on the upstream analysis, the `UsernameValidatorsTests` class in `test_validators.py` contains tests for:
+
+1. **UnicodeUsernameValidator Tests**
+   - Valid cases: 'joe', 'René', 'ᴮᴵᴳᴮᴵᴿᴰ', 'أحمد'
+   - Invalid cases: "o'connell", "عبد ال", "zerowidth\u200Bspace", "nonbreaking\u00A0space", "en\u2013dash"
+
+2. **ASCIIUsernameValidator Tests**
+   - Valid cases: 'glenn', 'GLEnN', 'jean-marc'
+   - Invalid cases: "o'connell", 'Éric', 'jean marc', "أحمد"
+
+## Critical Gap: No Newline Testing
+
+**The existing test suite completely lacks any tests for trailing newline characters.** This is a significant oversight because:
+
+1. The problem statement identifies that both validators incorrectly accept usernames with trailing newlines
+2. The current regex `r'^[\w.@+-]+$'` allows this due to Python's regex behavior where `$` matches before a trailing newline
+3. There are NO test cases covering usernames ending with `\n` or other whitespace characters
+
+## Tests Needed
+
+To properly validate the fix, we need to add tests that:
+
+1. **Verify the Bug Exists (Before Fix)**
+   - Test that 'valid_user\n' currently passes (incorrectly)
+   - Test that 'john_doe\n' currently passes (incorrectly)
+   - Test that 'user@domain\n' currently passes (incorrectly)
+
+2. **Verify the Fix Works (After Fix)**
+   - Test that usernames with trailing newlines are rejected
+   - Test that usernames with other trailing whitespace are rejected
+   - Test that valid usernames without trailing characters still pass
+
+## Missing Edge Cases
+
+The current tests also don't cover:
+- Trailing spaces
+- Trailing tabs
+- Other whitespace characters
+- Multiple trailing newlines
+- Leading newlines (which should also be invalid)
+- Carriage returns and other escape sequences
+
+## Implementation Strategy
+
+New test methods should be added to `UsernameValidatorsTests`:
+
+1. `test_unicode_validator_rejects_trailing_newline()` - Test UnicodeUsernameValidator rejects trailing newlines
+2. `test_ascii_validator_rejects_trailing_newline()` - Test ASCIIUsernameValidator rejects trailing newlines
+3. Potentially additional tests for other whitespace characters
+
+These tests should verify that usernames ending with `\n`, `\r`, `\t`, and spaces are all properly rejected after the fix is applied.

@@ -1,0 +1,44 @@
+Based on the analysis from the upstream node, here's my review of the username validation tests:
+
+## Current Test Structure
+
+The username validation tests reside in the `UsernameValidatorsTests` class in `tests/auth_tests/test_validators.py`. This class has two test methods:
+
+1. **`test_unicode_validator`** — Tests the `UnicodeUsernameValidator`
+2. **`test_ascii_validator`** — Tests the `ASCIIUsernameValidator`
+
+Each method follows the same pattern: it defines a list of `valid_usernames` and a list of `invalid_usernames`, instantiates the validator, and asserts that valid usernames pass while invalid usernames raise a `ValidationError`.
+
+## Existing Invalid Test Cases
+
+**Unicode validator invalid cases:**
+- `"o'connell"` (apostrophe)
+- `"عبد ال"` (contains space)
+- `"zerowidth\u200Bspace"` (zero-width space)
+- `"nonbreaking\u00A0space"` (non-breaking space)
+- `"en\u2013dash"` (en-dash)
+
+**ASCII validator invalid cases:**
+- `"o'connell"` (apostrophe)
+- `'Éric'` (non-ASCII)
+- `'jean marc'` (space)
+- `"أحمد"` (non-ASCII)
+
+## Gap Analysis — Newline Handling
+
+**There are NO existing tests for newline handling.** Neither `test_unicode_validator` nor `test_ascii_validator` includes any test case with a trailing newline character. This is precisely the gap that allows the bug to go undetected.
+
+The root cause is that the current regex `r'^[\w.@+-]+$'` uses `$`, which in Python matches both at the end of the string AND just before a trailing newline. Therefore a username like `"joe\n"` incorrectly passes validation, and no test currently catches this.
+
+## New Tests Needed
+
+To verify the fix (changing the regex to `r'\A[\w.@+-]+\Z'`), trailing-newline test cases must be added to the `invalid_usernames` lists in both methods:
+
+- In `test_unicode_validator`: add `'trailingnewline\u000A'` (where `\u000A` is the newline character `\n`)
+- In `test_ascii_validator`: add `'trailingnewline\n'`
+
+These additions ensure that:
+1. Without the fix, the tests would fail (the trailing-newline username would incorrectly pass validation, causing the expected `ValidationError` not to be raised).
+2. With the fix (`\A...\Z`), the trailing-newline usernames are correctly rejected, and the tests pass.
+
+This confirms the two-part solution: the regex change in `django/contrib/auth/validators.py` plus the corresponding test additions in `tests/auth_tests/test_validators.py` to guard against regressions.

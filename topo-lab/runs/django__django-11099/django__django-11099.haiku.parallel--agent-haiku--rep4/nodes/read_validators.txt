@@ -1,0 +1,43 @@
+# Analysis of django/contrib/auth/validators.py
+
+## Current Implementation
+
+The file contains two username validator classes:
+
+1. **ASCIIUsernameValidator**
+   - Uses regex: `r'^[\w.@+-]+$'`
+   - Flags: `re.ASCII`
+   - Purpose: Validates ASCII-only usernames
+
+2. **UnicodeUsernameValidator**
+   - Uses regex: `r'^[\w.@+-]+$'`
+   - Flags: `0` (default, allows Unicode)
+   - Purpose: Validates usernames with Unicode support
+
+Both validators inherit from `django.core.validators.RegexValidator`.
+
+## Problem Identified
+
+The issue is with the regex patterns used in both validators: `r'^[\w.@+-]+$'`
+
+**Root Cause:**
+- The `$` anchor in Python regex matches either at the end of the string OR before a trailing newline character (`\n`)
+- This is a quirk of Python's regex engine where `$` does not exclude trailing newlines
+- Therefore, usernames ending with a newline character (e.g., `"username\n"`) would incorrectly pass validation
+
+**Example of the bug:**
+```python
+validator = ASCIIUsernameValidator()
+validator("username\n")  # Should fail, but currently passes!
+```
+
+## Solution Required
+
+Replace both regex patterns from `r'^[\w.@+-]+$'` to `r'\A[\w.@+-]+\Z'`
+
+**Why this works:**
+- `\A` matches only at the start of the string (not after a newline)
+- `\Z` matches only at the end of the string (not before a newline)
+- Together, they prevent usernames with trailing (or leading) newlines from being accepted
+
+This ensures strict validation that rejects usernames containing newline characters.

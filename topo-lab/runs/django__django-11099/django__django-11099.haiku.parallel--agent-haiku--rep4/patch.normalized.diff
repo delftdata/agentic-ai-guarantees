@@ -1,0 +1,97 @@
+--- a/django/contrib/auth/validators.py
++++ b/django/contrib/auth/validators.py
+@@ -6,7 +6,7 @@ from django.utils.translation import gettext_lazy as _
+ 
+ @deconstructible
+ class ASCIIUsernameValidator(validators.RegexValidator):
+-    regex = r'^[\w.@+-]+$'
++    regex = r'\A[\w.@+-]+\Z'
+     message = _(
+         'Enter a valid username. This value may contain only English letters, '
+         'numbers, and @/./+/-/_ characters.'
+@@ -16,7 +16,7 @@ class ASCIIUsernameValidator(validators.RegexValidator):
+ 
+ @deconstructible
+ class UnicodeUsernameValidator(validators.RegexValidator):
+-    regex = r'^[\w.@+-]+$'
++    regex = r'\A[\w.@+-]+\Z'
+     message = _(
+         'Enter a valid username. This value may contain only letters, '
+         'numbers, and @/./+/-/_ characters.'
+--- a/tests/auth_tests/test_validators.py
++++ b/tests/auth_tests/test_validators.py
+@@ -141,6 +141,42 @@ class UsernameValidatorsTests(SimpleTestCase):
+                 with self.assertRaises(ValidationError):
+                     v(invalid)
+ 
++    def test_unicode_validator_rejects_newlines_and_whitespace(self):
++        """
++        Ensure UnicodeUsernameValidator rejects usernames with leading,
++        trailing, and embedded newlines and other whitespace characters.
++        This is a security fix for the issue where $ and ^ regex anchors
++        incorrectly matched at line boundaries rather than string boundaries.
++        """
++        v = validators.UnicodeUsernameValidator()
++        
++        # Valid usernames that should pass
++        valid_usernames = ['validuser', 'valid_user', 'valid.user', 'valid+user', 'valid-user', 'válid']
++        for valid in valid_usernames:
++            with self.subTest(valid=valid):
++                v(valid)  # Should not raise
++        
++        # Invalid usernames with boundary issues that should be rejected
++        invalid_usernames = [
++            'validuser\n',      # trailing newline
++            '\nvaliduser',      # leading newline
++            'valid\nuser',      # embedded newline
++            'validuser\r',      # trailing carriage return
++            'validuser\r\n',    # Windows line ending
++            'validuser\t',      # trailing tab
++            'validuser ',       # trailing space
++            ' validuser',       # leading space
++            'valid user',       # embedded space
++        ]
++        for invalid in invalid_usernames:
++            with self.subTest(invalid=repr(invalid)):
++                with self.assertRaises(ValidationError):
++                    v(invalid)
++
+     def test_ascii_validator(self):
+         valid_usernames = ['glenn', 'GLEnN', 'jean-marc']
+         invalid_usernames = ["o'connell", 'Éric', 'jean marc', "أحمد"]
+@@ -152,3 +188,39 @@ class UsernameValidatorsTests(SimpleTestCase):
+             with self.subTest(invalid=invalid):
+                 with self.assertRaises(ValidationError):
+                     v(invalid)
++
++    def test_ascii_validator_rejects_newlines_and_whitespace(self):
++        """
++        Ensure ASCIIUsernameValidator rejects usernames with leading,
++        trailing, and embedded newlines and other whitespace characters.
++        This is a security fix for the issue where $ and ^ regex anchors
++        incorrectly matched at line boundaries rather than string boundaries.
++        """
++        v = validators.ASCIIUsernameValidator()
++        
++        # Valid usernames that should pass
++        valid_usernames = ['validuser', 'valid_user', 'valid.user', 'valid+user', 'valid-user']
++        for valid in valid_usernames:
++            with self.subTest(valid=valid):
++                v(valid)  # Should not raise
++        
++        # Invalid usernames with boundary issues that should be rejected
++        invalid_usernames = [
++            'validuser\n',      # trailing newline
++            '\nvaliduser',      # leading newline
++            'valid\nuser',      # embedded newline
++            'validuser\r',      # trailing carriage return
++            'validuser\r\n',    # Windows line ending
++            'validuser\t',      # trailing tab
++            'validuser ',       # trailing space
++            ' validuser',       # leading space
++            'valid user',       # embedded space
++        ]
++        for invalid in invalid_usernames:
++            with self.subTest(invalid=repr(invalid)):
++                with self.assertRaises(ValidationError):
++                    v(invalid)

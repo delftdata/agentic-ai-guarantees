@@ -1,0 +1,38 @@
+# Analysis of tests/auth_tests/test_validators.py
+
+## Current Test Structure
+
+The file contains tests for password validators and username validators. The relevant sections for this issue are:
+
+### UsernameValidatorsTests Class
+Located at the end of the file, this class tests two validators:
+1. `UnicodeUsernameValidator` - via `test_unicode_validator()`
+2. `ASCIIUsernameValidator` - via `test_ascii_validator()`
+
+## Current Test Coverage for Username Validators
+
+### UnicodeUsernameValidator Tests
+- **Valid usernames tested**: 'joe', 'René', 'ᴮᴵᴳᴮᴵᴿᴰ', 'أحمد'
+- **Invalid usernames tested**: "o'connell", "عبد ال", "zerowidth\u200Bspace", "nonbreaking\u00A0space", "en\u2013dash"
+- **What's NOT tested**: Trailing newlines
+
+### ASCIIUsernameValidator Tests
+- **Valid usernames tested**: 'glenn', 'GLEnN', 'jean-marc'
+- **Invalid usernames tested**: "o'connell", 'Éric', 'jean marc', "أحمد"
+- **What's NOT tested**: Trailing newlines
+
+## Gap Identified
+
+The current test suite does NOT test for the vulnerability mentioned in the problem statement:
+- **Neither test checks that usernames with trailing newlines should be REJECTED**
+- The tests only validate that certain characters are allowed/disallowed
+- The newline edge case (which passes validation incorrectly due to the `$` regex anchor) is completely absent
+
+## What Needs to Be Added
+
+To properly test the fix, the test suite needs to verify that:
+1. Usernames ending with `\n` (newline) are **invalid** after the fix
+2. Usernames ending with other whitespace characters like `\r` are also **invalid**
+3. The fix correctly uses `\A` and `\Z` anchors instead of `^` and `$`
+
+The test cases should be added to both `test_unicode_validator()` and `test_ascii_validator()` methods to ensure the validators properly reject usernames with trailing newlines.

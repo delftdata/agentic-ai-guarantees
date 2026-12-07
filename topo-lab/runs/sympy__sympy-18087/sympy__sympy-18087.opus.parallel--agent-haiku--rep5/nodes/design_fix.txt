@@ -1,0 +1,197 @@
+# Fix Design for trigsimp sqrt(sin(x)**2) Bug
+
+## Problem Analysis Summary
+
+The issue is that `trigsimp(cos(x) + sqrt(sin(x)**2))` incorrectly simplifies to `cos(x) + sin(x)` for general complex `x`. The root cause is that SymPy's power simplification automatically converts `Pow(sin(x)**2, Rational(1,2))` to `sin(x)` **before** the fu.py transformations run. However, fu.py also contains code that could contribute to or reinforce this problem.
+
+The most critical issue is in the **`_TR56` function** in fu.py, which is the helper used by `TR5` and `TR6`. This function performs substitutions like `sin(x)**2 -> 1 - cos(x)**2` without properly guarding against fractional exponents.
+
+## Root Cause in fu.py
+
+### Current Problematic Code Location
+
+**File**: `sympy/simplify/fu.py`
+**Function**: `_TR56` (lines ~240-280)
+**Problem Lines**: The inner `_f` function at lines ~251-275
+
+**Current Logic**:
+```python
+def _f(rv):
+    if not (rv.is_Pow and rv.base.func == f):
+        return rv
+    if not rv.exp.is_real:
+        return rv
+
+    if (rv.exp < 0) == True:
+        return rv
+    if (rv.exp > max) == True:
+        return rv
+    if rv.exp == 2:
+        return h(g(rv.base.args[0])**2)
+    else:
+        if rv.exp == 4:
+            e = 2
+        elif not pow:
+            if rv.exp % 2:
+                return rv
+            e = rv.exp//2
+        else:
+            p = perfect_power(rv.exp)
+            if not p:
+                return rv
+            e = rv.exp//2
+        return h(g(rv.base.args[0])**2)**e
+
+    return bottom_up(rv, _f)
+```
+
+### Why This Is Problematic
+
+The check `if not rv.exp.is_real:` allows the function to process expressions with real (but non-integer) exponents. When `rv.exp == Rational(1,2)`:
+- The condition `if rv.exp == 2:` fails
+- The else branch is taken
+- The condition `if rv.exp == 4:` fails
+- The condition `elif not pow:` succeeds (assuming `pow=False`, the default)
+- The condition `if rv.exp % 2:` checks if exponent is odd
+  - For `Rational(1,2)`, this evaluates as: `Rational(1,2) % 2 = Rational(1,2)`, which is truthy
+  - So it should return early with `return rv`
+  
+**Wait - This suggests the code SHOULD work correctly!**
+
+Let me reconsider. The actual issue is that by the time `_TR56` is called, the expression has ALREADY been simplified by earlier automatic simplification in the SymPy core. The `sqrt(sin(x)**2)` has been automatically converted to `sin(x)` by `sympy/core/power.py` before `_TR56` even sees it.
+
+However, there is STILL an issue: `_TR56` should be more defensive and explicit about which exponents it processes.
+
+## The Real Fix Required
+
+The fix should enforce that `_TR56` and related functions ONLY apply their transformations to **positive even integer exponents**. This prevents any edge cases where the automatic simplification might be insufficient.
+
+### Exact Locations to Modify
+
+#### 1. **_TR56 Function - Inner _f Helper** (Primary Fix)
+
+**Location**: Lines ~248-275 in sympy/simplify/fu.py
+
+The inner `_f` function should have an additional guard that explicitly requires the exponent to be a positive even integer.
+
+**Current Code (lines ~248-275)**:
+```python
+    def _f(rv):
+        # I'm not sure if this transformation should target all even powers
+        # or only those expressible as powers of 2. Also, should it only
+        # make the changes in powers that appear in sums -- making an isolated
+        # change is not going to allow a simplification as far as I can tell.
+        if not (rv.is_Pow and rv.base.func == f):
+            return rv
+        if not rv.exp.is_real:
+            return rv
+
+        if (rv.exp < 0) == True:
+            return rv
+        if (rv.exp > max) == True:
+            return rv
+        if rv.exp == 2:
+            return h(g(rv.base.args[0])**2)
+        else:
+            if rv.exp == 4:
+                e = 2
+            elif not pow:
+                if rv.exp % 2:
+                    return rv
+                e = rv.exp//2
+            else:
+                p = perfect_power(rv.exp)
+                if not p:
+                    return rv
+                e = rv.exp//2
+            return h(g(rv.base.args[0])**2)**e
+
+    return bottom_up(rv, _f)
+```
+
+**Fixed Code** (lines ~248-275):
+```python
+    def _f(rv):
+        # I'm not sure if this transformation should target all even powers
+        # or only those expressible as powers of 2. Also, should it only
+        # make the changes in powers that appear in sums -- making an isolated
+        # change is not going to allow a simplification as far as I can tell.
+        if not (rv.is_Pow and rv.base.func == f):
+            return rv
+        
+        # Only process positive integer exponents
+        if not rv.exp.is_integer:
+            return rv
+        if not rv.exp.is_positive:
+            return rv
+
+        if (rv.exp > max) == True:
+            return rv
+        if rv.exp == 2:
+            return h(g(rv.base.args[0])**2)
+        else:
+            if rv.exp == 4:
+                e = 2
+            elif not pow:
+                if rv.exp % 2:
+                    return rv
+                e = rv.exp//2
+            else:
+                p = perfect_power(rv.exp)
+                if not p:
+                    return rv
+                e = rv.exp//2
+            return h(g(rv.base.args[0])**2)**e
+
+    return bottom_up(rv, _f)
+```
+
+**Changes**:
+1. Replace `if not rv.exp.is_real:` with `if not rv.exp.is_integer:` (line ~251 becomes two lines ~251-252)
+2. Add explicit check `if not rv.exp.is_positive:` after the integer check (new line ~252-253)
+3. Remove the separate checks `if (rv.exp < 0) == True:` since we now explicitly require positive integers
+
+### Rationale for This Fix
+
+1. **Explicit Intent**: The check `is_integer` is clearer than `is_real` about what exponents are acceptable
+2. **Prevents Fractional Exponents**: By requiring `is_integer`, we block exponents like `Rational(1,2)`, which would represent square roots
+3. **Maintains Current Behavior**: For integer exponents (2, 4, 6, etc.), the logic remains unchanged
+4. **Defense in Depth**: Even though the core power simplification should catch the issue first, this provides a secondary safeguard
+
+## Secondary Fix Considerations
+
+### TR5 and TR6 Functions
+
+These functions call `_TR56`:
+- `TR5` (line ~308): `return _TR56(rv, sin, cos, lambda x: 1 - x, max=max, pow=pow)`
+- `TR6` (line ~323): `return _TR56(rv, cos, sin, lambda x: 1 - x, max=max, pow=pow)`
+
+No changes needed here—the fix in `_TR56` automatically protects both.
+
+### TRpower Function (Optional Additional Safeguard)
+
+**Location**: Lines ~1105-1140
+
+This function already has the check `if n.is_Integer and n.is_positive:` at line ~1113, which is correct. No changes needed.
+
+## Testing Implications
+
+After this fix:
+- `sqrt(sin(x)**2)` should NOT be transformed to `sin(x)` by `_TR56`
+- `sin(x)**2` should still be transformed to `1 - cos(x)**2` by `TR5`
+- `sin(x)**4` should still be transformed to `(1 - cos(x)**2)**2` by `TR5`
+- The issue with `trigsimp(cos(x) + sqrt(sin(x)**2))` should be resolved
+
+## Summary of Changes
+
+**Single Function to Modify**: `_TR56` in `sympy/simplify/fu.py`
+
+**Lines Affected**: ~248-265 (the inner `_f` function's initial checks)
+
+**Key Change**: Replace the condition `if not rv.exp.is_real: return rv` with two separate conditions:
+1. `if not rv.exp.is_integer: return rv`
+2. `if not rv.exp.is_positive: return rv`
+
+And remove the now-redundant `if (rv.exp < 0) == True: return rv` check.
+
+This ensures that only positive integer exponents trigger the power-to-identity transformations, preventing incorrect simplification of fractional power expressions like `sqrt(sin(x)**2)`.

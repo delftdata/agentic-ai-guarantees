@@ -1,0 +1,52 @@
+# Analysis: Incorrect Simplification of sqrt(sin(x)**2)
+
+## Problem Statement
+The issue is that `trigsimp(cos(x) + sqrt(sin(x)**2))` incorrectly simplifies to `cos(x) + sin(x)` for general complex `x`, when it should return `cos(x) + Abs(sin(x))` or remain unchanged (since `sqrt(sin(x)**2) = Abs(sin(x))`, not `sin(x)`).
+
+## Root Cause Analysis
+
+After examining the code, the problem lies in how square roots of squared expressions are handled. The issue is **not primarily in trigsimp.py itself**, but rather in how SymPy's core simplification and the trigsimp transformations handle `sqrt(expr**2)`.
+
+### Key Finding: The Issue is in Automatic Simplification
+
+When you write `sqrt(sin(x)**2)`, SymPy's core power/sqrt evaluation automatically simplifies this to `sin(x)` **without** checking if `sin(x)` is positive. This happens before `trigsimp` is even called, in the basic expression evaluation layer.
+
+The problematic behavior comes from:
+
+1. **In `sympy/core/power.py`** (not shown but referenced): The `Pow` class has evaluation logic that simplifies `sqrt(x**2)` → `x` without proper sign handling.
+
+2. **Related code in `sympy/functions/elementary/complexes.py`**: Absolute value and sign handling functions exist but are not properly integrated into the power simplification.
+
+3. **In radsimp.py (lines 540-650)**: The `radsimp` and `handle` functions work with powers and roots but don't prevent the initial incorrect simplification.
+
+### Secondary Issue: Transformation Rules Don't Validate
+
+Looking at **fu.py**, the transformation rules (TR1-TR22) apply mathematical identities without validating domain assumptions:
+
+- **TR5 and TR6** (lines 445-490): Convert `sin(x)**2` to `1 - cos(x)**2` and `cos(x)**2` to `1 - sin(x)**2` respectively. These work correctly.
+
+- **However**, these transformations are applied **after** `sqrt(sin(x)**2)` has already been incorrectly simplified to `sin(x)`.
+
+### Why It Works for Real x
+
+When `x` is assumed real, SymPy applies the Assumption system (in `sympy/assumptions/`) which tags `sin(x)` as real. The power simplification then knows to apply the rule: `sqrt(sin(x)**2) = Abs(sin(x)) = sin(x)` only when `sin(x).is_positive` or by explicit handling of the real case.
+
+## The Exact Location of the Bug
+
+The bug is in the **automatic evaluation of powers** when the base is squared and wrapped in a square root. This occurs in:
+
+1. **Core expression simplification** (happens before trigsimp is called): `sqrt(sin(x)**2)` automatically becomes `sin(x)` without an `Abs` wrapper or domain check.
+
+2. **No validation in trigsimp transformations**: Once incorrectly simplified, the trigsimp transformations never catch this because they operate on already-simplified expressions.
+
+## Solution Strategy
+
+The fix requires:
+
+1. **Modifying power evaluation** to NOT automatically simplify `sqrt(expr**2)` to `expr` without first checking domain assumptions or wrapping in `Abs`.
+
+2. **Alternatively**: Add a normalization step in `trigsimp` that detects and corrects this pattern before applying other transformations.
+
+3. **Or**: Ensure that when trigsimp processes expressions, it re-evaluates `sqrt(x**2)` patterns with proper handling for complex arguments.
+
+The most robust solution would be to modify the assumption system interaction with power simplification to only apply `sqrt(x**2) → x` when `x.is_positive` or `x.is_real` with additional checks, and otherwise simplify to `Abs(x)`.

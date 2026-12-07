@@ -1,0 +1,53 @@
+# Analysis of radsimp.py and sqrt(sin(x)**2) Issue
+
+## Problem Statement
+The issue is that `trigsimp` incorrectly simplifies `cos(x) + sqrt(sin(x)**2)` as though it were `cos(x) + sin(x)` for general complex `x`, when it should be `cos(x) + abs(sin(x))` or left unchanged.
+
+## Relevant Code in radsimp.py
+
+The file contains several functions that handle radical simplification:
+
+1. **`radsimp()`** - Main function for rationalizing denominators
+2. **`collect_sqrt()`** - Collects square root terms
+3. **`split_surds()`** - Splits expressions with surds
+4. **Helper functions** - `_num()`, `handle()`, `rad_rationalize()`, etc.
+
+## Analysis of the Problem
+
+The issue is NOT directly in `radsimp.py` itself. Here's why:
+
+1. **`radsimp()` is for rationalization**: The primary purpose of `radsimp()` is to rationalize denominators by removing square roots. It's designed for expressions like `1/(a + sqrt(b))`.
+
+2. **`collect_sqrt()` behavior**: This function collects terms with common square roots but doesn't simplify `sqrt(x**2)` to `x` or `|x|`.
+
+3. **The real issue is upstream**: The problem statement mentions `trigsimp`, not `radsimp`. The issue likely occurs in:
+   - `sympy/simplify/trigsimp.py` - The trigonometric simplification function
+   - Or in the broader simplification pipeline that calls `radsimp()`
+   - Or in power simplification (`powsimp`) that might be normalizing `sqrt(sin(x)**2)`
+
+## Why radsimp.py Isn't the Direct Culprit
+
+Looking at the code:
+- `radsimp()` doesn't have any logic to convert `sqrt(sin(x)**2)` to `sin(x)`
+- `collect_sqrt()` only collects terms, doesn't simplify square of expressions
+- The function `handle()` deals with denominators, not numerators containing trig functions
+
+## The Actual Problem Location
+
+The issue is likely in:
+1. **Power simplification** - Functions like `sqrt(x**2)` → `x` are typically handled by `powsimp()` or the power class's `_sympyfy()` method
+2. **Trigsimp pipeline** - The `trigsimp()` function may be calling `radsimp()` or other simplifiers that make incorrect assumptions
+3. **Assumptions system** - The simplification may be assuming `x` is real when it's not
+
+## Key Missing Validation
+
+In `radsimp.py`, there's no check for:
+- Whether the expression under the square root could be negative (for complex x)
+- Whether assumptions about domain have been verified
+- Preservation of `sqrt(a**2)` → `abs(a)` semantics for non-real variables
+
+The code assumes that for radicals in denominators with symbolic coefficients, certain simplifications are valid (see the `symbolic=True` parameter), but doesn't apply the same rigor to numerators or to basic identity simplifications.
+
+## Conclusion
+
+**`radsimp.py` is not the primary source of the bug**, but it may be called by the problematic code path. The real issue is in the trigonometric simplification pipeline (`trigsimp.py`) or in power normalization, which incorrectly handles `sqrt(sin(x)**2)` without respecting the complex domain of `x`.
