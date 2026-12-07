@@ -19,7 +19,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 GRAPHS = ROOT / "graphs"
 RENDERED = GRAPHS / "rendered"
-DOC = ROOT / "docs" / "experiment.md"
+DOC = ROOT / "docs" / "graphs.md"
 
 # every graphs/<task>/<task>.<label>.decomp.txt is rendered; label is the harness
 # model for generated decompositions, or a probe name for constructed ones

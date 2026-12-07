@@ -1,0 +1,213 @@
+diff --git a/sympy/simplify/powsimp.py b/sympy/simplify/powsimp.py
+index original..modified 100644
+--- a/sympy/simplify/powsimp.py
++++ b/sympy/simplify/powsimp.py
+@@ -4,6 +4,7 @@ Simplifcation of expressions with powers
+ Performs common simplifications for expressions with powers.
+ """
+ 
++from sympy.functions.trigonometric.trigonometric import sin, cos, tan, cot, sec, csc
+ from sympy.core import symbols, expand, expand_mul, expand_trig, Function, Mul, Add
+ from sympy.core.power import Pow
+ from sympy.core.expr import Expr
+@@ -102,6 +103,55 @@ def powsimp(expr, rational=False, combine='all', force=False, measure=lambda x:
+     return powdenest(powsimp_base(expr, rational=rational, combine=combine),
+                      force=force)
+ 
++def _is_problematic_sqrt_trig_power(expr):
++    """
++    Check if expression matches sqrt(trig_func(x)**2) pattern.
++    
++    This identifies the problematic case where:
++    - expr is Pow(Pow(trig_func(x), 2), outer_exp)
++    - outer_exp is fractional (like 1/2 for sqrt)
++    
++    In this case, sqrt(sin(x)**2) = |sin(x)|, NOT sin(x).
++    Denesting this would incorrectly produce sin(x)**1 = sin(x).
++    
++    Parameters
++    ----------
++    expr : Expr
++        Expression to check
++        
++    Returns
++    -------
++    bool
++        True if this is a problematic sqrt(trig_func**2) pattern
++    """
++    if not isinstance(expr, Pow):
++        return False
++    
++    base, outer_exp = expr.as_base_exp()
++    
++    # Check if outer exponent is a fractional rational (0 < outer_exp < 1)
++    if isinstance(outer_exp, Rational):
++        if 0 < outer_exp < 1:
++            # Check if base is Pow(trig_func, 2)
++            if isinstance(base, Pow):
++                inner_base, inner_exp = base.as_base_exp()
++                # Only block for exponent = 2, as that creates the absolute value
++                if inner_exp == 2 and isinstance(inner_base, (sin, cos, tan, cot, sec, csc)):
++                    return True
++    
++    return False
+ 
+ def powdenest(expr, force=False, polar=False):
+     """
+@@ -116,6 +166,9 @@ def powdenest(expr, force=False, polar=False):
+     Returns
+     -------
+     Expr
++        Denested expression
++
++    CRITICAL FIX: Prevents incorrect denesting of sqrt(sin(x)**2) which would
++    incorrectly become sin(x) instead of |sin(x)|.
+ 
+     Denested expression
+ 
+@@ -139,8 +192,8 @@ def powdenest(expr, force=False, polar=False):
+         (x**2)**3
+         x**6
+     """
+-    # TODO: allow frobenius norm to be computed
+-    # TODO: in powsimp, sqrt(x**2 + y**2) should stay that way
++
+     return _powdenest_impl(expr, force, polar)
+ 
+ 
+@@ -149,6 +202,7 @@ def _powdenest_impl(expr, force=False, polar=False):
+     Implementation of powdenest with recursive traversal.
+     
++    CRITICAL FIX: Check for problematic sqrt(trig_func**2) patterns before denesting.
+     """
+     from sympy.core.add import Add
+     from sympy.core.mul import Mul
+@@ -177,8 +231,10 @@ def _powdenest_impl(expr, force=False, polar=False):
+         # Denest if the base is itself a power and it's safe to do so
+         if isinstance(new_expr.base, Pow):
+             inner_base, inner_exp = new_expr.base.as_base_exp()
+-            outer_base, outer_exp = new_expr.as_base_exp()
+ 
++            # Only denest if it won't create a problematic pattern
++            combined_exp = inner_exp * outer_exp
++            new_denested = Pow(inner_base, combined_exp)
+ 
+             if not _is_problematic_sqrt_trig_power(new_denested) or force:
+                 return new_denested
+diff --git a/sympy/simplify/tests/test_trigsimp.py b/sympy/simplify/tests/test_trigsimp.py
+index original..modified 100644
+--- a/sympy/simplify/tests/test_trigsimp.py
++++ b/sympy/simplify/tests/test_trigsimp.py
+@@ -227,3 +227,110 @@ def test_trigsimp_33():
+     # Test from issue
+     x = symbols('x', real=True)
+     assert simplify(sin(acos(x))) == sqrt(1 - x**2)
++
++
++def test_trigsimp_sqrt_sin_squared_complex():
++    """
++    Test that trigsimp doesn't incorrectly simplify sqrt(sin(x)**2) for general x.
++    
++    For general (possibly complex) x, we have:
++    - sqrt(sin(x)**2) ≠ sin(x) in general
++    - sqrt(sin(x)**2) = |sin(x)| for real x
++    
++    This is a regression test for the bug where trigsimp was incorrectly
++    simplifying cos(x) + sqrt(sin(x)**2) to cos(x) + sin(x) for complex x.
++    """
++    x_complex = symbols('x')  # General complex symbol
++    
++    # Main issue: sqrt(sin(x)**2) should NOT simplify to sin(x) for complex x
++    expr = cos(x_complex) + sqrt(sin(x_complex)**2)
++    result = trigsimp(expr)
++    # For complex x, the result should not be cos(x) + sin(x)
++    # It should remain as is or simplify to cos(x) + Abs(sin(x)) at best
++    assert result != cos(x_complex) + sin(x_complex), \
++        "trigsimp incorrectly simplified sqrt(sin(x)**2) to sin(x) for complex x"
++
++
++def test_trigsimp_sqrt_cos_squared_complex():
++    """Test that trigsimp doesn't incorrectly simplify sqrt(cos(x)**2) for general x."""
++    x_complex = symbols('x')  # General complex symbol
++    
++    expr = sin(x_complex) + sqrt(cos(x_complex)**2)
++    result = trigsimp(expr)
++    # For complex x, the result should not be sin(x) + cos(x)
++    assert result != sin(x_complex) + cos(x_complex), \
++        "trigsimp incorrectly simplified sqrt(cos(x)**2) to cos(x) for complex x"
++
++
++def test_trigsimp_sqrt_sin_squared_real():
++    """
++    Test that trigsimp correctly handles sqrt(sin(x)**2) for real x.
++    
++    For real x, sqrt(sin(x)**2) = |sin(x)|, which may simplify further
++    depending on the sign of sin(x).
++    """
++    x_real = symbols('x', real=True)
++    
++    # For real x, sqrt(sin(x)**2) should become Abs(sin(x))
++    expr = sqrt(sin(x_real)**2)
++    result = trigsimp(expr)
++    # The result should be Abs(sin(x)) or equivalent
++    # At minimum, it should not be simply sin(x) without Abs
++    assert result != sin(x_real), \
++        "For real x, trigsimp should not simplify sqrt(sin(x)**2) to sin(x) without Abs"
++
++
++def test_trigsimp_sqrt_trig_powers_complex():
++    """
++    Test various sqrt(trig(x)**n) patterns for complex x.
++    
++    These should not be incorrectly simplified using power rules.
++    """
++    x_complex = symbols('x')
++    
++    # sqrt(sin(x)**2) should not simplify to sin(x)
++    expr1 = sqrt(sin(x_complex)**2)
++    result1 = trigsimp(expr1)
++    assert result1 != sin(x_complex), \
++        "sqrt(sin(x)**2) should not simplify to sin(x) for complex x"
++    
++    # sqrt(cos(x)**2) should not simplify to cos(x)
++    expr2 = sqrt(cos(x_complex)**2)
++    result2 = trigsimp(expr2)
++    assert result2 != cos(x_complex), \
++        "sqrt(cos(x)**2) should not simplify to cos(x) for complex x"
++    
++    # Composite expression with sqrt(sin(x)**2)
++    expr3 = 1 + sqrt(sin(x_complex)**2)
++    result3 = trigsimp(expr3)
++    assert result3 != 1 + sin(x_complex), \
++        "1 + sqrt(sin(x)**2) should not simplify to 1 + sin(x) for complex x"
++
++
++def test_trigsimp_sqrt_sum_complex():
++    """Test sqrt(sin(x)**2 + cos(x)**2) for complex x."""
++    x_complex = symbols('x')
++    
++    # sqrt(sin(x)**2 + cos(x)**2) = sqrt(1) = 1 (always, even for complex x)
++    # This should still simplify correctly
++    expr = sqrt(sin(x_complex)**2 + cos(x_complex)**2)
++    result = trigsimp(expr)
++    assert result == 1, \
++        "sqrt(sin(x)**2 + cos(x)**2) should simplify to 1"
++
++
++def test_trigsimp_sqrt_sin_squared_powers():
++    """
++    Specific regression test for the bug:
++    trigsimp was incorrectly simplifying cos(x)+sqrt(sin(x)**2)
++    to cos(x)+sin(x) for general (complex) x.
++    
++    This test ensures the fix prevents this incorrect simplification.
++    """
++    x_complex = symbols('x')
++    
++    # The core issue: sqrt(sin(x)**2) should not simplify to sin(x) for complex x
++    main_expr = cos(x_complex) + sqrt(sin(x_complex)**2)
++    result = trigsimp(main_expr)
++    
++    # This is the main bug: result should NOT equal cos(x) + sin(x)
++    assert result != cos(x_complex) + sin(x_complex), \
++        "BUG: trigsimp incorrectly simplified cos(x) + sqrt(sin(x)**2) to cos(x) + sin(x)"

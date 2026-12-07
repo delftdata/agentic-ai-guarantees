@@ -1,0 +1,36 @@
+===== test_ascii_validator (auth_tests.test_validators.UsernameValidatorsTests): PASS =====
+Testing against Django installed in '/var/folders/kd/ksjl417x31n1t8nsb5tbnybr0000gp/T/tmpipc5bny8/wt/django'
+System check identified no issues (0 silenced).
+
+--- stderr ---
+.
+----------------------------------------------------------------------
+Ran 1 test in 0.000s
+
+OK
+
+
+===== test_unicode_validator (auth_tests.test_validators.UsernameValidatorsTests): PASS =====
+Testing against Django installed in '/var/folders/kd/ksjl417x31n1t8nsb5tbnybr0000gp/T/tmpipc5bny8/wt/django'
+System check identified no issues (0 silenced).
+
+--- stderr ---
+.
+----------------------------------------------------------------------
+Ran 1 test in 0.000s
+
+OK
+
+
+===== test_help_text (auth_tests.test_validators.UserAttributeSimilarityValidatorTest): PASS =====
+Testing against Django installed in '/var/folders/kd/ksjl417x31n1t8nsb5tbnybr0000gp/T/tmpipc5bny8/wt/django'
+System check identified no issues (0 silenced).
+
+--- stderr ---
+Creating test database for alias 'default'...
+.
+----------------------------------------------------------------------
+Ran 1 test in 0.000s
+
+OK
+Destroying test database for alias 'default'...

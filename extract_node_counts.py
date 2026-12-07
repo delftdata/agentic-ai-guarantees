@@ -61,5 +61,5 @@ def extract_node_counts(filepath):
             seen.add(title_lower)
 
 if __name__ == "__main__":
-    filepath = "topo-lab/docs/experiment.md"
+    filepath = "topo-lab/docs/graphs.md"
     extract_node_counts(filepath)

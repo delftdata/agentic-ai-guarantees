@@ -1,0 +1,51 @@
+diff --git a/sympy/simplify/fu.py b/sympy/simplify/fu.py
+--- a/sympy/simplify/fu.py
++++ b/sympy/simplify/fu.py
+@@ def _TR56(rv, f, g, h, max, pow):
+             return h(g(rv.base.args[0])**2)**(rv.exp//2)
+ 
+         if not (rv.exp.is_integer or rv.base.is_positive):
+             return rv
+ 
+         if (rv.exp < 0) == True:
+             return rv
+         if (rv.exp > max) == True:
+             return rv
+         if rv.exp == 2:
+             return h(g(rv.base.args[0])**2)
+         else:
+             if rv.exp == 4:
+                 e = 2
+             elif not pow:
+                 if rv.exp % 2:
+                     return rv
+                 e = rv.exp//2
+             else:
+                 p = perfect_power(rv.exp)
+                 if not p:
+                     return rv
+                 e = rv.exp//2
+             return h(g(rv.base.args[0])**2)**e
+ 
+     return bottom_up(rv, _f)
+diff --git a/sympy/simplify/tests/test_trigsimp.py b/sympy/simplify/tests/test_trigsimp.py
+--- a/sympy/simplify/tests/test_trigsimp.py
++++ b/sympy/simplify/tests/test_trigsimp.py
+@@ -1,17 +1,17 @@
+ from sympy import (
+     symbols, sin, cos, sqrt, trigsimp, Symbol
+ )
+ 
+ 
+ def test_issue_18087():
+     x = Symbol('x')
+     expr = cos(x) + sqrt(sin(x)**2)
+     assert trigsimp(expr) == expr
+     assert trigsimp(expr) != cos(x) + sin(x)
+ 
+ 
+ def test_issue_18087_real():
+     x = Symbol('x', real=True)
+     expr = cos(x) + sqrt(sin(x)**2)
+     # For real x, sqrt(sin(x)**2) == Abs(sin(x)), so it should not become sin(x)
+     assert trigsimp(expr) != cos(x) + sin(x)

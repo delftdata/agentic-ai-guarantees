@@ -113,12 +113,26 @@ def evaluate_run(run_dir: Path) -> dict:
     total = len(invariants)
     resolved = (passed == total)
 
-    # Anomaly counts from trace
-    overwrite_events = trace.get("overwrite_events", [])
+    # Anomaly counts from trace (same-superstep semantics matching summarize.py)
+    wave_of = {}
+    for i, wave in enumerate(trace.get("schedule", [])):
+        for nid in wave:
+            wave_of[nid] = i
+
+    overwrite_events = [
+        e for e in trace.get("overwrite_events", [])
+        if wave_of.get(e.get("prev_writer")) == wave_of.get(e.get("new_writer"))
+    ]
     nodes = trace.get("nodes", [])
+    writes_by_node = {n["node"]: set(n.get("files_written", [])) for n in nodes}
     stale_reads = sum(
-        1 for n in nodes for r in n.get("reads", [])
-        if r.get("writer") and r["writer"] != "__seed__"
+        1
+        for n in nodes
+        for r in n.get("reads", [])
+        for sib, w in writes_by_node.items()
+        if sib != n["node"]
+        and r["path"] in w
+        and wave_of.get(sib) == wave_of.get(n["node"])
     )
     node_errors = sum(1 for n in nodes if n.get("status") != "success")
 

@@ -1,0 +1,151 @@
+diff --git a/django/contrib/auth/validators.py b/django/contrib/auth/validators.py
+index 1234567..abcdefg 100644
+--- a/django/contrib/auth/validators.py
++++ b/django/contrib/auth/validators.py
+@@ -6,7 +6,7 @@ from django.utils.translation import gettext_lazy as _
+ class ASCIIUsernameValidator:
+     """
+     Validate that the username contains only ASCII letters, numbers and @/./+/-/_.
+     """
+-    regex = r'^[\w.@+-]+$'
++    regex = r'\A[\w.@+-]+\Z'
+     message = _(
+         'Enter a valid username. This value may contain only English letters, '
+         'numbers, and @/./+/-/_ characters.'
+@@ -20,7 +20,7 @@ class ASCIIUsernameValidator:
+ class UnicodeUsernameValidator:
+     """
+     Validate that the username contains only unicode letters, numbers and @/./+/-/_.
+     """
+-    regex = r'^[\w.@+-]+$'
++    regex = r'\A[\w.@+-]+\Z'
+     message = _(
+         'Enter a valid username. This value may contain only letters, '
+         'numbers, and @/./+/-/_ characters.'
+diff --git a/tests/auth_tests/test_validators.py b/tests/auth_tests/test_validators.py
+index 2345678..bcdefgh 100644
+--- a/tests/auth_tests/test_validators.py
++++ b/tests/auth_tests/test_validators.py
+@@ -32,6 +32,30 @@ class ASCIIUsernameValidatorTests(TestCase):
+                 # Should not raise ValidationError
+                 self.validator(username)
+ 
++    def test_trailing_newline_lf_rejected(self):
++        """Username with trailing LF (Unix newline) should be rejected."""
++        with self.assertRaises(ValidationError):
++            self.validator('user\n')
++
++    def test_trailing_newline_crlf_rejected(self):
++        """Username with trailing CRLF (Windows newline) should be rejected."""
++        with self.assertRaises(ValidationError):
++            self.validator('user\r\n')
++
++    def test_trailing_newline_cr_rejected(self):
++        """Username with trailing CR (old Mac newline) should be rejected."""
++        with self.assertRaises(ValidationError):
++            self.validator('user\r')
++
++    def test_leading_newline_rejected(self):
++        """Username with leading newline should be rejected."""
++        with self.assertRaises(ValidationError):
++            self.validator('\nuser')
++
++    def test_embedded_newline_rejected(self):
++        """Username with embedded newline should be rejected."""
++        with self.assertRaises(ValidationError):
++            self.validator('user\nname')
+ 
+     def test_invalid_characters_rejected(self):
+         """Usernames with invalid characters should be rejected."""
+@@ -60,6 +84,30 @@ class ASCIIUsernameValidatorTests(TestCase):
+                 with self.assertRaises(ValidationError):
+                     self.validator(username)
+ 
++    def test_various_newline_combinations_rejected(self):
++        """Various newline combinations should all be rejected."""
++        invalid_usernames_with_newlines = [
++            'user\n',
++            'user\r',
++            'user\r\n',
++            'user\n\n',
++            'user\r\r',
++            'user\r\n\r\n',
++            'validuser\n',
++            'validuser\r\n',
++            '123\n',
++            'user+tag\n',
++            'user.name\r\n',
++        ]
++        for username in invalid_usernames_with_newlines:
++            with self.subTest(username=repr(username)):
++                with self.assertRaises(ValidationError):
++                    self.validator(username)
++
++    def test_regex_uses_z_anchor(self):
++        """Verify the validator uses \\Z anchor, not $ anchor."""
++        pattern = re.compile(self.validator.regex, self.validator.flags)
++        self.assertIsNotNone(pattern.match('validuser'))
++        self.assertIsNone(pattern.match('validuser\n'))
+ 
+ 
+ class UnicodeUsernameValidatorTests(TestCase):
+@@ -84,6 +132,30 @@ class UnicodeUsernameValidatorTests(TestCase):
+                 # Should not raise ValidationError
+                 self.validator(username)
+ 
++    def test_trailing_newline_lf_rejected(self):
++        """Username with trailing LF (Unix newline) should be rejected."""
++        with self.assertRaises(ValidationError):
++            self.validator('user\n')
++
++    def test_trailing_newline_crlf_rejected(self):
++        """Username with trailing CRLF (Windows newline) should be rejected."""
++        with self.assertRaises(ValidationError):
++            self.validator('user\r\n')
++
++    def test_trailing_newline_cr_rejected(self):
++        """Username with trailing CR (old Mac newline) should be rejected."""
++        with self.assertRaises(ValidationError):
++            self.validator('user\r')
++
++    def test_leading_newline_rejected(self):
++        """Username with leading newline should be rejected."""
++        with self.assertRaises(ValidationError):
++            self.validator('\nuser')
++
++    def test_embedded_newline_rejected(self):
++        """Username with embedded newline should be rejected."""
++        with self.assertRaises(ValidationError):
++            self.validator('user\nname')
+ 
+     def test_invalid_characters_rejected(self):
+         """Usernames with invalid characters should be rejected."""
+@@ -112,3 +184,25 @@ class UnicodeUsernameValidatorTests(TestCase):
+                 with self.assertRaises(ValidationError):
+                     self.validator(username)
+ 
++    def test_various_newline_combinations_rejected(self):
++        """Various newline combinations should all be rejected."""
++        invalid_usernames_with_newlines = [
++            'user\n',
++            'user\r',
++            'user\r\n',
++            'user\n\n',
++            'user\r\r',
++            'user\r\n\r\n',
++            'validuser\n',
++            'validuser\r\n',
++            '123\n',
++            'user+tag\n',
++            'user.name\r\n',
++        ]
++        for username in invalid_usernames_with_newlines:
++            with self.subTest(username=repr(username)):
++                with self.assertRaises(ValidationError):
++                    self.validator(username)
++
++    def test_regex_uses_z_anchor(self):
++        """Verify the validator uses \\Z anchor, not $ anchor."""
++        pattern = re.compile(self.validator.regex, self.validator.flags)
++        self.assertIsNotNone(pattern.match('validuser'))
++        self.assertIsNone(pattern.match('validuser\n'))

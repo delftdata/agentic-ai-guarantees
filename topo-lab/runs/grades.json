@@ -2145,6 +2145,62 @@
     }
   },
   {
+    "run": "django__django-11099.haiku.overparallel--agent-opus--rep2",
+    "task": "django__django-11099",
+    "stage": 4,
+    "content": 1.0,
+    "applies": true,
+    "test_patch_applies": true,
+    "resolved": true,
+    "test_frac": 1.0,
+    "f2p_pass": 3,
+    "f2p_total": 3,
+    "tests": "3/3",
+    "excluded_gold_test_files": [
+      "tests/auth_tests/test_validators.py"
+    ],
+    "emitted": {
+      "stage": 1,
+      "content": 1.0,
+      "applies": false,
+      "test_patch_applies": false,
+      "resolved": false,
+      "test_frac": null,
+      "f2p_pass": null,
+      "f2p_total": null,
+      "tests": "n/a",
+      "apply_error": "error: patch fragment without header at /Users/non-admin/Documents/GitHub/agenti-ai-guarantees/topo-lab/runs/django__django-11099/django__django-11099.haiku.overparallel--agent-opus--rep2/patch.normal"
+    }
+  },
+  {
+    "run": "django__django-11099.haiku.overparallel--agent-opus--rep3",
+    "task": "django__django-11099",
+    "stage": 4,
+    "content": 1.0,
+    "applies": true,
+    "test_patch_applies": true,
+    "resolved": true,
+    "test_frac": 1.0,
+    "f2p_pass": 3,
+    "f2p_total": 3,
+    "tests": "3/3",
+    "excluded_gold_test_files": [
+      "tests/auth_tests/test_validators.py"
+    ],
+    "emitted": {
+      "stage": 1,
+      "content": 1.0,
+      "applies": false,
+      "test_patch_applies": false,
+      "resolved": false,
+      "test_frac": null,
+      "f2p_pass": null,
+      "f2p_total": null,
+      "tests": "n/a",
+      "apply_error": "error: corrupt patch at /Users/non-admin/Documents/GitHub/agenti-ai-guarantees/topo-lab/runs/django__django-11099/django__django-11099.haiku.overparallel--agent-opus--rep3/patch.normalized.diff:37"
+    }
+  },
+  {
     "run": "django__django-11099.haiku.parallel--agent-haiku",
     "task": "django__django-11099",
     "stage": 4,
@@ -2170,6 +2226,60 @@
       "f2p_total": null,
       "tests": "n/a",
       "apply_error": "error: patch failed: tests/auth_tests/test_validators.py:160\nerror: tests/auth_tests/test_validators.py: patch does not apply"
+    }
+  },
+  {
+    "run": "django__django-11099.haiku.parallel--agent-haiku--rep2",
+    "task": "django__django-11099",
+    "stage": 4,
+    "content": 1.0,
+    "applies": true,
+    "test_patch_applies": true,
+    "resolved": true,
+    "test_frac": 1.0,
+    "f2p_pass": 3,
+    "f2p_total": 3,
+    "tests": "3/3",
+    "excluded_gold_test_files": [
+      "tests/auth_tests/test_validators.py"
+    ],
+    "emitted": {
+      "stage": 1,
+      "content": 1.0,
+      "applies": false,
+      "test_patch_applies": false,
+      "resolved": false,
+      "test_frac": null,
+      "f2p_pass": null,
+      "f2p_total": null,
+      "tests": "n/a",
+      "apply_error": "error: patch fragment without header at /Users/non-admin/Documents/GitHub/agenti-ai-guarantees/topo-lab/runs/django__django-11099/django__django-11099.haiku.parallel--agent-haiku--rep2/patch.normalize"
+    }
+  },
+  {
+    "run": "django__django-11099.haiku.parallel--agent-haiku--rep3",
+    "task": "django__django-11099",
+    "stage": 4,
+    "content": 1.0,
+    "applies": true,
+    "test_patch_applies": true,
+    "resolved": true,
+    "test_frac": 1.0,
+    "f2p_pass": 3,
+    "f2p_total": 3,
+    "tests": "3/3",
+    "excluded_gold_test_files": [],
+    "emitted": {
+      "stage": 1,
+      "content": 1.0,
+      "applies": false,
+      "test_patch_applies": false,
+      "resolved": false,
+      "test_frac": null,
+      "f2p_pass": null,
+      "f2p_total": null,
+      "tests": "n/a",
+      "apply_error": "error: corrupt patch at /Users/non-admin/Documents/GitHub/agenti-ai-guarantees/topo-lab/runs/django__django-11099/django__django-11099.haiku.parallel--agent-haiku--rep3/patch.normalized.diff:285"
     }
   },
   {
@@ -2201,6 +2311,62 @@
     }
   },
   {
+    "run": "django__django-11099.haiku.parallel--agent-opus--rep2",
+    "task": "django__django-11099",
+    "stage": 4,
+    "content": 1.0,
+    "applies": true,
+    "test_patch_applies": true,
+    "resolved": true,
+    "test_frac": 1.0,
+    "f2p_pass": 3,
+    "f2p_total": 3,
+    "tests": "3/3",
+    "excluded_gold_test_files": [
+      "tests/auth_tests/test_validators.py"
+    ],
+    "emitted": {
+      "stage": 1,
+      "content": 1.0,
+      "applies": false,
+      "test_patch_applies": false,
+      "resolved": false,
+      "test_frac": null,
+      "f2p_pass": null,
+      "f2p_total": null,
+      "tests": "n/a",
+      "apply_error": "error: corrupt patch at /Users/non-admin/Documents/GitHub/agenti-ai-guarantees/topo-lab/runs/django__django-11099/django__django-11099.haiku.parallel--agent-opus--rep2/patch.normalized.diff:37"
+    }
+  },
+  {
+    "run": "django__django-11099.haiku.parallel--agent-opus--rep3",
+    "task": "django__django-11099",
+    "stage": 4,
+    "content": 1.0,
+    "applies": true,
+    "test_patch_applies": true,
+    "resolved": true,
+    "test_frac": 1.0,
+    "f2p_pass": 3,
+    "f2p_total": 3,
+    "tests": "3/3",
+    "excluded_gold_test_files": [
+      "tests/auth_tests/test_validators.py"
+    ],
+    "emitted": {
+      "stage": 1,
+      "content": 1.0,
+      "applies": false,
+      "test_patch_applies": false,
+      "resolved": false,
+      "test_frac": null,
+      "f2p_pass": null,
+      "f2p_total": null,
+      "tests": "n/a",
+      "apply_error": "error: corrupt patch at /Users/non-admin/Documents/GitHub/agenti-ai-guarantees/topo-lab/runs/django__django-11099/django__django-11099.haiku.parallel--agent-opus--rep3/patch.normalized.diff:33"
+    }
+  },
+  {
     "run": "django__django-11099.haiku.sequential--agent-haiku",
     "task": "django__django-11099",
     "stage": 4,
@@ -2226,6 +2392,62 @@
       "f2p_total": null,
       "tests": "n/a",
       "apply_error": "error: corrupt patch at line 203"
+    }
+  },
+  {
+    "run": "django__django-11099.haiku.sequential--agent-haiku--rep2",
+    "task": "django__django-11099",
+    "stage": 4,
+    "content": 1.0,
+    "applies": true,
+    "test_patch_applies": true,
+    "resolved": true,
+    "test_frac": 1.0,
+    "f2p_pass": 3,
+    "f2p_total": 3,
+    "tests": "3/3",
+    "excluded_gold_test_files": [
+      "tests/auth_tests/test_validators.py"
+    ],
+    "emitted": {
+      "stage": 1,
+      "content": 1.0,
+      "applies": false,
+      "test_patch_applies": false,
+      "resolved": false,
+      "test_frac": null,
+      "f2p_pass": null,
+      "f2p_total": null,
+      "tests": "n/a",
+      "apply_error": "error: patch fragment without header at /Users/non-admin/Documents/GitHub/agenti-ai-guarantees/topo-lab/runs/django__django-11099/django__django-11099.haiku.sequential--agent-haiku--rep2/patch.normali"
+    }
+  },
+  {
+    "run": "django__django-11099.haiku.sequential--agent-haiku--rep3",
+    "task": "django__django-11099",
+    "stage": 4,
+    "content": 1.0,
+    "applies": true,
+    "test_patch_applies": true,
+    "resolved": true,
+    "test_frac": 1.0,
+    "f2p_pass": 3,
+    "f2p_total": 3,
+    "tests": "3/3",
+    "excluded_gold_test_files": [
+      "tests/auth_tests/test_validators.py"
+    ],
+    "emitted": {
+      "stage": 1,
+      "content": 1.0,
+      "applies": false,
+      "test_patch_applies": false,
+      "resolved": false,
+      "test_frac": null,
+      "f2p_pass": null,
+      "f2p_total": null,
+      "tests": "n/a",
+      "apply_error": "error: patch fragment without header at /Users/non-admin/Documents/GitHub/agenti-ai-guarantees/topo-lab/runs/django__django-11099/django__django-11099.haiku.sequential--agent-haiku--rep3/patch.normali"
     }
   },
   {
@@ -2257,6 +2479,62 @@
     }
   },
   {
+    "run": "django__django-11099.haiku.sequential--agent-opus--rep2",
+    "task": "django__django-11099",
+    "stage": 4,
+    "content": 1.0,
+    "applies": true,
+    "test_patch_applies": true,
+    "resolved": true,
+    "test_frac": 1.0,
+    "f2p_pass": 3,
+    "f2p_total": 3,
+    "tests": "3/3",
+    "excluded_gold_test_files": [
+      "tests/auth_tests/test_validators.py"
+    ],
+    "emitted": {
+      "stage": 1,
+      "content": 1.0,
+      "applies": false,
+      "test_patch_applies": false,
+      "resolved": false,
+      "test_frac": null,
+      "f2p_pass": null,
+      "f2p_total": null,
+      "tests": "n/a",
+      "apply_error": "error: patch failed: tests/auth_tests/test_validators.py:6\nerror: tests/auth_tests/test_validators.py: patch does not apply"
+    }
+  },
+  {
+    "run": "django__django-11099.haiku.sequential--agent-opus--rep3",
+    "task": "django__django-11099",
+    "stage": 4,
+    "content": 1.0,
+    "applies": true,
+    "test_patch_applies": true,
+    "resolved": true,
+    "test_frac": 1.0,
+    "f2p_pass": 3,
+    "f2p_total": 3,
+    "tests": "3/3",
+    "excluded_gold_test_files": [
+      "tests/auth_tests/test_validators.py"
+    ],
+    "emitted": {
+      "stage": 1,
+      "content": 1.0,
+      "applies": false,
+      "test_patch_applies": false,
+      "resolved": false,
+      "test_frac": null,
+      "f2p_pass": null,
+      "f2p_total": null,
+      "tests": "n/a",
+      "apply_error": "error: patch failed: tests/auth_tests/test_validators.py:248\nerror: tests/auth_tests/test_validators.py: patch does not apply"
+    }
+  },
+  {
     "run": "django__django-11099.opus.overparallel--agent-haiku",
     "task": "django__django-11099",
     "stage": 4,
@@ -2282,6 +2560,60 @@
       "f2p_total": null,
       "tests": "n/a",
       "apply_error": "error: corrupt patch at line 41"
+    }
+  },
+  {
+    "run": "django__django-11099.opus.overparallel--agent-haiku--rep2",
+    "task": "django__django-11099",
+    "stage": 4,
+    "content": 1.0,
+    "applies": true,
+    "test_patch_applies": true,
+    "resolved": true,
+    "test_frac": 1.0,
+    "f2p_pass": 3,
+    "f2p_total": 3,
+    "tests": "3/3",
+    "excluded_gold_test_files": [
+      "tests/auth_tests/test_validators.py"
+    ],
+    "emitted": {
+      "stage": 1,
+      "content": 1.0,
+      "applies": false,
+      "test_patch_applies": false,
+      "resolved": false,
+      "test_frac": null,
+      "f2p_pass": null,
+      "f2p_total": null,
+      "tests": "n/a",
+      "apply_error": "error: corrupt patch at /Users/non-admin/Documents/GitHub/agenti-ai-guarantees/topo-lab/runs/django__django-11099/django__django-11099.opus.overparallel--agent-haiku--rep2/patch.normalized.diff:44"
+    }
+  },
+  {
+    "run": "django__django-11099.opus.overparallel--agent-haiku--rep3",
+    "task": "django__django-11099",
+    "stage": 4,
+    "content": 1.0,
+    "applies": true,
+    "test_patch_applies": true,
+    "resolved": true,
+    "test_frac": 1.0,
+    "f2p_pass": 3,
+    "f2p_total": 3,
+    "tests": "3/3",
+    "excluded_gold_test_files": [],
+    "emitted": {
+      "stage": 1,
+      "content": 1.0,
+      "applies": false,
+      "test_patch_applies": false,
+      "resolved": false,
+      "test_frac": null,
+      "f2p_pass": null,
+      "f2p_total": null,
+      "tests": "n/a",
+      "apply_error": "error: corrupt patch at /Users/non-admin/Documents/GitHub/agenti-ai-guarantees/topo-lab/runs/django__django-11099/django__django-11099.opus.overparallel--agent-haiku--rep3/patch.normalized.diff:219"
     }
   },
   {
@@ -2313,6 +2645,60 @@
     }
   },
   {
+    "run": "django__django-11099.opus.parallel--agent-haiku--rep2",
+    "task": "django__django-11099",
+    "stage": 3,
+    "content": 1.0,
+    "applies": true,
+    "test_patch_applies": true,
+    "resolved": false,
+    "test_frac": 0.667,
+    "f2p_pass": 2,
+    "f2p_total": 3,
+    "tests": "2/3",
+    "excluded_gold_test_files": [
+      "tests/auth_tests/test_validators.py"
+    ],
+    "emitted": {
+      "stage": 1,
+      "content": 1.0,
+      "applies": false,
+      "test_patch_applies": false,
+      "resolved": false,
+      "test_frac": null,
+      "f2p_pass": null,
+      "f2p_total": null,
+      "tests": "n/a",
+      "apply_error": "error: corrupt patch at /Users/non-admin/Documents/GitHub/agenti-ai-guarantees/topo-lab/runs/django__django-11099/django__django-11099.opus.parallel--agent-haiku--rep2/patch.normalized.diff:321"
+    }
+  },
+  {
+    "run": "django__django-11099.opus.parallel--agent-haiku--rep3",
+    "task": "django__django-11099",
+    "stage": 4,
+    "content": 1.0,
+    "applies": true,
+    "test_patch_applies": true,
+    "resolved": true,
+    "test_frac": 1.0,
+    "f2p_pass": 3,
+    "f2p_total": 3,
+    "tests": "3/3",
+    "excluded_gold_test_files": [],
+    "emitted": {
+      "stage": 1,
+      "content": 1.0,
+      "applies": false,
+      "test_patch_applies": false,
+      "resolved": false,
+      "test_frac": null,
+      "f2p_pass": null,
+      "f2p_total": null,
+      "tests": "n/a",
+      "apply_error": "error: corrupt patch at /Users/non-admin/Documents/GitHub/agenti-ai-guarantees/topo-lab/runs/django__django-11099/django__django-11099.opus.parallel--agent-haiku--rep3/patch.normalized.diff:165"
+    }
+  },
+  {
     "run": "django__django-11099.opus.sequential--agent-haiku",
     "task": "django__django-11099",
     "stage": 4,
@@ -2338,6 +2724,62 @@
       "f2p_total": null,
       "tests": "n/a",
       "apply_error": "error: patch failed: tests/auth_tests/test_validators.py:107\nerror: tests/auth_tests/test_validators.py: patch does not apply"
+    }
+  },
+  {
+    "run": "django__django-11099.opus.sequential--agent-haiku--rep2",
+    "task": "django__django-11099",
+    "stage": 4,
+    "content": 1.0,
+    "applies": true,
+    "test_patch_applies": true,
+    "resolved": true,
+    "test_frac": 1.0,
+    "f2p_pass": 3,
+    "f2p_total": 3,
+    "tests": "3/3",
+    "excluded_gold_test_files": [
+      "tests/auth_tests/test_validators.py"
+    ],
+    "emitted": {
+      "stage": 1,
+      "content": 1.0,
+      "applies": false,
+      "test_patch_applies": false,
+      "resolved": false,
+      "test_frac": null,
+      "f2p_pass": null,
+      "f2p_total": null,
+      "tests": "n/a",
+      "apply_error": "error: django/contrib/auth/validators.py: already exists in working directory\nerror: tests/auth_tests/test_validators.py: already exists in working directory"
+    }
+  },
+  {
+    "run": "django__django-11099.opus.sequential--agent-haiku--rep3",
+    "task": "django__django-11099",
+    "stage": 4,
+    "content": 1.0,
+    "applies": true,
+    "test_patch_applies": true,
+    "resolved": true,
+    "test_frac": 1.0,
+    "f2p_pass": 3,
+    "f2p_total": 3,
+    "tests": "3/3",
+    "excluded_gold_test_files": [
+      "tests/auth_tests/test_validators.py"
+    ],
+    "emitted": {
+      "stage": 1,
+      "content": 1.0,
+      "applies": false,
+      "test_patch_applies": false,
+      "resolved": false,
+      "test_frac": null,
+      "f2p_pass": null,
+      "f2p_total": null,
+      "tests": "n/a",
+      "apply_error": "error: patch failed: django/contrib/auth/validators.py:6\nerror: django/contrib/auth/validators.py: patch does not apply\nerror: patch failed: tests/auth_tests/test_validators.py:32\nerror: tests/auth_te"
     }
   },
   {
@@ -3573,6 +4015,58 @@
     }
   },
   {
+    "run": "sympy__sympy-18087.haiku.overparallel--agent-haiku--rep2",
+    "task": "sympy__sympy-18087",
+    "stage": 0,
+    "content": 0.0,
+    "applies": false,
+    "test_patch_applies": false,
+    "resolved": false,
+    "test_frac": null,
+    "f2p_pass": null,
+    "f2p_total": null,
+    "tests": "no workspace",
+    "excluded_gold_test_files": [],
+    "emitted": {
+      "stage": 1,
+      "content": 0.0,
+      "applies": false,
+      "test_patch_applies": false,
+      "resolved": false,
+      "test_frac": null,
+      "f2p_pass": null,
+      "f2p_total": null,
+      "tests": "n/a",
+      "apply_error": "error: patch failed: sympy/simplify/tests/test_trigsimp.py:1\nerror: sympy/simplify/tests/test_trigsimp.py: patch does not apply\nerror: patch failed: sympy/core/power.py:630\nerror: sympy/core/power.py:"
+    }
+  },
+  {
+    "run": "sympy__sympy-18087.haiku.overparallel--agent-haiku--rep3",
+    "task": "sympy__sympy-18087",
+    "stage": 3,
+    "content": 0.0,
+    "applies": true,
+    "test_patch_applies": true,
+    "resolved": false,
+    "test_frac": 0.0,
+    "f2p_pass": 0,
+    "f2p_total": 2,
+    "tests": "0/2",
+    "excluded_gold_test_files": [],
+    "emitted": {
+      "stage": 1,
+      "content": 0.0,
+      "applies": false,
+      "test_patch_applies": false,
+      "resolved": false,
+      "test_frac": null,
+      "f2p_pass": null,
+      "f2p_total": null,
+      "tests": "n/a",
+      "apply_error": "error: corrupt patch at /Users/non-admin/Documents/GitHub/agenti-ai-guarantees/topo-lab/runs/sympy__sympy-18087/sympy__sympy-18087.haiku.overparallel--agent-haiku--rep3/patch.normalized.diff:57"
+    }
+  },
+  {
     "run": "sympy__sympy-18087.haiku.overparallel--agent-opus",
     "task": "sympy__sympy-18087",
     "stage": 3,
@@ -3596,6 +4090,58 @@
       "f2p_total": null,
       "tests": "n/a",
       "apply_error": "error: patch failed: sympy/simplify/fu.py:498\nerror: sympy/simplify/fu.py: patch does not apply"
+    }
+  },
+  {
+    "run": "sympy__sympy-18087.haiku.overparallel--agent-opus--rep2",
+    "task": "sympy__sympy-18087",
+    "stage": 3,
+    "content": 0.0,
+    "applies": true,
+    "test_patch_applies": true,
+    "resolved": false,
+    "test_frac": 0.0,
+    "f2p_pass": 0,
+    "f2p_total": 2,
+    "tests": "0/2",
+    "excluded_gold_test_files": [],
+    "emitted": {
+      "stage": 1,
+      "content": 0.0,
+      "applies": false,
+      "test_patch_applies": false,
+      "resolved": false,
+      "test_frac": null,
+      "f2p_pass": null,
+      "f2p_total": null,
+      "tests": "n/a",
+      "apply_error": "error: patch with only garbage at /Users/non-admin/Documents/GitHub/agenti-ai-guarantees/topo-lab/runs/sympy__sympy-18087/sympy__sympy-18087.haiku.overparallel--agent-opus--rep2/patch.normalized.diff:"
+    }
+  },
+  {
+    "run": "sympy__sympy-18087.haiku.overparallel--agent-opus--rep3",
+    "task": "sympy__sympy-18087",
+    "stage": 0,
+    "content": 0.0,
+    "applies": false,
+    "test_patch_applies": false,
+    "resolved": false,
+    "test_frac": null,
+    "f2p_pass": null,
+    "f2p_total": null,
+    "tests": "no workspace",
+    "excluded_gold_test_files": [],
+    "emitted": {
+      "stage": 1,
+      "content": 0.0,
+      "applies": false,
+      "test_patch_applies": false,
+      "resolved": false,
+      "test_frac": null,
+      "f2p_pass": null,
+      "f2p_total": null,
+      "tests": "n/a",
+      "apply_error": "error: patch with only garbage at /Users/non-admin/Documents/GitHub/agenti-ai-guarantees/topo-lab/runs/sympy__sympy-18087/sympy__sympy-18087.haiku.overparallel--agent-opus--rep3/patch.normalized.diff:"
     }
   },
   {
@@ -3625,6 +4171,58 @@
     }
   },
   {
+    "run": "sympy__sympy-18087.haiku.parallel--agent-haiku--rep2",
+    "task": "sympy__sympy-18087",
+    "stage": 3,
+    "content": 0.0,
+    "applies": true,
+    "test_patch_applies": true,
+    "resolved": false,
+    "test_frac": 0.0,
+    "f2p_pass": 0,
+    "f2p_total": 2,
+    "tests": "0/2",
+    "excluded_gold_test_files": [],
+    "emitted": {
+      "stage": 1,
+      "content": 0.0,
+      "applies": false,
+      "test_patch_applies": false,
+      "resolved": false,
+      "test_frac": null,
+      "f2p_pass": null,
+      "f2p_total": null,
+      "tests": "n/a",
+      "apply_error": "error: corrupt patch at /Users/non-admin/Documents/GitHub/agenti-ai-guarantees/topo-lab/runs/sympy__sympy-18087/sympy__sympy-18087.haiku.parallel--agent-haiku--rep2/patch.normalized.diff:23"
+    }
+  },
+  {
+    "run": "sympy__sympy-18087.haiku.parallel--agent-haiku--rep3",
+    "task": "sympy__sympy-18087",
+    "stage": 3,
+    "content": 0.0,
+    "applies": true,
+    "test_patch_applies": true,
+    "resolved": false,
+    "test_frac": 0.0,
+    "f2p_pass": 0,
+    "f2p_total": 2,
+    "tests": "0/2",
+    "excluded_gold_test_files": [],
+    "emitted": {
+      "stage": 1,
+      "content": 0.0,
+      "applies": false,
+      "test_patch_applies": false,
+      "resolved": false,
+      "test_frac": null,
+      "f2p_pass": null,
+      "f2p_total": null,
+      "tests": "n/a",
+      "apply_error": "error: corrupt patch at /Users/non-admin/Documents/GitHub/agenti-ai-guarantees/topo-lab/runs/sympy__sympy-18087/sympy__sympy-18087.haiku.parallel--agent-haiku--rep3/patch.normalized.diff:91"
+    }
+  },
+  {
     "run": "sympy__sympy-18087.haiku.parallel--agent-opus",
     "task": "sympy__sympy-18087",
     "stage": 3,
@@ -3648,6 +4246,58 @@
       "f2p_total": null,
       "tests": "n/a",
       "apply_error": "error: corrupt patch at line 41"
+    }
+  },
+  {
+    "run": "sympy__sympy-18087.haiku.parallel--agent-opus--rep2",
+    "task": "sympy__sympy-18087",
+    "stage": 3,
+    "content": 0.0,
+    "applies": true,
+    "test_patch_applies": true,
+    "resolved": false,
+    "test_frac": 0.0,
+    "f2p_pass": 0,
+    "f2p_total": 2,
+    "tests": "0/2",
+    "excluded_gold_test_files": [],
+    "emitted": {
+      "stage": 1,
+      "content": 0.0,
+      "applies": false,
+      "test_patch_applies": false,
+      "resolved": false,
+      "test_frac": null,
+      "f2p_pass": null,
+      "f2p_total": null,
+      "tests": "n/a",
+      "apply_error": "error: patch with only garbage at /Users/non-admin/Documents/GitHub/agenti-ai-guarantees/topo-lab/runs/sympy__sympy-18087/sympy__sympy-18087.haiku.parallel--agent-opus--rep2/patch.normalized.diff:4"
+    }
+  },
+  {
+    "run": "sympy__sympy-18087.haiku.parallel--agent-opus--rep3",
+    "task": "sympy__sympy-18087",
+    "stage": 0,
+    "content": 0.0,
+    "applies": false,
+    "test_patch_applies": false,
+    "resolved": false,
+    "test_frac": null,
+    "f2p_pass": null,
+    "f2p_total": null,
+    "tests": "no workspace",
+    "excluded_gold_test_files": [],
+    "emitted": {
+      "stage": 1,
+      "content": 0.0,
+      "applies": false,
+      "test_patch_applies": false,
+      "resolved": false,
+      "test_frac": null,
+      "f2p_pass": null,
+      "f2p_total": null,
+      "tests": "n/a",
+      "apply_error": "error: patch with only garbage at /Users/non-admin/Documents/GitHub/agenti-ai-guarantees/topo-lab/runs/sympy__sympy-18087/sympy__sympy-18087.haiku.parallel--agent-opus--rep3/patch.normalized.diff:4"
     }
   },
   {
@@ -3677,6 +4327,58 @@
     }
   },
   {
+    "run": "sympy__sympy-18087.haiku.sequential--agent-haiku--rep2",
+    "task": "sympy__sympy-18087",
+    "stage": 3,
+    "content": 0.0,
+    "applies": true,
+    "test_patch_applies": true,
+    "resolved": false,
+    "test_frac": 0.0,
+    "f2p_pass": 0,
+    "f2p_total": 2,
+    "tests": "0/2",
+    "excluded_gold_test_files": [],
+    "emitted": {
+      "stage": 1,
+      "content": 0.0,
+      "applies": false,
+      "test_patch_applies": false,
+      "resolved": false,
+      "test_frac": null,
+      "f2p_pass": null,
+      "f2p_total": null,
+      "tests": "n/a",
+      "apply_error": "error: corrupt patch at /Users/non-admin/Documents/GitHub/agenti-ai-guarantees/topo-lab/runs/sympy__sympy-18087/sympy__sympy-18087.haiku.sequential--agent-haiku--rep2/patch.normalized.diff:21"
+    }
+  },
+  {
+    "run": "sympy__sympy-18087.haiku.sequential--agent-haiku--rep3",
+    "task": "sympy__sympy-18087",
+    "stage": 3,
+    "content": 0.0,
+    "applies": true,
+    "test_patch_applies": true,
+    "resolved": false,
+    "test_frac": 0.0,
+    "f2p_pass": 0,
+    "f2p_total": 2,
+    "tests": "0/2",
+    "excluded_gold_test_files": [],
+    "emitted": {
+      "stage": 1,
+      "content": 0.0,
+      "applies": false,
+      "test_patch_applies": false,
+      "resolved": false,
+      "test_frac": null,
+      "f2p_pass": null,
+      "f2p_total": null,
+      "tests": "n/a",
+      "apply_error": "error: corrupt patch at /Users/non-admin/Documents/GitHub/agenti-ai-guarantees/topo-lab/runs/sympy__sympy-18087/sympy__sympy-18087.haiku.sequential--agent-haiku--rep3/patch.normalized.diff:894"
+    }
+  },
+  {
     "run": "sympy__sympy-18087.haiku.sequential--agent-opus",
     "task": "sympy__sympy-18087",
     "stage": 3,
@@ -3700,6 +4402,58 @@
       "f2p_total": null,
       "tests": "n/a",
       "apply_error": "error: corrupt patch at line 33"
+    }
+  },
+  {
+    "run": "sympy__sympy-18087.haiku.sequential--agent-opus--rep2",
+    "task": "sympy__sympy-18087",
+    "stage": 3,
+    "content": 0.0,
+    "applies": true,
+    "test_patch_applies": true,
+    "resolved": false,
+    "test_frac": 0.0,
+    "f2p_pass": 0,
+    "f2p_total": 2,
+    "tests": "0/2",
+    "excluded_gold_test_files": [],
+    "emitted": {
+      "stage": 1,
+      "content": 0.0,
+      "applies": false,
+      "test_patch_applies": false,
+      "resolved": false,
+      "test_frac": null,
+      "f2p_pass": null,
+      "f2p_total": null,
+      "tests": "n/a",
+      "apply_error": "error: corrupt patch at /Users/non-admin/Documents/GitHub/agenti-ai-guarantees/topo-lab/runs/sympy__sympy-18087/sympy__sympy-18087.haiku.sequential--agent-opus--rep2/patch.normalized.diff:72"
+    }
+  },
+  {
+    "run": "sympy__sympy-18087.haiku.sequential--agent-opus--rep3",
+    "task": "sympy__sympy-18087",
+    "stage": 0,
+    "content": 0.0,
+    "applies": false,
+    "test_patch_applies": false,
+    "resolved": false,
+    "test_frac": null,
+    "f2p_pass": null,
+    "f2p_total": null,
+    "tests": "no workspace",
+    "excluded_gold_test_files": [],
+    "emitted": {
+      "stage": 1,
+      "content": 0.0,
+      "applies": false,
+      "test_patch_applies": false,
+      "resolved": false,
+      "test_frac": null,
+      "f2p_pass": null,
+      "f2p_total": null,
+      "tests": "n/a",
+      "apply_error": "error: patch with only garbage at /Users/non-admin/Documents/GitHub/agenti-ai-guarantees/topo-lab/runs/sympy__sympy-18087/sympy__sympy-18087.haiku.sequential--agent-opus--rep3/patch.normalized.diff:4"
     }
   },
   {
@@ -3729,6 +4483,58 @@
     }
   },
   {
+    "run": "sympy__sympy-18087.opus.overparallel--agent-haiku--rep2",
+    "task": "sympy__sympy-18087",
+    "stage": 3,
+    "content": 0.0,
+    "applies": true,
+    "test_patch_applies": true,
+    "resolved": false,
+    "test_frac": 0.0,
+    "f2p_pass": 0,
+    "f2p_total": 2,
+    "tests": "0/2",
+    "excluded_gold_test_files": [],
+    "emitted": {
+      "stage": 1,
+      "content": 0.0,
+      "applies": false,
+      "test_patch_applies": false,
+      "resolved": false,
+      "test_frac": null,
+      "f2p_pass": null,
+      "f2p_total": null,
+      "tests": "n/a",
+      "apply_error": "error: corrupt patch at /Users/non-admin/Documents/GitHub/agenti-ai-guarantees/topo-lab/runs/sympy__sympy-18087/sympy__sympy-18087.opus.overparallel--agent-haiku--rep2/patch.normalized.diff:23"
+    }
+  },
+  {
+    "run": "sympy__sympy-18087.opus.overparallel--agent-haiku--rep3",
+    "task": "sympy__sympy-18087",
+    "stage": 3,
+    "content": 0.0,
+    "applies": true,
+    "test_patch_applies": true,
+    "resolved": false,
+    "test_frac": 0.0,
+    "f2p_pass": 0,
+    "f2p_total": 2,
+    "tests": "0/2",
+    "excluded_gold_test_files": [],
+    "emitted": {
+      "stage": 1,
+      "content": 0.0,
+      "applies": false,
+      "test_patch_applies": false,
+      "resolved": false,
+      "test_frac": null,
+      "f2p_pass": null,
+      "f2p_total": null,
+      "tests": "n/a",
+      "apply_error": "error: corrupt patch at /Users/non-admin/Documents/GitHub/agenti-ai-guarantees/topo-lab/runs/sympy__sympy-18087/sympy__sympy-18087.opus.overparallel--agent-haiku--rep3/patch.normalized.diff:29"
+    }
+  },
+  {
     "run": "sympy__sympy-18087.opus.parallel--agent-haiku",
     "task": "sympy__sympy-18087",
     "stage": 3,
@@ -3755,6 +4561,58 @@
     }
   },
   {
+    "run": "sympy__sympy-18087.opus.parallel--agent-haiku--rep2",
+    "task": "sympy__sympy-18087",
+    "stage": 3,
+    "content": 0.0,
+    "applies": true,
+    "test_patch_applies": true,
+    "resolved": false,
+    "test_frac": 0.0,
+    "f2p_pass": 0,
+    "f2p_total": 2,
+    "tests": "0/2",
+    "excluded_gold_test_files": [],
+    "emitted": {
+      "stage": 1,
+      "content": 0.0,
+      "applies": false,
+      "test_patch_applies": false,
+      "resolved": false,
+      "test_frac": null,
+      "f2p_pass": null,
+      "f2p_total": null,
+      "tests": "n/a",
+      "apply_error": "error: corrupt patch at /Users/non-admin/Documents/GitHub/agenti-ai-guarantees/topo-lab/runs/sympy__sympy-18087/sympy__sympy-18087.opus.parallel--agent-haiku--rep2/patch.normalized.diff:71"
+    }
+  },
+  {
+    "run": "sympy__sympy-18087.opus.parallel--agent-haiku--rep3",
+    "task": "sympy__sympy-18087",
+    "stage": 3,
+    "content": 0.0,
+    "applies": true,
+    "test_patch_applies": true,
+    "resolved": false,
+    "test_frac": 0.0,
+    "f2p_pass": 0,
+    "f2p_total": 2,
+    "tests": "0/2",
+    "excluded_gold_test_files": [],
+    "emitted": {
+      "stage": 1,
+      "content": 0.0,
+      "applies": false,
+      "test_patch_applies": false,
+      "resolved": false,
+      "test_frac": null,
+      "f2p_pass": null,
+      "f2p_total": null,
+      "tests": "n/a",
+      "apply_error": "error: corrupt patch at /Users/non-admin/Documents/GitHub/agenti-ai-guarantees/topo-lab/runs/sympy__sympy-18087/sympy__sympy-18087.opus.parallel--agent-haiku--rep3/patch.normalized.diff:57"
+    }
+  },
+  {
     "run": "sympy__sympy-18087.opus.sequential--agent-haiku",
     "task": "sympy__sympy-18087",
     "stage": 3,
@@ -3778,6 +4636,58 @@
       "f2p_total": null,
       "tests": "n/a",
       "apply_error": "error: corrupt patch at line 17"
+    }
+  },
+  {
+    "run": "sympy__sympy-18087.opus.sequential--agent-haiku--rep2",
+    "task": "sympy__sympy-18087",
+    "stage": 0,
+    "content": 0.0,
+    "applies": false,
+    "test_patch_applies": false,
+    "resolved": false,
+    "test_frac": null,
+    "f2p_pass": null,
+    "f2p_total": null,
+    "tests": "no workspace",
+    "excluded_gold_test_files": [],
+    "emitted": {
+      "stage": 1,
+      "content": 0.0,
+      "applies": false,
+      "test_patch_applies": false,
+      "resolved": false,
+      "test_frac": null,
+      "f2p_pass": null,
+      "f2p_total": null,
+      "tests": "n/a",
+      "apply_error": "error: corrupt patch at /Users/non-admin/Documents/GitHub/agenti-ai-guarantees/topo-lab/runs/sympy__sympy-18087/sympy__sympy-18087.opus.sequential--agent-haiku--rep2/patch.normalized.diff:110"
+    }
+  },
+  {
+    "run": "sympy__sympy-18087.opus.sequential--agent-haiku--rep3",
+    "task": "sympy__sympy-18087",
+    "stage": 3,
+    "content": 0.0,
+    "applies": true,
+    "test_patch_applies": true,
+    "resolved": false,
+    "test_frac": 0.0,
+    "f2p_pass": 0,
+    "f2p_total": 2,
+    "tests": "0/2",
+    "excluded_gold_test_files": [],
+    "emitted": {
+      "stage": 1,
+      "content": 0.0,
+      "applies": false,
+      "test_patch_applies": false,
+      "resolved": false,
+      "test_frac": null,
+      "f2p_pass": null,
+      "f2p_total": null,
+      "tests": "n/a",
+      "apply_error": "error: corrupt patch at /Users/non-admin/Documents/GitHub/agenti-ai-guarantees/topo-lab/runs/sympy__sympy-18087/sympy__sympy-18087.opus.sequential--agent-haiku--rep3/patch.normalized.diff:23"
     }
   }
 ]

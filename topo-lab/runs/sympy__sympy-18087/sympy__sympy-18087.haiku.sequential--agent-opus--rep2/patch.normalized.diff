@@ -1,0 +1,71 @@
+diff --git a/sympy/simplify/fu.py b/sympy/simplify/fu.py
+--- a/sympy/simplify/fu.py
++++ b/sympy/simplify/fu.py
+@@ -497,9 +497,7 @@ def _TR56(rv, f, g, h, max, pow):
+         if not (rv.is_Pow and rv.base.func == f):
+             return rv
+ 
+-        if not rv.exp.is_Integer:
+-            return rv
+-
+-        if (rv.exp < 0) == True:
++        if not (rv.exp.is_Integer and rv.exp > 0):
+             return rv
+-        if (rv.exp > max) == True:
++
++        if (rv.exp > max) == True:
+             return rv
+         if rv.exp == 2:
+diff --git a/sympy/simplify/tests/test_fu.py b/sympy/simplify/tests/test_fu.py
+--- a/sympy/simplify/tests/test_fu.py
++++ b/sympy/simplify/tests/test_fu.py
+@@ -1,3 +1,4 @@
++from sympy.core.symbol import Symbol
+ from sympy.simplify.fu import (
+     L, TR1, TR10, TR10i, TR11, TR12, TR12i, TR13, TR14, TR15, TR16,
+     TR22, TR2, TR2i, TR3, TR5, TR6, TR7, TR8, TR9, TRmorrie, _TR56 as T,
+@@ -21,6 +22,11 @@ def test__TR56():
+     assert T(sin(x)**6, sin, cos, h, 6, True) == sin(x)**6
+     assert T(sin(x)**8, sin, cos, h, 10, True) == (1 - cos(x)**2)**4
+ 
++    # issue 18087: non-integer exponents must not be transformed
++    assert T(sqrt(sin(x)**2), sin, cos, h, 4, False) == sqrt(sin(x)**2)
++    # negative integer exponents are also left alone
++    assert T(sin(x)**(-2), sin, cos, h, 4, False) == sin(x)**(-2)
++
+ 
+ def test_TR5():
+     assert TR5(sin(x)**2) == -cos(x)**2 + 1
+diff --git a/sympy/simplify/tests/test_trigsimp.py b/sympy/simplify/tests/test_trigsimp.py
+--- a/sympy/simplify/tests/test_trigsimp.py
++++ b/sympy/simplify/tests/test_trigsimp.py
+@@ -1,7 +1,7 @@
+ from sympy import (
+     symbols, sin, simplify, cos, trigsimp, rad, tan, exptrigsimp,sinh,
+     cosh, diff, cot, Subs, exp, tanh, exp, S, integrate, I,Matrix,
+-    Symbol, coth, pi, log, count_ops, sqrt, E, expand, Piecewise , Rational
++    Symbol, coth, pi, log, count_ops, sqrt, E, expand, Piecewise, Rational, Abs
+     )
+
+ from sympy.core.compatibility import long
+@@ -1,3 +1,4 @@
++
+ from sympy.utilities.pytest import XFAIL
+ 
+ from sympy.abc import x, y
+@@ -10,6 +11,16 @@
+ from sympy.abc import x, y
+ 
+ 
++def test_issue_18087():
++    # trigsimp must not simplify cos(x) + sqrt(sin(x)**2) as if it were
++    # cos(x) + sin(x) for general complex x since sqrt(sin(x)**2) is
++    # Abs(sin(x)), not sin(x).
++    x = Symbol('x')
++    eq = cos(x) + sqrt(sin(x)**2)
++    assert trigsimp(eq) != cos(x) + sin(x)
++    assert trigsimp(sqrt(sin(x)**2)) != sin(x)
++
++
+ def test_trigsimp1():
+     x, y = symbols('x,y')

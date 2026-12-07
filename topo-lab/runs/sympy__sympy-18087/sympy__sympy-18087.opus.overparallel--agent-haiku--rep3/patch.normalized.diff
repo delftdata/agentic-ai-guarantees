@@ -1,0 +1,145 @@
+--- a/sympy/core/power.py
++++ b/sympy/core/power.py
+@@ -247,7 +247,25 @@ class Pow(Expr):
+ 
+             # a^b^c = a^(b*c)  (combining powers)
+             if isinstance(b, Pow):
+                 b_base, b_exp = b.args
+                 b_new_exp = b_exp * e
++                # When combining nested exponents (a**b)**c -> a**(b*c),
++                # we need to be careful. For example, (a**n)**(1/n) should not
++                # simplify to 'a' unless 'a' is known to be real,
++                # to avoid incorrect simplifications for complex numbers.
++                if (b_exp.is_Rational and e.is_Rational and
++                        not (b_exp.is_integer and e.is_integer)):
++                    # At least one exponent is non-integer
++                    combined = b_exp * e
++                    # If combined is an integer but input exponents weren't,
++                    # we're doing a root extraction, so check the base
++                    if combined.is_integer and b_base.is_real is False:
++                        # Base is not known to be real,
++                        # keep nested form for safety with complex numbers
++                        return b**e
+                 return b_base**(b_new_exp)
+ 
+             # a**(b/c) = (a**b)**(1/c)
+
+--- a/sympy/simplify/tests/test_trigsimp.py
++++ b/sympy/simplify/tests/test_trigsimp.py
+@@ -579,3 +579,117 @@ def test_trigsimp_groebner():
+     assert trigsimp(expr, method='groebner') == sqrt(2)*sin(x)
+     expr = (1 + cos(2*x))/2
+     assert trigsimp(expr, method='groebner') == cos(x)**2
++
++
++def test_trigsimp_sqrt_sin_squared():
++    """Test that sqrt(sin(x)**2) is not incorrectly simplified for general x.
++    
++    This is a regression test for issue where trigsimp incorrectly simplified
++    cos(x) + sqrt(sin(x)**2) as cos(x) + sin(x) for general complex x, when it
++    should not make that simplification.
++    
++    For general (possibly complex) x, sqrt(sin(x)**2) should equal Abs(sin(x)),
++    not sin(x). It should only simplify to sin(x) if x is known to be real
++    and sin(x) is non-negative.
++    """
++    from sympy import cos, sin, sqrt, trigsimp, Abs, symbols
++    
++    # Test for general (complex) x
++    x = symbols('x')
++    
++    # The main issue: sqrt(sin(x)**2) should not simplify to sin(x) for general x
++    expr = sqrt(sin(x)**2)
++    result = trigsimp(expr)
++    # Result should NOT be just sin(x)
++    assert result != sin(x), \
++        f"trigsimp(sqrt(sin(x)**2)) should not equal sin(x), got {result}"
++    
++    # The complex expression that was failing
++    expr_complex = cos(x) + sqrt(sin(x)**2)
++    result_complex = trigsimp(expr_complex)
++    # Should NOT simplify to cos(x) + sin(x)
++    assert result_complex != cos(x) + sin(x), \
++        f"trigsimp(cos(x) + sqrt(sin(x)**2)) should not equal cos(x) + sin(x) for general x, got {result_complex}"
++    
++    # Test for real x - should simplify appropriately
++    x_real = symbols('x', real=True)
++    
++    expr_real = sqrt(sin(x_real)**2)
++    result_real = trigsimp(expr_real)
++    # For real x, sqrt(sin(x)**2) = Abs(sin(x))
++    # This may simplify further depending on the range of x
++    assert result_real != sqrt(sin(x_real)**2), \
++        f"trigsimp should simplify sqrt(sin(x)**2) for real x, got {result_real}"
++    
++    expr_complex_real = cos(x_real) + sqrt(sin(x_real)**2)
++    result_complex_real = trigsimp(expr_complex_real)
++    # For real x, this can simplify
++    # It should at least be different from the unsimplified form
++    # (This test is just to ensure it doesn't crash)
++
++
++def test_trigsimp_sqrt_power_cases():
++    """Test various sqrt(f**n) cases to ensure proper handling."""
++    from sympy import sin, cos, sqrt, trigsimp, symbols, Abs
++    
++    x = symbols('x')
++    x_real = symbols('x', real=True)
++    x_pos = symbols('x', positive=True)
++    
++    # Case 1: sqrt(sin(x)**2) for general x should not become sin(x)
++    expr1 = sqrt(sin(x)**2)
++    result1 = trigsimp(expr1)
++    assert result1 != sin(x)
++    
++    # Case 2: sqrt(sin(x)**4) for general x  
++    expr2 = sqrt(sin(x)**4)
++    result2 = trigsimp(expr2)
++    # For general x, sqrt(sin(x)**4) = Abs(sin(x)**2) = sin(x)**2 
++    # (since squares are non-negative)
++    
++    # Case 3: For positive x, things can simplify more
++    expr3 = sqrt(sin(x_pos)**2)
++    result3 = trigsimp(expr3)
++    # For positive x, sin(x)**2 >= 0, so sqrt(sin(x)**2) = Abs(sin(x))
++    # but can be further simplified
++    
++    # Case 4: Nested in expressions
++    expr4 = sin(x) + sqrt(sin(x)**2)
++    result4 = trigsimp(expr4)
++    assert result4 != 2*sin(x)
++    
++    # Case 5: With cos as well
++    expr5 = cos(x)**2 + sqrt(sin(x)**2)
++    result5 = trigsimp(expr5)
++    assert result5 != cos(x)**2 + sin(x)
++
++
++def test_trigsimp_power_reduction_still_works():
++    """Ensure that power reduction rules (TR5, TR6) still work after the fix."""
++    from sympy import sin, cos, symbols, trigsimp, Rational
++    from sympy.simplify.fu import TR5, TR6
++    
++    x = symbols('x')
++    
++    # TR6: power reduction for even powers of sin/cos
++    # sin(x)**2 should reduce to (1 - cos(2*x))/2
++    expr1 = sin(x)**2
++    result1 = TR6(expr1)
++    expected1 = (1 - cos(2*x))/2
++    assert result1 == expected1, \
++        f"TR6(sin(x)**2) should give (1-cos(2*x))/2, got {result1}"
++    
++    # sin(x)**4 should also reduce properly
++    expr2 = sin(x)**4
++    result2 = TR6(expr2)
++    # sin(x)**4 = ((1 - cos(2*x))/2)**2 = (3 - 4*cos(2*x) + cos(4*x))/8
++    expected2 = (3 - 4*cos(2*x) + cos(4*x))/8
++    assert result2 == expected2, \
++        f"TR6(sin(x)**4) should give {expected2}, got {result2}"
++    
++    # Trigsimp should still use these rules
++    expr3 = sin(x)**2 + cos(x)**2
++    result3 = trigsimp(expr3)
++    assert result3 == 1, \
++        f"trigsimp(sin(x)**2 + cos(x)**2) should equal 1, got {result3}"

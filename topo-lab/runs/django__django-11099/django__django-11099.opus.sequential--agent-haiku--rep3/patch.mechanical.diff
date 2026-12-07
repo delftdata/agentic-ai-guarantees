@@ -1,0 +1,53 @@
+diff --git a/django/contrib/auth/validators.py b/django/contrib/auth/validators.py
+index b4878cfd45..789bcf7046 100644
+--- a/django/contrib/auth/validators.py
++++ b/django/contrib/auth/validators.py
+@@ -1,25 +1,31 @@
+ import re
++import unicodedata
+ 
+-from django.core import validators
+-from django.utils.deconstruct import deconstructible
+-from django.utils.translation import gettext_lazy as _
++from django.core.exceptions import ValidationError
++from django.utils.translation import gettext as _
+ 
+ 
+-@deconstructible
+-class ASCIIUsernameValidator(validators.RegexValidator):
+-    regex = r'^[\w.@+-]+$'
+-    message = _(
+-        'Enter a valid username. This value may contain only English letters, '
+-        'numbers, and @/./+/-/_ characters.'
+-    )
++class ASCIIUsernameValidator:
++    """
++    Validate that the string contains only ASCII letters, numbers and @/./+/-/_.
++    """
++    regex = r'\A[\w.@+-]+\Z'
++    message = _('Enter a valid username. This value may contain only ASCII letters, numbers, and @/./+/-/_ characters.')
+     flags = re.ASCII
+ 
++    def __call__(self, value):
++        if not re.match(self.regex, value, self.flags):
++            raise ValidationError(self.message, code='invalid')
+ 
+-@deconstructible
+-class UnicodeUsernameValidator(validators.RegexValidator):
+-    regex = r'^[\w.@+-]+$'
+-    message = _(
+-        'Enter a valid username. This value may contain only letters, '
+-        'numbers, and @/./+/-/_ characters.'
+-    )
++
++class UnicodeUsernameValidator:
++    """
++    Validate that the string contains only Unicode letters, numbers and @/./+/-/_.
++    """
++    regex = r'\A[\w.@+-]+\Z'
++    message = _('Enter a valid username. This value may contain only letters, numbers, and @/./+/-/_ characters.')
+     flags = 0
++
++    def __call__(self, value):
++        if not re.match(self.regex, value, self.flags):
++            raise ValidationError(self.message, code='invalid')
