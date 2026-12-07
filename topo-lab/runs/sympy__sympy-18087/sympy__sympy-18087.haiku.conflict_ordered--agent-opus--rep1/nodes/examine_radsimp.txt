@@ -1,0 +1,33 @@
+The radsimp.py file is **not** the source of the issue with `sqrt(sin(x)**2)`.
+
+## Analysis
+
+The reported problem is that `trigsimp(cos(x) + sqrt(sin(x)**2))` incorrectly simplifies to `cos(x) + sin(x)` for general complex `x`. The correct behavior would require `sqrt(sin(x)**2)` to simplify to `Abs(sin(x))` (not `sin(x)`), since for complex `x`, `sqrt(z**2) != z` in general (it equals `z` only when the real part conditions hold, e.g., when `sin(x)` is real/non-negative).
+
+### Why radsimp.py is not responsible
+
+Looking through `radsimp.py`, the functions here deal with **rationalizing denominators** and **collecting radical terms**:
+
+- `radsimp()` — removes square roots from denominators (e.g., `1/(2+sqrt(2))`).
+- `collect_sqrt()` / `collect_const()` — group terms with common square-root factors.
+- `rad_rationalize()`, `split_surds()`, `_split_gcd()` — helper routines for surd manipulation of **numeric** radicals.
+- `fraction()`, `numer()`, `denom()` — numerator/denominator splitting.
+
+None of these functions perform the transformation `sqrt(f**2) -> f`. The `ispow2` helper only *detects* half-powers for the purpose of rationalization; it does not rewrite `sqrt(something**2)` by dropping the square. The collection logic in `handle()` stores `i.base` for `sqrt` terms only to organize collection of radicals in a denominator, not to cancel a square under a square root.
+
+Importantly, `collect_sqrt` and `split_surds` explicitly restrict themselves to **numeric** radicals (checks like `m.is_number`, `x[1].is_Pow` on numeric surds, squares being "positive rationals"). `sqrt(sin(x)**2)` has a symbolic, non-numeric base, so these routines would not touch it.
+
+### Where the real issue lives
+
+The incorrect `sqrt(sin(x)**2) -> sin(x)` simplification comes from the **power/sqrt simplification path**, not radsimp. The relevant candidates are:
+
+1. **`sympy/functions/elementary/miscellaneous.py`** — the `sqrt`/`Pow` handling, or
+2. **`sympy/core/power.py`** — `Pow` auto-evaluation, where `(x**2)**(1/2)` is simplified. This is governed by assumptions: for a real symbol it correctly gives `Abs`, but for a general (complex) symbol the simplification `(z**2)**(1/2) -> z` should *not* occur.
+
+The telltale clue in the bug report — "it gets this right if x is real" — points directly to assumption-dependent `Pow` evaluation logic (`power.py`'s `_eval_power` / the `Pow.__new__` auto-simplification of nested powers), where the condition that allows pulling the exponent out (`(b**e1)**e2 == b**(e1*e2)`) is being applied too liberally for the complex case.
+
+### Conclusion
+
+Radical simplification in `radsimp.py` is **not** the source of this bug. The fix should be sought in the `Pow` evaluation logic (`sympy/core/power.py`) and/or the `powsimp`/`powdenest` routines that govern when `(base**2)**(1/2)` collapses to `base` versus `Abs(base)`, specifically tightening the assumption checks so the simplification only applies when `base` is known to be non-negative (or real with appropriate sign), yielding `Abs(sin(x))` for the general complex case.
+
+No changes to `radsimp.py` are warranted for this issue.

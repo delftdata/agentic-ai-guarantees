@@ -1,0 +1,147 @@
+# Analysis of Media Merging Issue with 3+ Objects
+
+## Root Cause Summary
+
+The problem stems from how the `Media.merge()` algorithm processes sequential pairwise merges without considering the full context of all ordering constraints. When combining 3+ Media objects, intermediate merge results create implicit ordering constraints that conflict with later Media objects' explicit requirements.
+
+## Detailed Analysis
+
+### 1. The Sequential Merging Problem
+
+**Current Approach:**
+```
+Media1 + Media2 + Media3 = ((Media1 + Media2) + Media3)
+```
+
+Each `+` operation performs a pairwise merge via the `merge()` static method. This is left-associative and processes constraints from previous merges before considering new ones.
+
+**Example Trace:**
+
+```
+Step 0 - Initial media objects:
+- ColorPicker: ['color-picker.js']
+- SimpleTextWidget: ['text-editor.js']
+- FancyTextWidget: ['text-editor.js', 'text-editor-extras.js', 'color-picker.js']
+
+Step 1 - ColorPicker + SimpleTextWidget
+Input: list_1=['color-picker.js'], list_2=['text-editor.js']
+- combined_list = ['color-picker.js']
+- last_insert_index = 1
+- Process list_2 in reverse: 'text-editor.js'
+  - Not found in combined_list
+  - Insert at position 1
+- Result: ['color-picker.js', 'text-editor.js']
+- IMPLICIT CONSTRAINT CREATED: color-picker.js must precede text-editor.js
+
+Step 2 - Result + FancyTextWidget
+Input: list_1=['color-picker.js', 'text-editor.js']
+       list_2=['text-editor.js', 'text-editor-extras.js', 'color-picker.js']
+- combined_list = ['color-picker.js', 'text-editor.js']
+- last_insert_index = 2
+- Process list_2 in reverse:
+  
+  a) 'color-picker.js' (index 0)
+     - Found at index 0
+     - 0 > 2? NO
+     - last_insert_index = 0
+  
+  b) 'text-editor-extras.js'
+     - Not found
+     - Insert at last_insert_index = 0
+     - combined_list = ['text-editor-extras.js', 'color-picker.js', 'text-editor.js']
+  
+  c) 'text-editor.js' (now at index 2)
+     - Found at index 2
+     - 2 > 0? YES → BUT WAIT... this check passes without warning!
+     - last_insert_index = 2
+
+Result: ['text-editor-extras.js', 'color-picker.js', 'text-editor.js']
+WARNING: False positive about text-editor.js and text-editor-extras.js
+```
+
+### 2. The Algorithm's Fundamental Flaw
+
+The `merge()` method has a critical limitation:
+
+**Problem Area in Current Algorithm:**
+
+```python
+for path in reversed(list_2):
+    try:
+        index = combined_list.index(path)
+    except ValueError:
+        # Path doesn't exist - insert it
+        combined_list.insert(last_insert_index, path)
+    else:
+        # Path exists - check for conflict
+        if index > last_insert_index:
+            warnings.warn(...)
+        last_insert_index = index
+```
+
+**Why It Fails:**
+
+1. **Reverse Processing Loses Context**: Processing `list_2` in reverse means later items in `list_2` are processed first. This causes items inserted from earlier iterations to appear "out of order" relative to items processed later.
+
+2. **last_insert_index Tracking Is Insufficient**: The algorithm tracks only a single insertion point, but cannot detect when previously-inserted items violate the ordering requirements of items processed later.
+
+3. **Implicit vs. Explicit Constraints**: The algorithm treats the intermediate merge result's ordering as if it were explicitly required, but it's actually just a byproduct of the first merge operation.
+
+### 3. Example of the False Conflict Detection
+
+When processing Step 2, the algorithm processes `list_2` in reverse:
+- It first processes `'color-picker.js'` and updates `last_insert_index = 0`
+- Then it processes `'text-editor-extras.js'` and inserts it at position 0
+- Then it processes `'text-editor.js'` and finds it at index 2
+
+At this point, the algorithm checks if `2 > 0` (the last_insert_index from the previous iteration), which is true. However, this doesn't represent a genuine conflict because:
+- `'text-editor.js'` and `'text-editor-extras.js'` are items from `list_2` itself
+- They were listed in that order in `list_2`, indicating `text-editor.js` should come first
+- The apparent conflict is only because we inserted `text-editor-extras.js` before them
+
+### 4. Why Intermediate Constraints Become Problematic
+
+**The Chain Reaction:**
+
+1. First merge (ColorPicker + SimpleTextWidget) creates: `['color-picker.js', 'text-editor.js']`
+   - This establishes a hidden "color-picker must precede text-editor" constraint
+
+2. Second merge tries to merge `['color-picker.js', 'text-editor.js']` with `['text-editor.js', 'text-editor-extras.js', 'color-picker.js']`
+   - FancyTextWidget has explicit ordering: text-editor → text-editor-extras → color-picker
+   - But the intermediate result has: color-picker → text-editor
+   - These conflict!
+
+3. The algorithm cannot resolve this because it:
+   - Doesn't understand that the first ordering was accidental
+   - Doesn't perform topological sorting on all constraints
+   - Processes items individually without understanding dependency relationships
+
+### 5. What The Correct Output Should Be
+
+The correct merge should recognize:
+- `text-editor.js` must come before `text-editor-extras.js` (explicit from FancyTextWidget)
+- `color-picker.js` can appear independently
+- All three files are needed
+- Optimal order: `['text-editor.js', 'text-editor-extras.js', 'color-picker.js']`
+
+This is achievable if the algorithm considers all constraints together instead of sequentially.
+
+## The Core Issue
+
+**The merge algorithm conflates two different things:**
+
+1. **Ordering Constraints**: Which files must come before others (explicit requirements)
+2. **Merge History**: The side effects of previous merge operations
+
+It treats both as equivalent "ordering requirements" and fails when they conflict. For 3+ object merges, the history of intermediate merges creates spurious constraints that interfere with subsequent merges.
+
+## Solution Direction
+
+A proper fix would need to:
+
+1. **Track dependencies explicitly**: Record why each file is ordered a certain way (explicit requirement vs. side effect)
+2. **Use constraint resolution**: Instead of sequential pairwise merging, collect all constraints and resolve them together
+3. **Distinguish true conflicts**: Only warn when two constraints genuinely contradict each other (e.g., A must precede B AND B must precede A)
+4. **Apply topological sorting**: Use a DAG (Directed Acyclic Graph) of dependencies to produce a valid ordering
+
+This would prevent false positives and handle arbitrary numbers of Media objects being merged.

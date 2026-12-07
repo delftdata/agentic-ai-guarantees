@@ -1,0 +1,16 @@
+diff --git a/sympy/simplify/fu.py b/sympy/simplify/fu.py
+index 612bc0bb69..4c8e1c5775 100644
+--- a/sympy/simplify/fu.py
++++ b/sympy/simplify/fu.py
+@@ -503,6 +503,11 @@ def _f(rv):
+         if not rv.exp.is_real:
+             return rv
+ 
++        # Only apply transformations for positive integer exponents to preserve
++        # absolute value semantics for fractional/complex arguments (e.g., sqrt(sin(x)**2))
++        if not (rv.exp.is_integer and rv.exp.is_positive):
++            return rv
++
+         if (rv.exp < 0) == True:
+             return rv
+         if (rv.exp > max) == True:

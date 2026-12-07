@@ -1,0 +1,127 @@
+diff --git a/django/forms/widgets.py b/django/forms/widgets.py
+index 02aa32b207..f0dd53924a 100644
+--- a/django/forms/widgets.py
++++ b/django/forms/widgets.py
+@@ -118,36 +118,101 @@ class Media:
+     def merge(list_1, list_2):
+         """
+         Merge two lists while trying to keep the relative order of the elements.
+-        Warn if the lists have the same two elements in a different relative
+-        order.
++        Warn if the lists have the same two elements in a different relative order.
+ 
+         For static assets it can be important to have them included in the DOM
+         in a certain order. In JavaScript you may not be able to reference a
+         global or in CSS you might want to override a style.
+         """
+-        # Start with a copy of list_1.
+-        combined_list = list(list_1)
+-        last_insert_index = len(list_1)
+-        # Walk list_2 in reverse, inserting each element into combined_list if
+-        # it doesn't already exist.
+-        for path in reversed(list_2):
+-            try:
+-                # Does path already exist in the list?
+-                index = combined_list.index(path)
+-            except ValueError:
+-                # Add path to combined_list since it doesn't exist.
+-                combined_list.insert(last_insert_index, path)
+-            else:
+-                if index > last_insert_index:
++        # Collect all items from both lists
++        all_items = []
++        item_positions_in_list_1 = {}
++        item_positions_in_list_2 = {}
++        
++        for i, item in enumerate(list_1):
++            if item not in item_positions_in_list_1:
++                item_positions_in_list_1[item] = i
++                all_items.append(item)
++        
++        for i, item in enumerate(list_2):
++            if item not in item_positions_in_list_2:
++                item_positions_in_list_2[item] = i
++                if item not in item_positions_in_list_1:
++                    all_items.append(item)
++        
++        # Build a constraint graph: item -> set of items that must come after it
++        # (i.e., item must appear before them)
++        constraints = {item: set() for item in all_items}
++        
++        # Extract constraints from list_1: earlier items must come before later items
++        for i in range(len(list_1)):
++            for j in range(i + 1, len(list_1)):
++                constraints[list_1[i]].add(list_1[j])
++        
++        # Extract constraints from list_2: earlier items must come before later items
++        for i in range(len(list_2)):
++            for j in range(i + 1, len(list_2)):
++                constraints[list_2[i]].add(list_2[j])
++        
++        # Check for genuine conflicts (circular dependencies)
++        # A genuine conflict is when we have A->B and B->A constraints
++        for item in all_items:
++            for dependent in constraints[item]:
++                if item in constraints.get(dependent, set()):
++                    # We have a circular dependency: item -> dependent and dependent -> item
++                    # This represents a genuine conflict
+                     warnings.warn(
+                         'Detected duplicate Media files in an opposite order:\n'
+-                        '%s\n%s' % (combined_list[last_insert_index], combined_list[index]),
++                        '%s\n%s' % (item, dependent),
+                         MediaOrderConflictWarning,
+                     )
+-                # path already exists in the list. Update last_insert_index so
+-                # that the following elements are inserted in front of this one.
+-                last_insert_index = index
+-        return combined_list
++        
++        # Perform topological sort
++        result = Media.topological_sort(all_items, constraints)
++        return result
++
++    @staticmethod
++    def topological_sort(items, constraints):
++        """
++        Sort items according to constraints using Kahn's algorithm.
++        
++        Args:
++            items: list of all items to sort
++            constraints: dict mapping item -> set of items that must come after it
++        
++        Returns:
++            Sorted list respecting all constraints
++        """
++        # Calculate in-degree for each item (how many items must come before it)
++        in_degree = {item: 0 for item in items}
++        
++        for item in items:
++            for dependent in constraints.get(item, set()):
++                in_degree[dependent] += 1
++        
++        # Start with items that have no prerequisites
++        queue = [item for item in items if in_degree[item] == 0]
++        result = []
++        
++        while queue:
++            # Process items in order they appear in the input lists
++            # This preserves the relative order when there are no constraints between items
++            queue.sort(key=lambda x: items.index(x))
++            current = queue.pop(0)
++            result.append(current)
++            
++            # Process items that depend on the current item
++            for dependent in constraints.get(current, set()):
++                in_degree[dependent] -= 1
++                if in_degree[dependent] == 0:
++                    queue.append(dependent)
++        
++        # If not all items were processed, there's a cycle (shouldn't happen if warnings worked)
++        if len(result) != len(items):
++            # Fall back to returning items in input order
++            return items
++        
++        return result
+ 
+     def __add__(self, other):
+         combined = Media()

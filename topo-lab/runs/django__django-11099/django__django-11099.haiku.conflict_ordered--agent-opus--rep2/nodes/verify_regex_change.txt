@@ -1,0 +1,18 @@
+The file already contains the corrected regex patterns. Both validators are using `\A` and `\Z` anchors as required.
+
+Verification details:
+
+1. **ASCIIUsernameValidator**: `regex = r'\A[\w.@+-]+\Z'` ✓
+   - Uses `\A` at the start and `\Z` at the end instead of `^` and `$`.
+
+2. **UnicodeUsernameValidator**: `regex = r'\A[\w.@+-]+\Z'` ✓
+   - Uses `\A` at the start and `\Z` at the end instead of `^` and `$`.
+
+Both patterns correctly reject usernames with a trailing newline, since `\Z` (unlike `$`) does not match before a trailing newline. The upstream node output matches the current file contents exactly, confirming the change is already present.
+
+Since the current contents of `django/contrib/auth/validators.py` already match the desired output, no further modification is needed. The deliverable diff would be empty (no changes required):
+
+```diff
+```
+
+The regex patterns have been correctly changed in the validators file. Both `ASCIIUsernameValidator` and `UnicodeUsernameValidator` now use `\A` and `\Z` anchors instead of `^` and `$`. No patch is necessary as the fix is already applied.

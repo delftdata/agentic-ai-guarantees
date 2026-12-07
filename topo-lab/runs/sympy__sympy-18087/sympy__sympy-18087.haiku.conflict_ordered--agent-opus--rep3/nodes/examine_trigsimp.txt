@@ -1,0 +1,48 @@
+The incorrect simplification comes from the `_futrig` transformation tree, specifically from the `TR6` and `TR5`/`TR16` transforms (the sin-pow/cos-pow reduction transforms) in `sympy/simplify/fu.py`.
+
+When simplifying `cos(x) + sqrt(sin(x)**2)`, the expression `sqrt(sin(x)**2)` is `(sin(x)**2)**(1/2)`. The transforms in `fu.py` (particularly `_TR56`, which backs both `TR5` and `TR6`) rewrite `sin(x)**2` as `1 - cos(x)**2` and vice versa. The helper `_TR56` has a guard that only avoids rewriting when the exponent is a symbolic/negative power, but it does allow fractional/rational exponents — so `(sin(x)**2)**(1/2)` can get manipulated. More fundamentally, the manipulations here implicitly assume `sqrt(sin(x)**2) == sin(x)`, which is only true when `sin(x)` is real/nonnegative, not for general complex `x`.
+
+The root cause is that these power-reducing transforms treat `(sin(x)**2)**Rational` as if the half-power simplifies to the base function, dropping the needed `Abs`/sign branch. `sqrt(z**2)` only equals `z` when `z >= 0`; for general complex `x`, `sqrt(sin(x)**2) != sin(x)`.
+
+The fix should be in `_TR56` (in `sympy/simplify/fu.py`), which is called by `TR5` and `TR6`. Its inner `f(rv)` function checks the exponent of `sin`/`cos` bases: it currently rejects the rewrite only for non-integer, non-positive, or symbolic exponents in a limited way. It needs an additional guard so that it does not perform the rewrite when the exponent is not an even integer (i.e., only rewrite `sin(x)**2`, `sin(x)**4`, etc. where the base-squared identity is validly applied), rather than allowing half-integer/rational exponents such as the `1/2` that arises from `sqrt`. Concretely, the condition that currently allows rational exponents like `rv.exp` being handled should require `(rv.exp/2).is_integer` to be True before applying the `1 - g(x)**2`-style substitution, otherwise return `rv` unchanged.
+
+In short:
+- Main entry: `trigsimp` → default method `'matching'` → `futrig` → `_futrig`.
+- Offending step: the `TR5`/`TR6` (and `TR16`) transforms within `_futrig`'s tree, implemented via `_TR56` in `sympy/simplify/fu.py`.
+- Reason: `_TR56` applies the `sin**2 = 1 - cos**2` identity to a base raised to a non-even (e.g. `1/2`) power, effectively assuming `sqrt(sin(x)**2) = sin(x)`, which is invalid for general complex `x`.
+
+Below is the fix (in `sympy/simplify/fu.py`), guarding `_TR56` to only act when the exponent is an even integer:
+
+```diff
+--- a/sympy/simplify/fu.py
++++ b/sympy/simplify/fu.py
+@@ def _TR56(rv, f, g, h, max, pow):
+         if not (rv.is_Pow and rv.base.func == f):
+             return rv
+ 
+-        if (rv.exp < 0) == True:
++        if not rv.exp.is_real:
++            return rv
++
++        if (rv.exp < 0) == True:
+             return rv
+         if (rv.exp > max) == True:
+             return rv
+         if rv.exp == 2:
+             return h(g(rv.base.args[0])**2)
+         else:
+             if rv.exp == 4:
+                 e = 2
+             elif not pow:
++                if not rv.exp.is_Integer:
++                    return rv
+                 e = rv.exp//2
+             else:
+                 p = perfect_power(rv.exp)
+                 if not p:
+                     return rv
+                 e = rv.exp//2
+             return h(g(rv.base.args[0])**2)**e
+```
+
+This prevents rewriting `(sin(x)**2)**(1/2)` (and other non-integer-power cases) and thus stops the incorrect `sqrt(sin(x)**2) -> sin(x)` simplification for general complex `x`, while still simplifying real-exponent even powers correctly.

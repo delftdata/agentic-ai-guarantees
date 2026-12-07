@@ -1,0 +1,162 @@
+diff --git a/django/forms/widgets.py b/django/forms/widgets.py
+index 02aa32b207..6f61e3dd0b 100644
+--- a/django/forms/widgets.py
++++ b/django/forms/widgets.py
+@@ -59,22 +59,30 @@ class Media:
+ 
+     @property
+     def _css(self):
+-        css = self._css_lists[0]
+-        # filter(None, ...) avoids calling merge with empty dicts.
+-        for obj in filter(None, self._css_lists[1:]):
+-            css = {
+-                medium: self.merge(css.get(medium, []), obj.get(medium, []))
+-                for medium in css.keys() | obj.keys()
+-            }
+-        return css
++        # Collect all non-empty CSS dicts
++        css_dicts = [c for c in self._css_lists if c]
++        if not css_dicts:
++            return {}
++        
++        # Determine all media types
++        all_media = set()
++        for css_dict in css_dicts:
++            all_media.update(css_dict.keys())
++        
++        # For each medium, merge all lists simultaneously
++        result = {}
++        for medium in all_media:
++            lists = [css_dict.get(medium, []) for css_dict in css_dicts]
++            result[medium] = self.merge_all(lists)
++        return result
+ 
+     @property
+     def _js(self):
+-        js = self._js_lists[0]
+-        # filter(None, ...) avoids calling merge() with empty lists.
+-        for obj in filter(None, self._js_lists[1:]):
+-            js = self.merge(js, obj)
+-        return js
++        # Collect all non-empty JS lists
++        js_lists = [js for js in self._js_lists if js]
++        if not js_lists:
++            return []
++        return self.merge_all(js_lists)
+ 
+     def render(self):
+         return mark_safe('\n'.join(chain.from_iterable(getattr(self, 'render_' + name)() for name in MEDIA_TYPES)))
+@@ -115,39 +123,86 @@ class Media:
+         raise KeyError('Unknown media type "%s"' % name)
+ 
+     @staticmethod
+-    def merge(list_1, list_2):
++    def merge_all(lists):
+         """
+-        Merge two lists while trying to keep the relative order of the elements.
+-        Warn if the lists have the same two elements in a different relative
+-        order.
++        Merge a list of lists while respecting all ordering constraints.
++        Uses a topological-sort approach to find a valid ordering that satisfies
++        all precedence constraints from the input lists.
++        
++        Warns only on genuine conflicts (cycles in the constraint graph).
+ 
+         For static assets it can be important to have them included in the DOM
+         in a certain order. In JavaScript you may not be able to reference a
+         global or in CSS you might want to override a style.
+         """
+-        # Start with a copy of list_1.
+-        combined_list = list(list_1)
+-        last_insert_index = len(list_1)
+-        # Walk list_2 in reverse, inserting each element into combined_list if
+-        # it doesn't already exist.
+-        for path in reversed(list_2):
+-            try:
+-                # Does path already exist in the list?
+-                index = combined_list.index(path)
+-            except ValueError:
+-                # Add path to combined_list since it doesn't exist.
+-                combined_list.insert(last_insert_index, path)
+-            else:
+-                if index > last_insert_index:
+-                    warnings.warn(
+-                        'Detected duplicate Media files in an opposite order:\n'
+-                        '%s\n%s' % (combined_list[last_insert_index], combined_list[index]),
+-                        MediaOrderConflictWarning,
+-                    )
+-                # path already exists in the list. Update last_insert_index so
+-                # that the following elements are inserted in front of this one.
+-                last_insert_index = index
+-        return combined_list
++        # Flatten all items and track positions
++        all_items = []
++        item_positions = {}  # item -> list of (list_index, position_in_list)
++        
++        for list_index, lst in enumerate(lists):
++            for position, item in enumerate(lst):
++                if item not in item_positions:
++                    item_positions[item] = []
++                    all_items.append(item)
++                item_positions[item].append((list_index, position))
++        
++        if not all_items:
++            return []
++        
++        # Build a directed graph of constraints
++        # Edge from A to B means A must come before B
++        graph = {item: set() for item in all_items}
++        in_degree = {item: 0 for item in all_items}
++        
++        # For each input list, add edges between consecutive elements
++        for lst in lists:
++            for i in range(len(lst) - 1):
++                current = lst[i]
++                next_item = lst[i + 1]
++                if next_item not in graph[current]:
++                    graph[current].add(next_item)
++                    in_degree[next_item] += 1
++        
++        # Topological sort using Kahn's algorithm
++        queue = [item for item in all_items if in_degree[item] == 0]
++        result = []
++        
++        while queue:
++            # Process items in a stable order (by first appearance)
++            queue.sort(key=lambda x: all_items.index(x))
++            current = queue.pop(0)
++            result.append(current)
++            
++            for neighbor in graph[current]:
++                in_degree[neighbor] -= 1
++                if in_degree[neighbor] == 0:
++                    queue.append(neighbor)
++        
++        # Check for cycles (genuine conflicts)
++        if len(result) != len(all_items):
++            # There's a cycle - detect and warn about it
++            remaining = [item for item in all_items if item not in result]
++            if remaining:
++                # Find conflicting items in the cycle
++                # Report the first pair of items with conflicting constraints
++                for item1 in remaining:
++                    for item2 in graph[item1]:
++                        if item2 in remaining:
++                            warnings.warn(
++                                'Detected duplicate Media files in an opposite order:\n'
++                                '%s\n%s' % (item1, item2),
++                                MediaOrderConflictWarning,
++                            )
++                            break
++                    else:
++                        continue
++                    break
++            
++            # Return the partial result plus remaining items
++            # This ensures all items are in the output
++            result.extend(remaining)
++        
++        return result
+ 
+     def __add__(self, other):
+         combined = Media()

@@ -1,0 +1,66 @@
+# Analysis of trigsimp.py and the sqrt(sin(x)**2) Issue
+
+## Problem Summary
+The issue is that `trigsimp(cos(x) + sqrt(sin(x)**2))` incorrectly simplifies to `cos(x) + sin(x)` for general complex `x`, when it should recognize that `sqrt(sin(x)**2) = |sin(x)|` for real `x` or leave it as-is for complex `x`.
+
+## Root Cause Analysis
+
+### 1. Entry Point: `trigsimp()` function
+The main `trigsimp()` function (lines 349-391) dispatches to different methods based on the `method` parameter. By default, it uses `method='matching'` which calls `futrig(x)`.
+
+### 2. The `futrig()` function (lines 1091-1116)
+This function:
+- Calls `bottom_up()` to recursively apply `_futrig()` to all subexpressions
+- Later applies hyperbolic transformations if needed
+- **Key issue**: It applies transformations bottom-up, meaning it processes inner expressions (like `sqrt(sin(x)**2)`) before outer ones (like the full expression)
+
+### 3. The `_futrig()` helper function (lines 1119-1171)
+This is where the problematic transformation likely occurs. It applies a series of trigonometric rewriting rules via the `tree` structure, including:
+- `TR5`: sin-pow -> cos_pow transformations
+- `TR10`: sin-cos of sums -> sin-cos prod
+- Various other TR functions from `sympy.simplify.fu`
+
+The critical transformations are in `sympy/simplify/fu.py` (not shown here), which likely contain rules that treat `sqrt(x**2)` as `x` without properly checking assumptions about whether `x` is real or complex.
+
+### 4. The `__trigsimp()` cached function (lines 950-1088)
+This older implementation also has matching patterns and simplifications, but is used only when `old=True`.
+
+## Specific Problem Areas
+
+### Issue 1: Assumption Handling
+The trigsimp functions do not properly respect or propagate the fact that:
+- For real numbers: `sqrt(sin(x)**2) = |sin(x)|`
+- For complex numbers: `sqrt(z**2)` requires careful handling; it's NOT simply `z`
+
+The code appears to treat `sqrt(sin(x)**2)` as equivalent to `sin(x)` unconditionally.
+
+### Issue 2: The `_futrig()` transformation tree
+The ordered list of transformations in `_futrig()` includes rules that simplify power expressions without checking domain assumptions. The `TR5` rule (sin-pow -> cos_pow) and related transformations may be inadvertently triggering this simplification.
+
+### Issue 3: Missing validation in core simplifications
+When `bottom_up()` processes `sqrt(sin(x)**2)`:
+1. It may encounter or apply a rule that recognizes this pattern
+2. Without explicit handling of complex vs. real assumptions, it defaults to the "simpler" form: `sin(x)`
+3. This happens before the outer `cos(x) +` context is considered
+
+## Code Flow for the Problem Case
+
+For `cos(x) + sqrt(sin(x)**2)`:
+1. `trigsimp()` is called → routes to `futrig()`
+2. `futrig()` calls `bottom_up()` with `_futrig()`
+3. `_futrig()` processes `sqrt(sin(x)**2)` first
+4. Through the transformation tree (likely `TR5` or related), this becomes `sin(x)`
+5. Result: `cos(x) + sin(x)` (incorrect for complex `x`)
+
+## Why It Works for Real `x`
+
+When `x` is assumed real, SymPy likely has assumptions that make `sqrt(sin(x)**2) = |sin(x)| ≈ sin(x)` (with sign handling). The incorrect behavior manifests specifically with general complex `x` where this equivalence doesn't hold.
+
+## Solution Direction
+
+The fix should be in `_futrig()` or in the underlying `fu.py` transformation rules, specifically:
+1. Add a check before applying simplifications to `sqrt(expr**2)` patterns
+2. Only simplify `sqrt(sin(x)**2)` → `sin(x)` when `x` is known to be real
+3. For complex or unknown-domain `x`, keep the expression as `sqrt(sin(x)**2)` or use `Abs(sin(x))` with appropriate domain notation
+
+Alternatively, the issue could be in `sympy/simplify/fu.py` in the specific transformer rules (likely `TR5` or similar) that handle power expressions.

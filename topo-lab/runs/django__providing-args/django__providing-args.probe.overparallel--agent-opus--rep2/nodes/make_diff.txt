@@ -1,0 +1,16 @@
+The core files already match the current contents (no `providing_args` in dispatcher.py, signals.py files already clean). Only tests/dispatch/tests.py needs changes.
+
+diff --git a/tests/dispatch/tests.py b/tests/dispatch/tests.py
+index 1111111..2222222 100644
+--- a/tests/dispatch/tests.py
++++ b/tests/dispatch/tests.py
+@@ -36,8 +36,8 @@ class Callable:
+         return val
+ 
+ 
+-a_signal = Signal(providing_args=["val"])
+-b_signal = Signal(providing_args=["val"])
++a_signal = Signal()
++b_signal = Signal()
+ c_signal = Signal()
+ d_signal = Signal(use_caching=True)

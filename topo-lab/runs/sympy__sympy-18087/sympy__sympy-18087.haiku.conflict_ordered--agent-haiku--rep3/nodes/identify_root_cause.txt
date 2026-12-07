@@ -1,0 +1,72 @@
+# Analysis: Root Cause of sqrt(sin(x)**2) → sin(x) Incorrect Simplification
+
+## Problem Confirmation
+`trigsimp(cos(x) + sqrt(sin(x)**2))` incorrectly returns `cos(x) + sin(x)` for general complex `x`, when mathematically `sqrt(sin(x)**2) = |sin(x)|`.
+
+## Investigation Path
+
+### 1. trigsimp.py Entry Point
+The `trigsimp()` function (line 349) routes to `futrig()` by default, which calls `_futrig()`. The `_futrig()` function applies a series of transformation rules via the greedy algorithm on a tree of transformations (lines 1119-1171).
+
+The critical tree in `_futrig()` includes rules like `TR5`, `TR6`, `TR10`, etc. These are applied bottom-up via `bottom_up()`.
+
+### 2. The Issue is NOT Direct in trigsimp.py or fu.py
+After careful review:
+- **trigsimp.py** doesn't directly simplify `sqrt(sin(x)**2)` → `sin(x)`
+- **fu.py** transformation rules work on trig functions and their arguments, not on the sqrt wrapper itself
+- The transformations in `_futrig()` don't have explicit rules to strip `sqrt()` from `**2` expressions
+
+## Root Cause: Automatic Simplification Before trigsimp
+
+The real issue occurs **during expression construction/simplification**, not in `trigsimp()` itself:
+
+### The Chain of Events:
+1. User creates `cos(x) + sqrt(sin(x)**2)`
+2. **Before trigsimp is even called**, SymPy's automatic simplification kicks in
+3. The `sqrt()` function (in `sympy/functions/elementary/complexes.py`) or the `Pow` class (in `sympy/core/power.py`) applies a rule that:
+   - Recognizes `sqrt(expr**2)` or equivalently `(expr**2)**(1/2)`
+   - Simplifies it to `expr` **without checking if expr is real**
+   - This is the bug: it should simplify to `Abs(expr)` with a conditional check
+
+### Why It Appears to Be trigsimp's Fault:
+- When you call `trigsimp(cos(x) + sqrt(sin(x)**2))`, the sqrt simplification has already happened
+- The user sees the simplified form `cos(x) + sin(x)` and blames trigsimp
+- Actually, trigsimp just receives `cos(x) + sin(x)` as input (already simplified)
+- trigsimp then further simplifies this (which may be correct for the already-simplified input)
+
+## Verification Through Code Flow
+
+Looking at **radsimp.py** and how sqrt is handled:
+- Line 445 in `radsimp()`: `handle()` function processes expressions
+- Line 500: `ispow2()` checks if something is a power with exponent 1/2
+- Line 528-529: There's handling of `d.base` for powers
+- **However**: These functions are for rationalizing denominators, not for the core `sqrt(x**2)` → `x` simplification
+
+The core simplification happens in the `Pow.__new__` or `sqrt()` function's evaluation logic.
+
+## Most Likely Culprit Location
+
+The bug is in **how SymPy evaluates `sqrt(expr**2)` or equivalently `Pow(expr**2, Rational(1,2))`**. This evaluation happens in:
+
+1. **`sympy/functions/elementary/complexes.py`** - Contains the `sqrt()` function which likely simplifies `sqrt(x**2)` to `x` unconditionally
+2. **`sympy/core/power.py`** - The `Pow.__new__()` or `Pow.eval()` method which handles simplification of powers with fractional exponents
+
+These core functions apply the rule `sqrt(x**2) = x` without checking:
+- Whether `x` is real or complex
+- Whether `x` is positive or negative
+- Whether assumptions exist that would validate this simplification
+
+## Why the Fix Must Be in Core, Not in trigsimp
+
+The bug cannot be fixed solely in `trigsimp()` because:
+1. The expression is already simplified before trigsimp sees it
+2. By the time `futrig()` runs, `sqrt(sin(x)**2)` has become `sin(x)`
+3. trigsimp just works with the simplified form
+
+## Recommendation
+
+The fix should be applied to:
+1. **`sympy/functions/elementary/complexes.py`** in the `sqrt()` function - Add a check that simplifies `sqrt(x**2)` → `Abs(x)` only when appropriate, or returns the unsimplified form for complex/unknown-domain variables
+2. OR **`sympy/core/power.py`** in the `Pow.eval()` method - Add assumptions checking before applying the `x**(2*n))**(1/2n)` → `|x|^(1/2)` or `x` simplification
+
+The current code unconditionally applies `sqrt(x**2) = x` which is mathematically invalid for complex numbers and negative reals.

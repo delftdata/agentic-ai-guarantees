@@ -1,0 +1,40 @@
+The issue is that `sqrt(sin(x)**2)` is internally `sin(x)**2` raised to the power `1/2`, i.e. `Pow(sin(x)**2, S.Half)` → which has base `sin(x)` and exponent `2 * (1/2) = 1`. Actually the real culprit is in the `fu.py` transformations invoked via `futrig`/`_futrig`, specifically `TR5` and `TR6` (and the related `_TR56` helper), which rewrite `sin(x)**2 -> 1 - cos(x)**2` and `cos(x)**2 -> 1 - sin(x)**2` without checking whether the exponent is actually even/integer.
+
+Tracing it through:
+
+1. `trigsimp(cos(x) + sqrt(sin(x)**2))` with the default `method='matching'` calls `futrig`.
+2. `futrig` calls `bottom_up(e, lambda x: _futrig(x, **kwargs))`.
+3. `_futrig` builds the Fu transformation `tree` and runs it with `greedy`. Among the transforms are `TR5` (sin-pow -> cos-pow) and `TR6` (cos-pow -> sin-pow).
+4. `TR5`/`TR6` are implemented in `sympy/simplify/fu.py` via a shared helper `_TR56(rv, f, g, h, max, pow)`. This helper matches `f(x)**n` (e.g. `sin(x)**2`) and rewrites it in terms of the cofunction using `1 - g(x)**2`, etc.
+
+The bug is that `sqrt(sin(x)**2)` is represented as `Pow(sin(x), 1)` wrapped as `(sin(x)**2)**(1/2)`, and automatic power simplification can turn `(sin(x)**2)**(S.Half)` into `sin(x)**1` *for positive bases only*. For a general complex `x`, `sqrt(sin(x)**2)` is NOT equal to `sin(x)` (it equals `Abs(sin(x))` along the real axis / a branch), yet the `_TR56` logic (and the surrounding pow-handling) treats the half-integer / non-integer even exponent as if the identity `sin**2 = 1 - cos**2` could be freely substituted and the resulting power simplified.
+
+Concretely, `_TR56` in `fu.py` has a check like:
+
+```python
+def _f(rv):
+    if not (rv.is_Pow and rv.base.func == f):
+        return rv
+    if (rv.exp < 0) == True:
+        return rv
+    if (rv.exp > max) == True:
+        return rv
+    if rv.exp == 2:
+        return h(g(rv.base.args[0])**2)
+    else:
+        if rv.exp == 4:
+            e = 2
+        elif not pow:
+            if rv.exp % 2:
+                return rv
+            e = rv.exp//2
+        ...
+```
+
+The problem: the guard `if rv.exp % 2:` (reject odd/non-integer exponents) only runs in the `else` branch, but the `rv.exp == 2` branch and the handling do not properly reject the case where the exponent is a non-integer (like `1/2` appearing after the sqrt is distributed), or where the base is being manipulated such that `(sin(x)**2)**(1/2)` collapses. The correct fix is to ensure `_TR56` (and hence `TR5`/`TR6`) refuses to act unless the exponent is an actual integer (`rv.exp.is_integer`), so that `sqrt(sin(x)**2)` is left untouched rather than being rewritten in a way that effectively assumes `sqrt(sin(x)**2) == sin(x)`.
+
+Summary of culprit:
+- Main entry: `trigsimp` → `futrig` → `_futrig`.
+- Offending transformations: `TR5` and `TR6` from `sympy/simplify/fu.py`, both implemented through the shared helper `_TR56`.
+- Root cause: `_TR56` does not require the power's exponent to be an integer before rewriting `sin(x)**2 ↔ cos(x)**2` identities, so it mishandles the non-integer exponent arising from `sqrt(sin(x)**2)`, producing the invalid `cos(x) + sin(x)` for general complex `x`.
+- Fix location: add an `rv.exp.is_integer` (and still non-negative/even) guard in `_TR56` in `sympy/simplify/fu.py` so that half-integer exponents are not transformed. Note that `trigsimp.py` itself just dispatches; the actual incorrect rewrite lives in `fu.py`.

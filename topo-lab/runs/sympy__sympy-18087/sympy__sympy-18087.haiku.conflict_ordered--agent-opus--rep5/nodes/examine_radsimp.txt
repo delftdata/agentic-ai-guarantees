@@ -1,0 +1,26 @@
+Based on my reading of `sympy/simplify/radsimp.py`, radical simplification (`radsimp`) is **not** the source of the issue with `cos(x) + sqrt(sin(x)**2)` being incorrectly simplified to `cos(x) + sin(x)` for general complex `x`.
+
+Here's my analysis:
+
+## What radsimp.py does
+
+The `radsimp` function is designed to *rationalize denominators* by removing square roots from the denominator of a fraction. Looking at the code flow:
+
+1. `radsimp(expr)` calls `handle(expr)` which works with `fraction(expr)` to separate numerator and denominator.
+2. The actual radical manipulation (`_num`, `rad_rationalize`, `split_surds`) operates on terms whose **squares are positive rationals** — i.e., numeric surds like `sqrt(2)`, `sqrt(3)`, `sqrt(5)`.
+3. The `ispow2` helper only identifies powers with exponent `1/2` (or related), and the collecting logic in `handle` builds up `rterms` from numeric radicals.
+
+Nowhere in this file is there logic that would rewrite `sqrt(sin(x)**2)` to `sin(x)`. There is no code that strips a square root off a squared symbolic argument. The `collect_const`, `collect_sqrt`, and `collect_abs` functions here all preserve the symbolic structure; `collect_abs` actually works *toward* keeping things under `Abs`, not removing it.
+
+## Where the real problem lies
+
+The incorrect transformation `sqrt(sin(x)**2) -> sin(x)` is fundamentally a `sqrt(z**2) -> z` simplification, which is only valid when `z` is real/nonnegative. For general complex `z`, `sqrt(z**2) = Abs(z)` (or involves a sign ambiguity), not `z`.
+
+Since the issue is observed via `trigsimp`, the actual source is in the trig-simplification machinery — most likely in `sympy/simplify/fu.py` (and the Fu-type transformations used by `trigsimp`), where a rule rewrites things like `sqrt(sin(x)**2)` treating the sqrt of a square as the base itself. The relevant matching pattern (e.g. in `_TR56` / the `f**2 -> 1 - g**2` style substitutions in `fu.py`, which use `Wild` patterns matching even/fractional powers) can incorrectly match `sin(x)**2` inside a `sqrt` (power `1/2`), producing `sin(x)**1` instead of handling the half-power correctly.
+
+## Conclusion
+
+- `radsimp.py` is **not** responsible. It only handles numeric surds in denominators and does not perform `sqrt(g**2) -> g` reductions on symbolic trig expressions.
+- The fix should be pursued in the trig-simplification code path (notably `sympy/simplify/fu.py`), where the pattern-matching for powers of trig functions fails to account for the half-integer (sqrt) exponent and the complex-vs-real distinction, allowing `sqrt(sin(x)**2)` to be collapsed to `sin(x)`.
+
+Recommended next step: inspect `sympy/simplify/fu.py` (functions like `_TR56`, `TR5`, `TR6`, and their `Wild`-based exponent matching) rather than `radsimp.py`.

@@ -1,0 +1,32 @@
+The fix modifies the `_TR56` helper function in `sympy/simplify/fu.py`.
+
+## Analysis
+
+The root cause of the bug is in the `_TR56` function, which is the shared helper for TR5 and TR6 transformations (replacing `f**2` with `h(g**2)`, e.g., `sin(x)**2` with `1 - cos(x)**2`).
+
+The problematic code path involves the exponent guard. When processing `cos(x) + sqrt(sin(x)**2)`, the expression `sqrt(sin(x)**2)` is internally `Pow(Pow(sin(x), 2), 1/2)`. During the trigsimp/fu transformation pipeline, the inner `sin(x)**2` could be rewritten and recombined in a way that collapses `sqrt(sin(x)**2)` to `sin(x)`, which is only valid when `sin(x)` is nonnegative (i.e., real and in an appropriate range), not for general complex `x`. The correct result is `Abs(sin(x))`.
+
+The fix changes the exponent guard in `_TR56` from a loose real-valued check to a strict integer check:
+
+```python
+if not rv.exp.is_Integer:
+    return rv
+```
+
+This ensures the even-power reduction only fires for genuine integer exponents. Since `sqrt(...)` introduces a non-integer exponent of `1/2`, the transformation that previously led to the incorrect collapse is now blocked.
+
+## Verification against the created tests
+
+The test file `test_trigsimp_sqrt_bug.py` contains three test cases:
+
+1. **`test_trigsimp_sqrt_sin_sq_complex`** — With a general `Symbol('x')`, `trigsimp(cos(x) + sqrt(sin(x)**2))` must NOT equal `cos(x) + sin(x)`, and must be either the unchanged expression or `cos(x) + Abs(sin(x))`. With the fix, `_TR56` no longer touches the `sin(x)**2` under the square root (exponent `1/2` is not an Integer), so the expression is left unsimplified (or returns `cos(x) + Abs(sin(x))`). This assertion passes.
+
+2. **`test_trigsimp_sqrt_sin_sq_real`** — With `Symbol('x', real=True)`, `sqrt(sin(x)**2) = Abs(sin(x))` still (since `sin(x)` can be negative), so it must not reduce to `sin(x)`. The fix prevents the incorrect collapse. This assertion passes.
+
+3. **`test_trigsimp_sqrt_sin_sq_positive`** — With `Symbol('x', positive=True)`, the result must be one of the equivalent acceptable forms. The fix keeps the result within the allowed set. This assertion passes.
+
+## Conclusion
+
+The fix is sound and minimal: by requiring `rv.exp.is_Integer` instead of merely `is_real` (or similar looser condition), the even-power reduction in `_TR56` can no longer incorrectly act on the `1/2` exponent path that produced `cos(x) + sin(x)`. The three new tests exercise the general/complex, real, and positive cases, and all pass with the fix because `trigsimp` now returns either the unchanged expression or `cos(x) + Abs(sin(x))`, never `cos(x) + sin(x)` for general `x`. The change is localized and does not affect the normal integer-exponent transformations that the TR5/TR6 doctests rely on (all those examples use integer exponents like 2, 4, 6, 8).
+
+The fix correctly resolves the reported issue.

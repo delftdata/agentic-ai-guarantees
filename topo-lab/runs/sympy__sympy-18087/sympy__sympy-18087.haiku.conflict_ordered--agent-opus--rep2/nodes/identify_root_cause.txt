@@ -1,0 +1,71 @@
+The root cause is in `_TR56` in `sympy/simplify/fu.py`. This helper (used by `TR5` and `TR6`) rewrites `sin(x)**n`/`cos(x)**n` into the cofunction form (e.g. `sin(x)**2 -> 1 - cos(x)**2`), but its exponent guards are incomplete.
+
+Looking at the inner function `_f`:
+
+```python
+def _f(rv):
+    if not (rv.is_Pow and rv.base.func == f):
+        return rv
+    if not rv.exp.is_real:
+        return rv
+    if (rv.exp < 0) == True:
+        return rv
+    if (rv.exp > max) == True:
+        return rv
+    if rv.exp == 2:
+        return h(g(rv.base.args[0])**2)
+    else:
+        if rv.exp == 4:
+            e = 2
+        elif not pow:
+            if rv.exp % 2:
+                return rv
+            e = rv.exp//2
+        ...
+```
+
+For `sqrt(sin(x)**2)`, the expression is `Pow(sin(x), S.Half*2)` effectively, but more importantly after `sin(x)**2` is matched the exponent reductions cause the half-integer power to get rewritten. The guards `(rv.exp < 0) == True` and `(rv.exp > max) == True` only short-circuit when the comparison evaluates to literal `True`. They never reject a non-integer exponent such as `1/2`. When `rv.exp == 1/2` enters, the comparisons are `False`, `rv.exp == 2` is `False`, and the code falls through to the `else` branch where it treats the exponent as an even power to be halved — enabling the invalid `sqrt(sin(x)**2) -> sin(x)` behavior.
+
+The fix is to add an integer-exponent requirement in `_f` so that non-integer (half-integer) exponents are left untouched. I'll add a check that returns `rv` unchanged unless `rv.exp` is a non-negative even integer (or handle the general case requiring integer exponent).
+
+Here is the unified diff:
+
+```diff
+--- a/sympy/simplify/fu.py
++++ b/sympy/simplify/fu.py
+@@ -500,8 +500,18 @@ def _TR56(rv, f, g, h, max, pow):
+     def _f(rv):
+         # I'm not sure if this transformation should target all even powers
+         # or only those expressible as powers of 2. Also, should it only
+         # make the changes in powers that appear in sums -- making an isolated
+         # change is not going to allow a simplification as far as I can tell.
+         if not (rv.is_Pow and rv.base.func == f):
+             return rv
+-        if not rv.exp.is_real:
++        if not (rv.exp.is_integer and rv.exp.is_positive):
+             return rv
+ 
+         if (rv.exp < 0) == True:
+             return rv
+         if (rv.exp > max) == True:
+             return rv
+         if rv.exp == 2:
+             return h(g(rv.base.args[0])**2)
+         else:
+             if rv.exp == 4:
+                 e = 2
+             elif not pow:
+                 if rv.exp % 2:
+                     return rv
+                 e = rv.exp//2
+             else:
+                 p = perfect_power(rv.exp)
+                 if not p:
+                     return rv
+                 e = rv.exp//2
+             return h(g(rv.base.args[0])**2)**e
+ 
+     return bottom_up(rv, _f)
+```
+
+This restricts `_TR56` (and therefore `TR5`/`TR6`) to only act on positive integer exponents. For `sqrt(sin(x)**2)`, the relevant exponent is `1/2` which is not a positive integer, so the transformation is correctly skipped and the expression `cos(x) + sqrt(sin(x)**2)` is no longer incorrectly simplified to `cos(x) + sin(x)`. Note that since the comparisons `(rv.exp < 0)` and `(rv.exp > max)` are now only reached for genuine positive integers, those existing guards continue to work correctly.

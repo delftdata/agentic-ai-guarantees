@@ -1,0 +1,58 @@
+The current merging logic in the `Media` class works through pairwise list merging, which is the root cause of the unnecessary `MediaOrderConflictWarning`.
+
+## Current Implementation Analysis
+
+### Media Storage
+The `Media` class stores media as lists of lists:
+- `self._css_lists = [css]`
+- `self._js_lists = [js]`
+
+When two `Media` objects are added via `__add__`, these lists are simply concatenated:
+```python
+def __add__(self, other):
+    combined = Media()
+    combined._css_lists = self._css_lists + other._css_lists
+    combined._js_lists = self._js_lists + other._js_lists
+    return combined
+```
+
+### Lazy Merging
+The actual merge is deferred to the `_js` and `_css` properties, which fold the list of lists left-to-right using `self.merge`:
+```python
+@property
+def _js(self):
+    js = self._js_lists[0]
+    for obj in filter(None, self._js_lists[1:]):
+        js = self.merge(js, obj)
+    return js
+```
+
+### The `merge` Method
+`merge(list_1, list_2)` combines two lists:
+1. Starts with a copy of `list_1`.
+2. Walks `list_2` in reverse, inserting each unseen path at `last_insert_index`.
+3. For paths that already exist, if the existing `index > last_insert_index`, it raises `MediaOrderConflictWarning` and updates `last_insert_index`.
+
+## Why the Bug Occurs
+
+The problem is **pairwise, sequential merging imposes spurious ordering constraints**.
+
+With the example from the issue:
+- `ColorPicker`: `['color-picker.js']`
+- `SimpleTextWidget`: `['text-editor.js']`
+- `FancyTextWidget`: `['text-editor.js', 'text-editor-extras.js', 'color-picker.js']`
+
+The merge happens step by step:
+1. `ColorPicker + SimpleTextWidget` merges `['color-picker.js']` with `['text-editor.js']`, producing `['color-picker.js', 'text-editor.js']`. This **invents a constraint** that `color-picker.js` must come before `text-editor.js`, even though these two files are actually independent.
+2. Merging that intermediate result with FancyTextWidget's list (which has `text-editor.js` before `color-picker.js`) now contradicts the invented constraint, triggering the `MediaOrderConflictWarning`.
+
+The fundamental flaw is that pairwise merging treats the *relative order of two files in a single intermediate list* as a hard constraint, even when that order was arbitrary (the two files never co-occurred in any original Media definition). Only when two files *actually appear together* in some original list should their relative order be considered a real constraint.
+
+## Direction for a Fix
+
+Rather than repeatedly merging pairs of flat lists, the correct approach is to treat this as a **topological sort / dependency graph problem**:
+- Each original Media list only defines ordering constraints *between adjacent/co-occurring elements within that same list*.
+- Collect all the lists (which are already preserved in `_js_lists` / `_css_lists`), build a dependency graph from the ordering within each individual list, then topologically sort to produce a final order.
+- A `MediaOrderConflictWarning` should only be raised when there's a genuine cycle in the dependency graph (i.e., two files are required in opposite orders by two different real lists), not as a side effect of intermediate merge artifacts.
+
+Django already has a `django/utils/topological_sort.py` utility that could support this approach.

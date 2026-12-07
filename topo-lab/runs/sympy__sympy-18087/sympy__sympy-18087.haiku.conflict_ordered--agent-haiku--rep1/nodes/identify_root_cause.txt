@@ -1,0 +1,132 @@
+# Analysis: Root Cause of sqrt(sin(x)**2) Simplification Bug
+
+## Problem Verification
+
+The issue is that `trigsimp(cos(x) + sqrt(sin(x)**2))` incorrectly simplifies to `cos(x) + sin(x)` for general complex `x`, when mathematically it should produce `cos(x) + abs(sin(x))` or remain unchanged for complex x.
+
+## Tracing the Simplification Path
+
+### Step 1: Entry Point - trigsimp()
+In `sympy/simplify/trigsimp.py` (line ~260-290), the `trigsimp()` function routes to different methods. By default, it uses the 'matching' method which calls `futrig()`.
+
+### Step 2: futrig() Pipeline
+The `futrig()` function in `trigsimp.py` (lines ~878-934) applies transformations via `_futrig()`. The critical section is:
+```python
+tree = [identity,
+    (
+    TR3,  # canonical angles
+    TR1,  # sec-csc -> cos-sin
+    TR12,  # expand tan of sum
+    lambda x: _eapply(factor, x, trigs),
+    TR2,  # tan-cot -> sin-cos
+    ...
+    TR5,  # sin-pow -> cos_pow
+    TR6,  # reduce double angles and rewrite cos pows
+    ...
+]
+```
+
+### Step 3: The Critical Culprit - TR5 and TR6 in fu.py
+
+**Location: `sympy/simplify/fu.py`, lines ~237-269**
+
+```python
+def TR5(rv, max=4, pow=False):
+    """Replacement of sin**2 with 1 - cos(x)**2."""
+    return _TR56(rv, sin, cos, lambda x: 1 - x, max=max, pow=pow)
+
+def TR6(rv, max=4, pow=False):
+    """Replacement of cos**2 with 1 - sin(x)**2."""
+    return _TR56(rv, cos, sin, lambda x: 1 - x, max=max, pow=pow)
+```
+
+These call `_TR56()` (lines 170-215), which contains the problematic code:
+
+```python
+def _TR56(rv, f, g, h, max, pow):
+    """Helper for TR5 and TR6 to replace f**2 with h(g**2)"""
+    
+    def _f(rv):
+        # I'm not sure if this transformation should target all even powers
+        # or only those expressible as powers of 2. Also, should it only
+        # make the changes in powers that appear in sums -- making an isolated
+        # change is not going to allow a simplification as far as I can tell.
+        if not (rv.is_Pow and rv.base.func == f):
+            return rv
+        if not rv.exp.is_real:
+            return rv
+
+        if (rv.exp < 0) == True:
+            return rv
+        if (rv.exp > max) == True:
+            return rv
+        if rv.exp == 2:
+            return h(g(rv.base.args[0])**2)  # <-- THIS IS THE PROBLEM
+        else:
+            if rv.exp == 4:
+                e = 2
+            elif not pow:
+                if rv.exp % 2:
+                    return rv
+                e = rv.exp//2
+            else:
+                p = perfect_power(rv.exp)
+                if not p:
+                    return rv
+                e = rv.exp//2
+            return h(g(rv.base.args[0])**2)**e
+
+    return bottom_up(rv, _f)
+```
+
+**However, this is NOT the direct issue.** TR5/TR6 operate on `sin(x)**2` and `cos(x)**2` expressions, not on `sqrt(sin(x)**2)`.
+
+### Step 4: The ACTUAL Root Cause - Power.as_base_exp() and Radical Simplification
+
+The real problem is in how SymPy's core power simplification handles `sqrt(sin(x)**2)`. This happens BEFORE trigsimp even sees the expression.
+
+**When you input `sqrt(sin(x)**2)`, SymPy's core evaluates it:**
+
+1. In `sympy/core/power.py` or during `expand()`, the expression `sqrt(sin(x)**2)` is rewritten
+2. The simplification `Pow(sin(x), 2)**Rational(1,2)` = `Pow(sin(x), 1)` = `sin(x)` is applied
+3. This happens because the core power simplification assumes the exponent arithmetic is valid: `(a**2)**(1/2) = a**(2*1/2) = a**1 = a`
+
+**The problematic simplification occurs in:** 
+- `sympy/core/power.py` in the `_eval_power()` or similar exponent simplification methods
+- OR in `sympy/core/expr.py` during expression evaluation
+- The issue is that it simplifies `sqrt(sin(x)**2)` → `sin(x)` without checking if `sin(x)` is real or positive
+
+### Step 5: Triggering Mechanism in trigsimp Context
+
+Looking at `trigsimp.py` line ~818:
+```python
+elif expr.is_Mul or expr.is_Pow or deep and expr.args:
+    expr = expr.func(*[_trigsimp(a, deep) for a in expr.args])
+```
+
+When this processes `Add(cos(x), sqrt(sin(x)**2))`, it recursively calls `_trigsimp()` on `sqrt(sin(x)**2)`. By this point, if the base expression has NOT been pre-simplified, the core power evaluation during the recursive call will simplify it.
+
+## Exact Problem Location
+
+**The bug is in the automatic evaluation of `Pow(Pow(f, 2), Rational(1,2))` expressions, which gets evaluated to `Pow(f, 1)` = `f` during SymPy's auto-simplification phase, BEFORE trigsimp is called or during early processing.**
+
+This automatic simplification does NOT respect:
+1. Whether the base (`f`) is real-valued
+2. Whether the base can be negative (like `sin(x)` for complex `x`)
+3. The mathematical requirement that `sqrt(a**2) = |a|`, not `a`
+
+## Why It Works for Real x
+
+When `x` is assumed real, the system knows that `sin(x)` is real, and additional logic may apply to simplify `sqrt(real**2)` to `abs(real)`. However, even this may be bypassed and directly simplified to the base.
+
+## The Fix Required
+
+The fix needs to be in one of these locations:
+
+1. **`sympy/core/power.py`** - Modify the power simplification logic to NOT simplify `Pow(Pow(a, 2), Rational(1,2))` to `Pow(a, 1)` without checking if `a` has assumptions that guarantee it's non-negative.
+
+2. **In trigsimp.py before TR5/TR6 are applied** - Add a check to convert `sqrt(sin(x)**2)` → `abs(sin(x))` as a pre-processing step, so trigsimp works with the correct form.
+
+3. **In the Power class's _eval_power method** - Add logic to check if the base is a trig function or other function with unknown sign/domain, and preserve the structure as `abs(base)` in those cases.
+
+The simplest and most correct fix would be in `sympy/core/power.py` to ensure that when simplifying `Pow(a, Rational(1,2))**2` or equivalently `sqrt(a**2)`, the result is `abs(a)` when the sign of `a` is unknown, rather than just `a`.

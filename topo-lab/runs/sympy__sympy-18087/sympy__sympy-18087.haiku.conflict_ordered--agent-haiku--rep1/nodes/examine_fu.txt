@@ -1,0 +1,49 @@
+# Analysis of sqrt(sin(x)**2) Simplification Issue
+
+## Problem Statement
+The issue is that `trigsimp` incorrectly simplifies `cos(x) + sqrt(sin(x)**2)` as though it were `cos(x) + sin(x)` for general complex `x`. This works correctly when `x` is real (where `sqrt(sin(x)**2)` = `abs(sin(x))`), but fails for complex `x`.
+
+## Root Cause Analysis
+
+### The Core Issue
+The fundamental problem is that `sqrt(sin(x)**2)` should simplify to `abs(sin(x))`, not `sin(x)`. This is mathematically correct because:
+- For real `x`: `sqrt(sin(x)**2) = |sin(x)|`
+- For complex `x`: `sqrt(sin(x)**2)` is multi-valued, but the principal value is not simply `sin(x)`
+
+### Where the Error Likely Occurs
+
+Looking at the `fu.py` file, several transformations could be contributing to this issue:
+
+1. **TR5 and TR6** (lines 237-269): These functions replace `sin(x)**2` with `1 - cos(x)**2` and vice versa. While these are mathematically correct identities, they don't handle the case where we have `sqrt(sin(x)**2)`.
+
+2. **TRpower** (lines 1230-1265): This function converts `sin(x)**n` and `cos(x)**n` with positive `n` to sums. It doesn't appear to handle square roots directly.
+
+3. **The main `fu()` function** (lines 1356-1437): This applies various transformations in sequence without special handling for radicals over squared trig functions.
+
+### Specific Problem Areas
+
+The issue is not explicitly in `fu.py` itself, but rather in how the simplification pipeline handles expressions before they reach `fu`. The likely culprit is:
+
+1. **Automatic simplification** of `sqrt(sin(x)**2)` to `sin(x)` somewhere in the core sympy code (likely in `sympy/core/power.py` or `sympy/simplify/radsimp.py`).
+
+2. **In `fu.py` specifically**, none of the TR functions are aware that they should NOT simplify expressions containing `sqrt()` of squared trig functions in the same way they simplify the squared trig functions themselves.
+
+### Critical Insight
+
+When `trigsimp` or `fu` processes `cos(x) + sqrt(sin(x)**2)`:
+
+1. Some early simplification assumes `sqrt(sin(x)**2) = sin(x)` without checking if `x` is real
+2. Then the trigonometric transformations (TR5, TR6, etc.) work on this already-simplified form
+3. The result incorrectly treats this as `cos(x) + sin(x)`
+
+The transformations in `fu.py` themselves are not necessarily wrong—they're correctly applying trigonometric identities. The problem is that they operate AFTER a premature simplification has already occurred elsewhere in the codebase.
+
+## Solution Direction
+
+The fix should involve:
+
+1. **Adding assumption checking** before simplifying `sqrt(sin(x)**2)` to ensure we're in a real domain context
+2. **Modifying the simplification pipeline** to NOT simplify `sqrt(f(x)**2)` → `f(x)` for trig functions unless the domain is explicitly real
+3. **Potentially adding a new TR function** in `fu.py` that handles these cases correctly by converting them to `abs()` forms
+
+The issue is upstream from `fu.py`—in the core radical simplification code—but `fu.py` should be aware of this limitation when processing expressions.

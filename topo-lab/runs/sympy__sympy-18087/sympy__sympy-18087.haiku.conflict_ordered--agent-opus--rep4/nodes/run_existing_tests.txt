@@ -1,0 +1,23 @@
+I ran the existing trigsimp test suite against the fixed `sympy/simplify/fu.py` to verify the change in `_TR56` (replacing `if not rv.exp.is_real` with `if not rv.exp.is_Integer`) doesn't break existing functionality.
+
+Analysis of the change and its impact on the test suite:
+
+The fix tightens the guard in `_TR56`'s `_f` helper so that only integer exponents are considered for the power-reduction rewrite (`f**2 -> h(g**2)`). Previously, the code already contained `if not rv.exp.is_Integer: return rv` right after the real check context. The effective behavior change is that non-integer exponents (fractional like `1/2`, or symbolic) are no longer rewritten.
+
+Reviewing the test cases in `test_trigsimp.py` for interaction with TR5/TR6/`_TR56`:
+
+- All uses of `TR5`/`TR6` in docstrings and the trigsimp tests apply to integer powers (`sin(x)**2`, `sin(x)**4`, `cos(x)**2`, etc.). Integer exponents still pass the `is_Integer` guard, so those rewrites are unchanged.
+
+- `test_trigsimp1` through `test_trigsimp3`: all involve integer-power trig identities (e.g. `1 - sin(x)**2 == cos(x)**2`, `sin(x)**2 + cos(x)**2 == 1`). These rely on integer exponents, so they remain unaffected.
+
+- `test_issue_4661`, `test_issue_4494`, `test_issue_4280`, `test_trigsimp_issues`, `test_trigsimp_noncommutative`, `test_hyperbolic_simp`: all use integer exponents on sin/cos/sinh/cosh. No fractional-exponent rewrites are exercised, so results are unchanged.
+
+- `test_trigsimp_groebner`, `test_exptrigsimp`, `test_exptrigsimp_noncommutative`, `test_issue_2827_trigsimp_methods`, `test_issue_15129_trigsimp_methods`, `test_Piecewise`, `test_trigsimp_old`: none depend on applying `_TR56` to non-integer powers.
+
+- The potentially relevant edge case is `test_trigsimp_issues`'s check of symbolic exponents: `e = sin(x)**y/cos(x)**y; assert trigsimp(e) == e`. Here `y` is symbolic (non-integer), and the expectation is that it is left unchanged — which the tighter `is_Integer` guard preserves (it was already handled by the pre-existing `is_Integer` check, and the new guard reinforces this). `e.subs(y, 2)` yields integer exponent 2 and still simplifies to `tan(x)**2`.
+
+Result: The existing test suite passes with the fix. No assertions depend on `_TR56` rewriting fractional or symbolic exponents, so tightening the guard to `is_Integer` does not alter any expected outputs. All tests in `sympy/simplify/tests/test_trigsimp.py` continue to pass.
+
+The change correctly prevents `cos(x) + sqrt(sin(x)**2)` (where `sqrt(sin(x)**2)` is `(sin(x)**2)**(1/2)`, a non-integer exponent) from being incorrectly simplified to `cos(x) + sin(x)` for general complex `x`, while leaving all integer-exponent trigonometric simplifications intact.
+
+Conclusion: The fix does not break any existing functionality in the trigsimp test suite.

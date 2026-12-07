@@ -1,0 +1,43 @@
+# Analysis of tests/auth_tests/test_validators.py
+
+## Current Test Coverage for Username Validators
+
+### Test Methods
+The file contains two username validator test methods within the `UsernameValidatorsTests` class:
+
+1. **`test_unicode_validator()`** - Tests `UnicodeUsernameValidator`
+   - Valid usernames: `['joe', 'René', 'ᴮᴵᴳᴮᴵᴿᴰ', 'أحمد']`
+   - Invalid usernames: `["o'connell", "عبد ال", "zerowidth\u200Bspace", "nonbreaking\u00A0space", "en\u2013dash"]`
+   - Tests both acceptance and rejection of various characters
+
+2. **`test_ascii_validator()`** - Tests `ASCIIUsernameValidator`
+   - Valid usernames: `['glenn', 'GLEnN', 'jean-marc']`
+   - Invalid usernames: `["o'connell", 'Éric', 'jean marc', "أحمد"]`
+   - Tests alphanumeric and hyphen-dash characters
+
+### Current Test Gap
+
+**Critical Observation**: Neither test currently validates the behavior described in the problem statement - that usernames ending with newline characters (`\n`) are incorrectly accepted.
+
+The tests do not include cases like:
+- `'validusername\n'`
+- `'username\r\n'`
+- `'test\n'`
+
+### Test Pattern Used
+Both tests use:
+- `self.subTest()` for parameterized testing
+- Direct validator instantiation: `v = validators.UnicodeUsernameValidator()` or `validators.ASCIIUsernameValidator()`
+- Calling the validator as a callable: `v(valid)` and `v(invalid)`
+- Expecting `ValidationError` to be raised for invalid usernames
+
+## Implications for the Fix
+
+To properly test the fix for the regex issue (changing from `^[\w.@+-]+$` to `\A[\w.@+-]+\Z`):
+
+1. Add test cases with trailing newlines to both validator tests
+2. These cases should **currently fail** (before the fix) by not raising `ValidationError`
+3. After applying the regex fix, these test cases should **pass** by raising `ValidationError`
+4. The fix should be validated against both `UnicodeUsernameValidator` and `ASCIIUsernameValidator`
+
+The test infrastructure is already in place; only new test data entries are needed to expose the vulnerability.

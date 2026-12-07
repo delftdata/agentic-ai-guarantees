@@ -1,0 +1,135 @@
+# Analysis of Media Ordering Issue with 3+ Objects
+
+## Root Cause Summary
+
+The fundamental problem is that the `Media` class uses **lazy merging via properties**, which means when 3+ Media objects are combined, intermediate merge results create false ordering constraints that propagate to subsequent merges.
+
+## Detailed Analysis
+
+### 1. The Addition Chain and Lazy Merging
+
+When evaluating `ColorPicker().media + SimpleTextWidget().media + FancyTextWidget().media`:
+
+```
+Step 1: ColorPicker().media + SimpleTextWidget().media
+  - Creates intermediate Media object with:
+    _js_lists = [['color-picker.js'], ['text-editor.js']]
+  - _js property is NOT evaluated yet (lazy evaluation)
+
+Step 2: intermediate + FancyTextWidget().media
+  - Creates another Media object with:
+    _js_lists = [['color-picker.js'], ['text-editor.js'], ['text-editor.js', 'text-editor-extras.js', 'color-picker.js']]
+  - Only when _js is accessed does evaluation happen
+
+Step 3: When _js property is accessed
+  - Initial js = ['color-picker.js'] (first list)
+  - Merge with ['text-editor.js']: result = ['color-picker.js', 'text-editor.js']
+  - Merge with ['text-editor.js', 'text-editor-extras.js', 'color-picker.js']: THIS IS WHERE IT FAILS
+```
+
+### 2. The Problematic Second Merge
+
+When merging `['color-picker.js', 'text-editor.js']` with `['text-editor.js', 'text-editor-extras.js', 'color-picker.js']`:
+
+```
+Initial combined_list = ['color-picker.js', 'text-editor.js']
+last_insert_index = 2
+
+Processing list_2 in REVERSE:
+  
+  Item: 'color-picker.js' (last in reverse)
+    - Already exists at index 0
+    - index (0) < last_insert_index (2) → NO conflict detected
+    - last_insert_index = 0
+  
+  Item: 'text-editor-extras.js'
+    - Does NOT exist
+    - Insert at last_insert_index (0)
+    - combined_list = ['text-editor-extras.js', 'color-picker.js', 'text-editor.js']
+    - last_insert_index stays 0
+  
+  Item: 'text-editor.js' (first in reverse)
+    - Already exists at index 2
+    - index (2) > last_insert_index (0) → CONFLICT DETECTED!
+    - Warns about text-editor.js and text-editor-extras.js being in opposite order
+    - last_insert_index = 2
+
+Final result: ['text-editor-extras.js', 'color-picker.js', 'text-editor.js']
+```
+
+### 3. Why This is Fundamentally Wrong
+
+The merge algorithm detects a "conflict" because:
+- In the intermediate list from step 1, `color-picker.js` appeared before `text-editor.js`
+- In the original FancyTextWidget, `text-editor.js` appears before `color-picker.js`
+
+However, this is NOT a real conflict because:
+- `text-editor.js` has no explicit dependency on `color-picker.js` or vice versa
+- The only real constraint is: `text-editor-extras.js` MUST come after `text-editor.js`
+- The appearance of `color-picker.js` before `text-editor.js` in the intermediate result was incidental
+
+### 4. The Core Algorithmic Problem
+
+The `merge()` function conflates two different types of ordering information:
+
+**What the algorithm assumes:**
+- When list_1 has item A before item B, it means "A must come before B" (a constraint)
+
+**What actually happens:**
+- When merging A's media + B's media, the resulting intermediate list simply has that order by accident
+- When this intermediate is merged with C's media, A's "accidental" ordering is treated as if it were a constraint
+
+**The result:**
+- False positive conflicts reported
+- Suboptimal final ordering (worse than naive concatenation)
+- No principled way to resolve the conflicts
+
+### 5. Why Pairwise Merging Doesn't Scale
+
+The pairwise merging strategy works for 2 Media objects because both constraints are explicit (from their definitions). But with 3+ objects:
+
+```
+A + B: Creates intermediate with merged result M1
+M1 + C: M1's internal order is treated as constraints, creating false conflicts
+
+The algorithm loses track of:
+  - Which orderings come from explicit widget definitions
+  - Which orderings are just side effects of previous merges
+```
+
+### 6. Information Loss in Lazy Evaluation
+
+The `__add__` method appends to `_js_lists` without evaluating:
+```python
+def __add__(self, other):
+    combined = Media()
+    combined._js_lists = self._js_lists + other._js_lists  # Just concatenates!
+    combined._js_lists = self._js_lists + other._js_lists
+    return combined
+```
+
+This is efficient but means that:
+1. When evaluating `_js`, the algorithm doesn't know which lists represent "original" definitions vs. "already-merged" results
+2. All ordering information is treated equally, losing semantic meaning
+3. The merge algorithm can't distinguish between real conflicts and incidental orderings
+
+## Why Current Merge Algorithm Fails
+
+The merge algorithm's assumptions are violated:
+
+**Assumption:** Each list in the merge represents an independent constraint set
+**Reality with 3+ objects:** Some lists are already the product of previous merges and don't represent independent constraints
+
+**Assumption:** If two lists have the same items in different orders, they conflict
+**Reality:** Items that appear incidentally in merged results shouldn't be treated as constraints
+
+## Solution Requirements
+
+Any fix must:
+
+1. **Distinguish constraint types:** Know which orderings are from original widget definitions vs. intermediate merges
+2. **Global constraint resolution:** Handle N-way constraints at once, not pairwise
+3. **Proper conflict detection:** Only warn on real dependency violations, not incidental orderings
+4. **Preserve dependencies:** Maintain actual constraints like `text-editor-extras.js` after `text-editor.js`
+
+The current pairwise merge-on-access approach is fundamentally unsuited for this problem.

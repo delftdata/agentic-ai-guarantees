@@ -1,0 +1,72 @@
+# Analysis of Media Tests and Problem Statement
+
+## Problem Summary
+When merging 3 or more Media objects, Django can throw unnecessary `MediaOrderConflictWarnings` even when the final result is correct. The issue occurs because of how intermediate merges establish order constraints.
+
+## Example from Problem Statement
+```python
+class ColorPicker(forms.Widget):
+    class Media:
+        js = ['color-picker.js']
+
+class SimpleTextWidget(forms.Widget):
+    class Media:
+        js = ['text-editor.js']
+
+class FancyTextWidget(forms.Widget):
+    class Media:
+        js = ['text-editor.js', 'text-editor-extras.js', 'color-picker.js']
+
+class MyForm(forms.Form):
+    background_color = forms.CharField(widget=ColorPicker())
+    intro = forms.CharField(widget=SimpleTextWidget())
+    body = forms.CharField(widget=FancyTextWidget())
+```
+
+**Expected result:** `['text-editor.js', 'text-editor-extras.js', 'color-picker.js']`
+
+**Actual result with warning:** `['text-editor-extras.js', 'color-picker.js', 'text-editor.js']`
+
+## Root Cause
+The problem occurs in the order of operations:
+1. `ColorPicker().media + SimpleTextWidget().media` → `['color-picker.js', 'text-editor.js']`
+   - This creates a constraint that `color-picker.js` must come before `text-editor.js`
+2. Result `+ FancyTextWidget().media` where FancyTextWidget has `['text-editor.js', 'text-editor-extras.js', 'color-picker.js']`
+   - This creates a conflict: FancyTextWidget requires `text-editor.js` before `color-picker.js`
+   - But step 1 established `color-picker.js` before `text-editor.js`
+
+## Relevant Test Cases
+
+### `test_merge_js_three_way()`
+Tests three-way merge for JavaScript with dependencies:
+- Verifies relative ordering is preserved in multi-way merges
+- Shows that the merge algorithm should handle sequential combines
+
+### `test_merge_css_three_way()`
+Tests three-way merge for CSS:
+- Tests that form1 and form2 can have different internal orders
+- Verifies that merging them together succeeds when there's no real conflict
+- Shows that the algorithm should NOT warn if relative ordering was never specified
+
+### `test_merge_warning()`
+Tests that a warning IS issued when there's a genuine conflict:
+```python
+Media.merge([1, 2], [2, 1])  # Should warn - real conflict
+```
+
+## Expected Behavior
+
+The key insight from `test_merge_css_three_way()`:
+- When merging `form1 + form2` where `form1` has `[a, b]` and `form2` has `[b, a]`, NO warning should occur
+- The relative ordering of `a` and `b` was never truly specified by any single dependency
+- The constraint only came from previous intermediate merges
+
+## Solution Direction
+
+The merge algorithm needs to distinguish between:
+1. **Real dependencies**: Explicit orderings that came from widget definitions
+2. **Incidental orderings**: Orderings that resulted from intermediate merge operations
+
+The algorithm should only warn when merging creates a conflict with **real dependencies**, not with incidental orderings from previous merges.
+
+The fix likely involves tracking which orderings are "hard constraints" (from actual Media definitions) vs "soft constraints" (from previous merges), and only applying conflict detection to hard constraints.

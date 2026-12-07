@@ -4,6 +4,7 @@ import matplotlib
 matplotlib.use('Agg')
 import matplotlib.pyplot as plt
 import matplotlib.lines as mlines
+import matplotlib.patches as mpatches
 import numpy as np
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -24,7 +25,7 @@ def generate_plot(csv_path=DEFAULT_CSV, out_pdf=DEFAULT_OUT_PDF, out_png=None):
 
     pairings = [('Haiku', 'Opus'), ('Opus', 'Haiku')]
     tasks = ['Task 1', 'Task 2', 'Task 3']
-    topologies = ['sequential', 'task-ordered', 'uncoordinated']
+    topologies = ['sequential', 'task-ordered', 'uncoordinated', 'conflict-ordered']
 
     # 6 configuration columns on X-axis
     group_keys = []
@@ -49,6 +50,7 @@ def generate_plot(csv_path=DEFAULT_CSV, out_pdf=DEFAULT_OUT_PDF, out_png=None):
         'sequential': 'sequential',
         'parallel': 'task-ordered',
         'task-ordered': 'task-ordered',
+        'conflict-ordered': 'conflict-ordered',
         'overparallel': 'uncoordinated',
         'uncoordinated': 'uncoordinated'
     }
@@ -110,90 +112,100 @@ def generate_plot(csv_path=DEFAULT_CSV, out_pdf=DEFAULT_OUT_PDF, out_png=None):
     plt.rcParams['xtick.labelsize'] = 6
     plt.rcParams['ytick.labelsize'] = 6
     plt.rcParams['legend.fontsize'] = 7
+    plt.rcParams['hatch.linewidth'] = 0.45
+    plt.rcParams['axes.linewidth'] = 0.45
 
-    # 6 subplots in 1 row: total width 7.0 in, reduced vertical height
-    fig, axes = plt.subplots(1, 6, figsize=(7.0, 0.8), dpi=300)
+    # 5 subplots in 1 row: total width 7.0 in, reduced vertical height
+    fig, axes = plt.subplots(1, 5, figsize=(7.0, 0.8), dpi=300)
 
-    # Positions with clear spacing between models and tasks
-    x = np.array([0.0, 0.95, 2.35, 3.3, 4.7, 5.65])
-    width = 0.24
+    # Positions with clear spacing between models and tasks (compact for thicker bars)
+    x = np.array([0.0, 0.95, 2.15, 3.10, 4.30, 5.25])
+    width = 0.21
+    offsets = {
+        'sequential': -1.5 * width,
+        'task-ordered': -0.5 * width,
+        'uncoordinated': 0.5 * width,
+        'conflict-ordered': 1.5 * width,
+    }
 
     # Color palette
     c_seq = '#534AB7'  # Purple border
     c_to  = '#0F6E56'  # Teal border
+    c_co  = '#185FA5'  # Blue border
     c_unc = '#A32D2D'  # Brick red border
 
     f_seq = '#9B86EC'  # Purple fill
     f_to  = '#5DCAA5'  # Teal fill
+    f_co  = '#85B8EB'  # Blue fill
     f_unc = '#F09595'  # Red fill
+
+    top_style = {
+        'sequential': (f_seq, c_seq, 'Sequential'),
+        'task-ordered': (f_to, c_to, 'Task-Ordered'),
+        'conflict-ordered': (f_co, c_co, 'Conflict-Ordered'),
+        'uncoordinated': (f_unc, c_unc, 'Uncoordinated'),
+    }
 
     # Subplot 1: Wall Clock Time
     ax = axes[0]
-    ax.bar(x - width, time_data['sequential'],   width, color=f_seq, edgecolor=c_seq, linewidth=0.5)
-    ax.bar(x,         time_data['task-ordered'], width, color=f_to,  edgecolor=c_to,  linewidth=0.5)
-    ax.bar(x + width, time_data['uncoordinated'], width, color=f_unc, edgecolor=c_unc, linewidth=0.5)
+    for top in topologies:
+        fc, ec, _ = top_style[top]
+        ax.bar(x + offsets[top], time_data[top], width, color=fc, edgecolor='black', linewidth=0.4)
     ax.set_ylabel('Time (s)', labelpad=0.5)
     ax.set_title('Execution Time', pad=1.5)
 
     # Subplot 2: Tokens
     ax = axes[1]
-    ax.bar(x - width, token_data['sequential'],   width, color=f_seq, edgecolor=c_seq, linewidth=0.5)
-    ax.bar(x,         token_data['task-ordered'], width, color=f_to,  edgecolor=c_to,  linewidth=0.5)
-    ax.bar(x + width, token_data['uncoordinated'], width, color=f_unc, edgecolor=c_unc, linewidth=0.5)
+    for top in topologies:
+        fc, ec, _ = top_style[top]
+        ax.bar(x + offsets[top], token_data[top], width, color=fc, edgecolor='black', linewidth=0.4)
     ax.set_ylabel('Tokens (k)', labelpad=0.5)
     ax.set_title('Tokens Used', pad=1.5)
 
     # Subplot 3: Cost
     ax = axes[2]
-    ax.bar(x - width, cost_data['sequential'],   width, color=f_seq, edgecolor=c_seq, linewidth=0.5)
-    ax.bar(x,         cost_data['task-ordered'], width, color=f_to,  edgecolor=c_to,  linewidth=0.5)
-    ax.bar(x + width, cost_data['uncoordinated'], width, color=f_unc, edgecolor=c_unc, linewidth=0.5)
+    for top in topologies:
+        fc, ec, _ = top_style[top]
+        ax.bar(x + offsets[top], cost_data[top], width, color=fc, edgecolor='black', linewidth=0.4)
     ax.set_ylabel('Cost ($)', labelpad=0.5)
     ax.set_title('Monetary Cost', pad=1.5)
 
     # Subplot 4: SWE Accuracy
     ax = axes[3]
-    b1 = ax.bar(x - width, test_pct_data['sequential'],   width, label='Sequential',   color=f_seq, edgecolor=c_seq, linewidth=0.5)
-    b2 = ax.bar(x,         test_pct_data['task-ordered'], width, label='Task-Ordered', color=f_to,  edgecolor=c_to,  linewidth=0.5)
-    b3 = ax.bar(x + width, test_pct_data['uncoordinated'], width, label='Uncoordinated', color=f_unc, edgecolor=c_unc, linewidth=0.5)
+    top_bars = []
+    for top in topologies:
+        fc, ec, lbl = top_style[top]
+        top_bars.append(ax.bar(x + offsets[top], test_pct_data[top], width, label=lbl, color=fc, edgecolor='black', linewidth=0.4))
+    b1, b2, b3, b4 = top_bars
     ax.set_ylabel('Pass (%)', labelpad=0.5)
     ax.set_title('Accuracy', pad=1.5)
     ax.set_ylim(0, 105)
 
-    # Subplot 5: Total Nodes
+    # Subplot 5: (Stacked) Coordination Anomalies (topology colors + softer hatches + black outlines)
     ax = axes[4]
-    ax.bar(x - width, nodes_data['sequential'],   width, color=f_seq, edgecolor=c_seq, linewidth=0.5)
-    ax.bar(x,         nodes_data['task-ordered'], width, color=f_to,  edgecolor=c_to,  linewidth=0.5)
-    ax.bar(x + width, nodes_data['uncoordinated'], width, color=f_unc, edgecolor=c_unc, linewidth=0.5)
-    ax.set_ylabel('Nodes', labelpad=0.5)
-    ax.set_title('Total Nodes', pad=1.5)
-    ax.set_yticks([0, 5, 10])
-    ax.set_ylim(0, 12)
-
-    # Subplot 6: (Stacked) Coordination Anomalies
-    ax = axes[5]
-    c_raw = '#E67E22'   # Amber / Orange
-    c_prem = '#DC2626'  # Crimson Red
-    edge_prem = '#991B1B'
-    c_waw = '#7C3AED'   # Royal Purple / Violet
-    edge_waw = '#4C1D95'
-    c_node = '#5F5E5A'  # Slate Gray
-
-    anom_handles = []
-    for i, top in enumerate(topologies):
-        pos = x + (i - 1) * width
+    for top in topologies:
+        pos = x + offsets[top]
         raw_vals = np.array(raw_data[top])
         prem_vals = np.array(prem_data[top])
         waw_vals = np.array(waw_data[top])
         node_vals = np.array(node_err_data[top])
+        fc, ec, _ = top_style[top]
 
-        b_raw = ax.bar(pos, raw_vals, width, color=c_raw, edgecolor='#854F0B', linewidth=0.5)
-        b_waw = ax.bar(pos, waw_vals, width, bottom=raw_vals, color=c_waw, edgecolor=edge_waw, linewidth=0.5)
-        b_prem = ax.bar(pos, prem_vals, width, bottom=raw_vals + waw_vals, color=c_prem, edgecolor=edge_prem, linewidth=0.5)
-        b_node = ax.bar(pos, node_vals, width, bottom=raw_vals + waw_vals + prem_vals, color=c_node, edgecolor='#222', linewidth=0.5)
-        
-        if top == 'uncoordinated':
-            anom_handles = [b_raw, b_waw, b_prem, b_node]
+        for vals, btm, ht in [
+            (raw_vals, None, '\\\\\\\\\\\\'),
+            (waw_vals, raw_vals, '///////'),
+            (node_vals, raw_vals + waw_vals, None),
+            (prem_vals, raw_vals + waw_vals + node_vals, 'xxxxxx'),
+        ]:
+            ax.bar(pos, vals, width, bottom=btm, color=fc, edgecolor=ec, linewidth=0, hatch=ht)
+            ax.bar(pos, vals, width, bottom=btm, color='none', edgecolor='black', linewidth=0.4)
+
+    anom_handles = [
+        mpatches.Patch(facecolor='#E5E7EB', edgecolor='#4B5563', linewidth=0.4, hatch='\\\\\\\\\\\\'),
+        mpatches.Patch(facecolor='#E5E7EB', edgecolor='#4B5563', linewidth=0.4, hatch='///////'),
+        mpatches.Patch(facecolor='#E5E7EB', edgecolor='#4B5563', linewidth=0.4, hatch=''),
+        mpatches.Patch(facecolor='#E5E7EB', edgecolor='#4B5563', linewidth=0.4, hatch='xxxxxx'),
+    ]
 
     ax.set_ylabel('Anomalies', labelpad=0.5)
     ax.set_title('Anomalies', pad=1.5)
@@ -206,19 +218,26 @@ def generate_plot(csv_path=DEFAULT_CSV, out_pdf=DEFAULT_OUT_PDF, out_png=None):
     for ax in axes:
         ax.set_xticks(x)
         ax.set_xticklabels(model_labels)
-        ax.set_xlim(x[0] - 0.45, x[-1] + 0.45)
+        ax.set_xlim(x[0] - 0.48, x[-1] + 0.48)
         ax.tick_params(axis='x', length=1.0, pad=0.4)
         plt.setp(ax.get_xticklabels(), rotation=45, ha="right", rotation_mode="anchor")
         ax.tick_params(axis='y', length=1.2, pad=0.6)
         ax.grid(axis='y', linestyle='--', alpha=0.3)
 
         # Task dividers
-        ax.axvline(1.65, color='#ccc', linestyle=':', linewidth=0.6)
-        ax.axvline(4.0,  color='#ccc', linestyle=':', linewidth=0.6)
+        ax.axvline(1.55, color='#ccc', linestyle=':', linewidth=0.6)
+        ax.axvline(3.70, color='#ccc', linestyle=':', linewidth=0.6)
 
-    # Subplot positioning with minimal bottom and top dead space
+    # Slide y-axis labels slightly down under the top ticks without overlapping previous subplot
+    axes[0].yaxis.set_label_coords(-0.15, 0.38)
+    axes[1].yaxis.set_label_coords(-0.16, 0.44)
+    axes[2].yaxis.set_label_coords(-0.14, 0.48)
+    axes[3].yaxis.set_label_coords(-0.15, 0.36)
+    axes[4].yaxis.set_label_coords(-0.14, 0.44)
+
+    # Subplot positioning with clean gap between y-labels and previous subplots
     plt.tight_layout(rect=[0, 0, 1, 0.98])
-    fig.subplots_adjust(bottom=0.29, top=0.78, wspace=0.38)
+    fig.subplots_adjust(bottom=0.29, top=0.78, wspace=0.31)
 
     # Place task labels dynamically snug below the rotated xtick labels without any overlap
     fig.canvas.draw()
@@ -238,15 +257,15 @@ def generate_plot(csv_path=DEFAULT_CSV, out_pdf=DEFAULT_OUT_PDF, out_png=None):
     leg_anchor_y = max_title_y + 0.012
 
     empty_h = mlines.Line2D([], [], color='none')
-    top_handles = [empty_h, b1, b2, b3]
-    top_labels = ['Topology:', 'Sequential', 'Task-Ordered', 'Uncoordinated']
+    top_handles = [empty_h, b1, b2, b3, b4]
+    top_labels = ['Topology:', 'Sequential', 'Task-Ordered', 'Uncoordinated', 'Conflict-Ordered']
     anom_handles_labeled = [empty_h] + anom_handles
-    anom_labels = ['Anomalies:', 'RAW Violation', 'WAW Violation', 'Premature Consumption', 'Node Error']
+    anom_labels = ['Anomalies:', 'RAW Violation', 'WAW Violation', 'Node Error', 'Premature Consumption']
 
-    leg1 = fig.legend(top_handles, top_labels, loc='lower right', bbox_to_anchor=(0.445, leg_anchor_y),
-                      ncol=4, frameon=False, fontsize=5.0, handlelength=0.75, handletextpad=0.2, columnspacing=0.35, borderaxespad=0.0)
-    leg2 = fig.legend(anom_handles_labeled, anom_labels, loc='lower left', bbox_to_anchor=(0.470, leg_anchor_y),
-                      ncol=5, frameon=False, fontsize=5.0, handlelength=0.75, handletextpad=0.2, columnspacing=0.35, borderaxespad=0.0)
+    leg1 = fig.legend(top_handles, top_labels, loc='lower right', bbox_to_anchor=(0.495, leg_anchor_y),
+                      ncol=5, frameon=False, fontsize=4.8, handlelength=0.7, handletextpad=0.2, columnspacing=0.30, borderaxespad=0.0)
+    leg2 = fig.legend(anom_handles_labeled, anom_labels, loc='lower left', bbox_to_anchor=(0.515, leg_anchor_y),
+                      ncol=5, frameon=False, fontsize=4.8, handlelength=0.9, handletextpad=0.2, columnspacing=0.30, borderaxespad=0.0)
 
     leg1.get_texts()[0].set_fontweight('bold')
     leg1.get_texts()[0].set_color('#111')

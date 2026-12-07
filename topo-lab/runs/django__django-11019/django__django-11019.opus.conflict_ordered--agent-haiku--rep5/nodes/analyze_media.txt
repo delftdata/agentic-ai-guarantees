@@ -1,0 +1,276 @@
+# Analysis of Media Class and MediaOrderConflictWarning Issue
+
+## Current Implementation Summary
+
+### Key Components and Line Numbers
+
+**Media.__init__ (lines 44-52):**
+```python
+def __init__(self, media=None, css=None, js=None):
+    if media is not None:
+        css = getattr(media, 'css', {})
+        js = getattr(media, 'js', [])
+    else:
+        if css is None:
+            css = {}
+        if js is None:
+            js = []
+    self._css_lists = [css]
+    self._js_lists = [js]
+```
+
+The Media object stores CSS and JS as lists of lists (_css_lists and _js_lists), not as single merged lists.
+
+**Media._js property (lines 65-71):**
+```python
+@property
+def _js(self):
+    js = self._js_lists[0]
+    # filter(None, ...) avoids calling merge() with empty lists.
+    for obj in filter(None, self._js_lists[1:]):
+        js = self.merge(js, obj)
+    return js
+```
+
+The _js property iterates through _js_lists and applies pairwise merge sequentially.
+
+**Media.merge static method (lines 123-154):**
+```python
+@staticmethod
+def merge(list_1, list_2):
+    """
+    Merge two lists while trying to keep the relative order of the elements.
+    Warn if the lists have the same two elements in a different relative
+    order.
+
+    For static assets it can be important to have them included in the DOM
+    in a certain order. In JavaScript you may not be able to reference a
+    global or in CSS you might want to override a style.
+    """
+    # Start with a copy of list_1.
+    combined_list = list(list_1)
+    last_insert_index = len(list_1)
+    # Walk list_2 in reverse, inserting each element into combined_list if
+    # it doesn't already exist.
+    for path in reversed(list_2):
+        try:
+            # Does path already exist in the list?
+            index = combined_list.index(path)
+        except ValueError:
+            # Add path to combined_list since it doesn't exist.
+            combined_list.insert(last_insert_index, path)
+        else:
+            if index > last_insert_index:
+                warnings.warn(
+                    'Detected duplicate Media files in an opposite order:\n'
+                    '%s\n%s' % (combined_list[last_insert_index], combined_list[index]),
+                    MediaOrderConflictWarning,
+                )
+            # path already exists in the list. Update last_insert_index so
+            # that the following elements are inserted in front of this one.
+            last_insert_index = index
+    return combined_list
+```
+
+The merge method processes two lists and uses a last_insert_index pointer to track where new items should be inserted. When an item from list_2 is found to already exist in combined_list at an index > last_insert_index, it triggers a warning.
+
+**Media.__add__ method (lines 156-160):**
+```python
+def __add__(self, other):
+    combined = Media()
+    combined._css_lists = self._css_lists + other._css_lists
+    combined._js_lists = self._js_lists + other._js_lists
+    return combined
+```
+
+The __add__ method concatenates _css_lists and _js_lists rather than merging them immediately.
+
+## Root Cause of Spurious Warnings
+
+### The Problem Scenario (from issue description)
+
+Given:
+- ColorPicker: js=['color-picker.js']
+- SimpleTextWidget: js=['text-editor.js']
+- FancyTextWidget: js=['text-editor.js', 'text-editor-extras.js', 'color-picker.js']
+
+When constructing MyForm:
+1. ColorPicker().media + SimpleTextWidget().media produces:
+   - _js_lists = [['color-picker.js'], ['text-editor.js']]
+   - When _js property is accessed, merge(['color-picker.js'], ['text-editor.js']) returns ['color-picker.js', 'text-editor.js']
+   - This creates an artificial constraint that color-picker.js must come before text-editor.js
+
+2. Result + FancyTextWidget().media produces:
+   - _js_lists = [['color-picker.js'], ['text-editor.js'], ['text-editor.js', 'text-editor-extras.js', 'color-picker.js']]
+   - First merge: ['color-picker.js'] + ['text-editor.js'] → ['color-picker.js', 'text-editor.js']
+   - Second merge: ['color-picker.js', 'text-editor.js'] + ['text-editor.js', 'text-editor-extras.js', 'color-picker.js']
+     - Walking reversed list_2: 'color-picker.js', 'text-editor-extras.js', 'text-editor.js'
+     - 'color-picker.js' found at index 0 (< last_insert_index=2), no warning, last_insert_index=0
+     - 'text-editor-extras.js' not found, inserted at index 0
+     - 'text-editor.js' found at index 2 (> last_insert_index=0), **FALSE WARNING TRIGGERED**
+
+The warning compares combined_list[0] (now 'text-editor-extras.js') with combined_list[2] ('text-editor.js'), reporting them as the conflict.
+
+### Why This Happens
+
+The pairwise merge approach combines two lists at a time, then uses that result to merge with the next list. Each pairwise merge operation creates artificial ordering constraints that shouldn't exist. The merge algorithm only sees local constraints between two lists, not the global constraint graph across all lists.
+
+The correct global order should be: text-editor.js, text-editor-extras.js, color-picker.js (respecting all dependencies). But pairwise merging creates:
+1. First pair: color-picker.js < text-editor.js (artificial)
+2. Second merge conflicts because the third list has text-editor.js < color-picker.js
+
+## Intended Fix
+
+### Change Strategy
+
+**1. Modify Media.merge() to handle list-of-lists (topological sort approach)**
+
+Instead of merging two lists pairwise, the merge method should:
+- Accept a list of lists as input
+- Build a dependency/ordering graph from all lists simultaneously
+- Use topological sort to produce a final ordering that respects all constraints
+- Only warn when there's a genuine conflict (cycle in the dependency graph)
+
+The key insight: treat each list as a sequence of precedence constraints. Element A must come before element B if they appear in that order in any list. When merging multiple lists at once, we can detect which constraints are consistent and which represent genuine conflicts.
+
+**2. Modify Media._js and Media._css properties**
+
+Change from sequential pairwise merging:
+```python
+for obj in filter(None, self._js_lists[1:]):
+    js = self.merge(js, obj)
+```
+
+To all-at-once merging:
+```python
+js = self.merge(self._js_lists)
+```
+
+This requires updating merge() signature and logic to accept a list of lists.
+
+**3. Preserve Media.__add__() behavior**
+
+Keep __add__() concatenating lists as-is (line 156-160), since we want to defer merging until the final result is accessed. The key change is that when _js/_css properties are accessed, all accumulated lists are merged together in one operation using global constraint analysis rather than pairwise operations.
+
+## Exact Code Sections That Must Change
+
+### Section 1: Media.merge() method (lines 123-154)
+
+**Current:**
+```python
+@staticmethod
+def merge(list_1, list_2):
+    """
+    Merge two lists while trying to keep the relative order of the elements.
+    Warn if the lists have the same two elements in a different relative
+    order.
+
+    For static assets it can be important to have them included in the DOM
+    in a certain order. In JavaScript you may not be able to reference a
+    global or in CSS you might want to override a style.
+    """
+    # Start with a copy of list_1.
+    combined_list = list(list_1)
+    last_insert_index = len(list_1)
+    # Walk list_2 in reverse, inserting each element into combined_list if
+    # it doesn't already exist.
+    for path in reversed(list_2):
+        try:
+            # Does path already exist in the list?
+            index = combined_list.index(path)
+        except ValueError:
+            # Add path to combined_list since it doesn't exist.
+            combined_list.insert(last_insert_index, path)
+        else:
+            if index > last_insert_index:
+                warnings.warn(
+                    'Detected duplicate Media files in an opposite order:\n'
+                    '%s\n%s' % (combined_list[last_insert_index], combined_list[index]),
+                    MediaOrderConflictWarning,
+                )
+            # path already exists in the list. Update last_insert_index so
+            # that the following elements are inserted in front of this one.
+            last_insert_index = index
+    return combined_list
+```
+
+**Must change to:** A method that accepts a list of lists and uses topological sort to merge all lists simultaneously while detecting only genuine ordering conflicts.
+
+### Section 2: Media._js property (lines 65-71)
+
+**Current:**
+```python
+@property
+def _js(self):
+    js = self._js_lists[0]
+    # filter(None, ...) avoids calling merge() with empty lists.
+    for obj in filter(None, self._js_lists[1:]):
+        js = self.merge(js, obj)
+    return js
+```
+
+**Must change to:** Call merge() once with all _js_lists, e.g.:
+```python
+@property
+def _js(self):
+    # filter(None, ...) avoids calling merge() with empty lists.
+    return self.merge(list(filter(None, self._js_lists)))
+```
+
+### Section 3: Media._css property (lines 57-63)
+
+**Current:**
+```python
+@property
+def _css(self):
+    css = self._css_lists[0]
+    # filter(None, ...) avoids calling merge with empty dicts.
+    for obj in filter(None, self._css_lists[1:]):
+        css = {
+            medium: self.merge(css.get(medium, []), obj.get(medium, []))
+            for medium in css.keys() | obj.keys()
+        }
+    return css
+```
+
+**Must change to:** Call merge() once per medium with all CSS lists for that medium, e.g.:
+```python
+@property
+def _css(self):
+    css_lists = list(filter(None, self._css_lists))
+    if not css_lists:
+        return {}
+    # Collect all media types
+    all_media = set()
+    for css_dict in css_lists:
+        all_media.update(css_dict.keys())
+    # Merge for each medium
+    css = {}
+    for medium in all_media:
+        # Get all lists for this medium
+        medium_lists = [css_dict.get(medium, []) for css_dict in css_lists]
+        css[medium] = self.merge(medium_lists)
+    return css
+```
+
+## Implementation Requirements
+
+The new merge() method must:
+
+1. **Accept** `list_of_lists` - a list containing zero or more lists to merge
+2. **Build a constraint graph** from all input lists: for each list, every adjacent pair (item_i, item_i+1) represents a constraint that item_i must come before item_i+1
+3. **Detect conflicts** - if the graph has a cycle (genuine ordering conflict), emit warning and return a reasonable fallback
+4. **Use topological sort** (available via django.utils.topological_sort) to produce final ordering that respects all non-conflicting constraints
+5. **Return** the merged list respecting the topological ordering
+6. **Handle edge cases**: empty lists, single list, all empty lists
+
+The key advantage: when all three media objects (ColorPicker, SimpleTextWidget, FancyTextWidget) are considered together in a single merge operation, the algorithm sees:
+- Constraint: color-picker.js → text-editor.js (from first two)
+- Constraint: text-editor.js → text-editor-extras.js (from third)
+- Constraint: text-editor-extras.js → color-picker.js (from third)
+
+This creates a cycle (genuine conflict would be real), but in this scenario, the actual constraints are:
+- text-editor.js → text-editor-extras.js (from third, explicitly stated)
+- And no genuine constraint between color-picker.js and text-editor.js (they appear in different relative orders in different lists, with no explicit dependency)
+
+A proper topological merge would recognize that color-picker.js is independent and can go anywhere, respecting only the text-editor.js → text-editor-extras.js dependency from the third list.

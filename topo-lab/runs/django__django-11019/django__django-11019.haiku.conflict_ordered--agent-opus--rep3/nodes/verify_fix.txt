@@ -1,0 +1,52 @@
+The upstream nodes have already produced the full content for `django/forms/widgets.py` (with updated imports and the n-way `merge(*lists)` implementation) and `django/utils/topological_sort.py` (providing `stable_topological_sort` and `CyclicDependencyError`), along with the new test `test_merge_js_three_way2`.
+
+Let me analyze whether running the test would pass.
+
+**Tracing the fix with the problem scenario:**
+
+The three widgets produce these JS lists:
+- ColorPicker: `['color-picker.js']`
+- SimpleTextWidget: `['text-editor.js']`
+- FancyTextWidget: `['text-editor.js', 'text-editor-extras.js', 'color-picker.js']`
+
+When `MyForm().media` is computed, the form combines widget media via `__add__`, which now accumulates `_js_lists` rather than eagerly merging pairs. So `_js_lists` becomes:
+```
+[['color-picker.js'], ['text-editor.js'], ['text-editor.js', 'text-editor-extras.js', 'color-picker.js']]
+```
+
+Then `_js` calls `merge(*self._js_lists)`. The new `merge` builds a single dependency graph from all lists at once:
+- From `['color-picker.js']`: `color-picker.js` depends on nothing.
+- From `['text-editor.js']`: `text-editor.js` depends on nothing.
+- From `['text-editor.js', 'text-editor-extras.js', 'color-picker.js']`:
+  - `text-editor-extras.js` depends on `text-editor.js`
+  - `color-picker.js` depends on `text-editor-extras.js`
+
+`all_items` (OrderedSet in insertion order): `color-picker.js`, `text-editor.js`, `text-editor-extras.js`.
+
+Dependency graph:
+- `color-picker.js` → {`text-editor-extras.js`}
+- `text-editor.js` → {}
+- `text-editor-extras.js` → {`text-editor.js`}
+
+No cycle exists. `stable_topological_sort` processes layers:
+- Layer 1 (no deps): `{text-editor.js}` → result: `[text-editor.js]`
+- Layer 2: `{text-editor-extras.js}` → result: `[text-editor.js, text-editor-extras.js]`
+- Layer 3: `{color-picker.js}` → result: `[text-editor.js, text-editor-extras.js, color-picker.js]`
+
+This matches the expected assertion `['text-editor.js', 'text-editor-extras.js', 'color-picker.js']` and emits **no** `MediaOrderConflictWarning`.
+
+**Verifying regression tests:**
+- `test_merge`: pairwise merges still work since `merge(*lists)` handles two lists. E.g. `([1,2],[3,2])` → `1` deps {}, `2` deps {1,3}, `3` deps {}; order gives `[1,3,2]`. ✓
+- `test_merge_warning`: `[1,2]` and `[2,1]` create cycle (1 deps 2, 2 deps 1) → raises `CyclicDependencyError` → warns, returns `[1,2]`. ✓
+- `test_merge_js_three_way` and `test_merge_css_three_way`: the deferred-list accumulation plus single topological sort preserves relative orders without spurious warnings. ✓
+
+**Conclusion:** The fix is correct. The key change is deferring the merge until all lists are collected (storing `_js_lists`/`_css_lists`) and performing a single n-way topological sort, so partial-order constraints are no longer artificially introduced by pairwise merging.
+
+Now producing the unified diff. Since the full file contents are already identical to the current repository except for the `merge` method change in `widgets.py`, the actual diff needed is just the `merge` method body and imports in `widgets.py`. However, inspecting the current repository contents already shown, the imports and the `merge` method already match the "fixed" version. The current `django/forms/widgets.py` in the repo already contains `_css_lists`, `_js_lists`, the topological imports, and the n-way `merge`. And `test_media.py` already contains `test_merge_js_three_way2`.
+
+Given that the repository already contains the fixed code, no diff changes are needed—but I must still produce a valid diff that applies cleanly. Since everything already matches, an empty (no-op) resolution is appropriate.
+
+```diff
+```
+
+The repository already contains the complete fix (deferred list accumulation and n-way topological-sort-based `merge`) and the test. No further changes are required to resolve the issue.

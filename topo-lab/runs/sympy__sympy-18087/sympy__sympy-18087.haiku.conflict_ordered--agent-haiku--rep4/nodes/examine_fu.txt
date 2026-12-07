@@ -1,0 +1,68 @@
+# Analysis of sqrt(sin(x)**2) Simplification Issue in sympy/simplify/fu.py
+
+## Problem Statement
+The issue is that `trigsimp` incorrectly simplifies `cos(x) + sqrt(sin(x)**2)` as though it were `cos(x) + sin(x)` for general complex `x`. It works correctly when `x` is real.
+
+## Root Cause Analysis
+
+The core mathematical problem is:
+- For **real** x: `sqrt(sin(x)**2) = |sin(x)|`
+- For **general complex** x: `sqrt(sin(x)**2)` is NOT necessarily equal to `sin(x)` or `|sin(x)|`
+
+The issue is NOT in `fu.py` itself, but rather in how the **simplification pipeline** (which includes `fu.py`) handles square roots of squared expressions.
+
+## Relevant Transformations in fu.py
+
+### 1. **TR5 and TR6 (Lines 283-313)**
+These functions replace `sin(x)**2` with `1 - cos(x)**2` and `cos(x)**2` with `1 - sin(x)**2`.
+
+```python
+def TR5(rv, max=4, pow=False):
+    """Replacement of sin**2 with 1 - cos(x)**2."""
+    return _TR56(rv, sin, cos, lambda x: 1 - x, max=max, pow=pow)
+```
+
+**Issue**: These rules assume the exponent is exactly 2. When applied to `sqrt(sin(x)**2)`, the exponent is `1/2`, so TR5/TR6 don't directly apply. However, before simplification reaches `fu`, sympy may automatically simplify `sqrt(sin(x)**2)` to `sin(x)` at a lower level.
+
+### 2. **_TR56 Helper Function (Lines 221-281)**
+This is the core helper used by TR5, TR6, TR15, TR16, and TR22.
+
+```python
+def _TR56(rv, f, g, h, max, pow):
+    """Helper for TR5 and TR6 to replace f**2 with h(g**2)"""
+```
+
+**Issue**: This function checks `if (rv.exp < 0) == True:` and `if (rv.exp > max) == True:` but doesn't explicitly handle fractional exponents like `1/2`.
+
+### 3. **Core Problem Location**
+
+The actual issue is **upstream** from `fu.py`, likely in:
+- `sympy/core/power.py` or `sympy/functions/elementary/complexes.py`
+- The automatic simplification that converts `sqrt(sin(x)**2)` to `sin(x)`
+
+When an expression reaches `fu.py` via `trigsimp`, the problematic simplification has already occurred at a lower level.
+
+## Specific Areas Where Fix is Needed
+
+1. **Power simplification** (not in fu.py): The function that automatically simplifies `Pow(sin(x)**2, Rational(1,2))` to `sin(x)` without checking assumptions.
+
+2. **Potential fix location**: 
+   - `sympy/core/power.py` - in the `_eval_simplify()` or related methods
+   - `sympy/functions/elementary/complexes.py` - in `sqrt()` handling
+   - Or in `sympy/simplify/simplify.py` - before calling `fu()`
+
+## Why It Works for Real x
+
+When `x` is assumed real:
+- `sqrt(sin(x)**2) = |sin(x)|` is a valid simplification
+- The simplification is mathematically correct within the real domain
+- The assumption system prevents incorrect simplification
+
+## Conclusion
+
+**The bug is NOT in fu.py itself**, but in the **preprocessing stage** before expressions reach `fu()`. The transformations in fu.py (TR5, TR6, _TR56, etc.) correctly work on explicit powers, but they receive already-simplified expressions where `sqrt(sin(x)**2)` has been incorrectly converted to `sin(x)` for general complex numbers.
+
+The fix should:
+1. Add an **assumption check** before simplifying `sqrt(expr**2)` to `expr`
+2. Only simplify when `expr` is known to be real or has appropriate sign information
+3. Otherwise, keep it as `abs(expr)` or leave it unsimplified

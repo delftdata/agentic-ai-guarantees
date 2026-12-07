@@ -1,0 +1,38 @@
+The file contains two username validators:
+
+1. **ASCIIUsernameValidator** — extends `validators.RegexValidator`, uses regex `r'^[\w.@+-]+$'` with `flags = re.ASCII`, so `\w` only matches ASCII alphanumerics plus underscore.
+
+2. **UnicodeUsernameValidator** — extends `validators.RegexValidator`, uses the same regex `r'^[\w.@+-]+$'` with `flags = 0`, so `\w` matches Unicode letters/digits.
+
+**The problem:**
+Both validators use `^...$` for anchoring. In Python regexes, `$` matches not only at the end of the string but also just before a trailing newline. This means a username like `"foo\n"` would incorrectly pass validation, since `$` matches before that final `\n`.
+
+**The fix:**
+Replace `^` and `$` with `\A` and `\Z`, which anchor strictly at the start and absolute end of the string (no newline exception). The regex becomes `r'\A[\w.@+-]+\Z'` in both validators.
+
+Both validators are decorated with `@deconstructible`, which means changing the regex alters their deconstructed form. However, since `User.username` field references these validator classes (not literal regex strings) in migrations, the change should not require a new migration for the default User model.
+
+Here is the diff to resolve the issue:
+
+```diff
+--- a/django/contrib/auth/validators.py
++++ b/django/contrib/auth/validators.py
+@@ -7,7 +7,7 @@ from django.utils.translation import gettext_lazy as _
+ 
+ @deconstructible
+ class ASCIIUsernameValidator(validators.RegexValidator):
+-    regex = r'^[\w.@+-]+$'
++    regex = r'\A[\w.@+-]+\Z'
+     message = _(
+         'Enter a valid username. This value may contain only English letters, '
+         'numbers, and @/./+/-/_ characters.'
+@@ -17,7 +17,7 @@ class ASCIIUsernameValidator(validators.RegexValidator):
+ 
+ @deconstructible
+ class UnicodeUsernameValidator(validators.RegexValidator):
+-    regex = r'^[\w.@+-]+$'
++    regex = r'\A[\w.@+-]+\Z'
+     message = _(
+         'Enter a valid username. This value may contain only letters, '
+         'numbers, and @/./+/-/_ characters.'
+```

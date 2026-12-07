@@ -1,0 +1,63 @@
+## Analysis of the Root Cause
+
+### Current Architecture
+
+The `Media` class stores CSS/JS definitions as lists-of-lists (`_css_lists`, `_js_lists`). When `Media` objects are combined via `__add__`, these lists are concatenated rather than merged:
+
+```python
+def __add__(self, other):
+    combined = Media()
+    combined._css_lists = self._css_lists + other._css_lists
+    combined._js_lists = self._js_lists + other._js_lists
+    return combined
+```
+
+The actual merging is deferred to the `_css`/`_js` properties, which fold the lists together **pairwise, left-to-right**:
+
+```python
+js = self._js_lists[0]
+for obj in filter(None, self._js_lists[1:]):
+    js = self.merge(js, obj)
+return js
+```
+
+So for widgets A + B + C, Django computes `merge(merge(A, B), C)`.
+
+### The Root Cause
+
+The fundamental problem is that **`merge` operates on only two lists at a time and treats the full ordering of each intermediate result as a set of hard ordering constraints** — but intermediate results contain *accidental* orderings that were never required by any actual widget.
+
+Walking through the issue's example:
+
+1. `ColorPicker.media` = `['color-picker.js']`
+2. `SimpleTextWidget.media` = `['text-editor.js']`
+3. `FancyTextWidget.media` = `['text-editor.js', 'text-editor-extras.js', 'color-picker.js']`
+
+The merge proceeds as `merge(merge(CP, STW), FTW)`:
+
+- `merge(['color-picker.js'], ['text-editor.js'])` → `['color-picker.js', 'text-editor.js']`
+
+   This step **invents** a constraint: "color-picker.js must come before text-editor.js." But no widget ever declared this! These two files never co-occur in any single widget's media definition, so there is genuinely *no* ordering requirement between them. The ordering is purely an artifact of concatenation order.
+
+- Next, `merge(['color-picker.js', 'text-editor.js'], ['text-editor.js', 'text-editor-extras.js', 'color-picker.js'])`:
+
+   The second list requires `color-picker.js` **after** `text-editor.js`, but the (fabricated) first-list constraint requires it **before**. These contradict, so `MediaOrderConflictWarning` fires — even though the real constraints (only `text-editor.js` before `text-editor-extras.js`) are perfectly satisfiable.
+
+### Why the Warning Message Is Also Misleading
+
+The warning reports `text-editor-extras.js` and `text-editor.js` as the conflicting pair, but the actual contradiction is between `color-picker.js` and `text-editor.js`. This happens because the conflict is detected while `last_insert_index` is positioned based on where a *different* element was found, so the reported indices (`combined_list[last_insert_index]` and `combined_list[index]`) don't correspond to the element actually triggering the conflict.
+
+### Why the Result Is Worse Than Naïve Concatenation
+
+The final (post-warning) order is also wrong because once `merge` has baked the accidental `color-picker.js` → `text-editor.js` constraint into the intermediate result, it has no way to recover the correct ordering. The result is worse than the pre-1.11 naïve behavior because the spurious constraint actively forces files into an invalid arrangement.
+
+### The Key Insight for a Fix
+
+The pairwise two-list reduction **loses information**: it cannot distinguish genuine ordering requirements (files that co-occur within one widget, e.g. `text-editor.js` before `text-editor-extras.js`) from accidental ones (relative order between files that never co-occur, e.g. `color-picker.js` vs `text-editor.js`).
+
+The correct approach is to:
+1. Treat each original media list as a source of ordering constraints **only between elements that actually appear within that same list**.
+2. Build a dependency graph from all the lists at once (each list contributes edges "earlier element → later element").
+3. Perform a **topological sort** over the combined graph, warning only when there's a genuine cycle (a real conflicting-order requirement).
+
+This replaces the lossy `reduce(merge, lists)` with a single global ordering computation that respects only true constraints, eliminating the spurious warning and producing the intuitive order `text-editor.js, text-editor-extras.js, color-picker.js`.

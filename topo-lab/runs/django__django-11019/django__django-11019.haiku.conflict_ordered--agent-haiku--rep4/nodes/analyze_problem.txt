@@ -1,0 +1,136 @@
+# Analysis of Media Merging Issues with 3+ Objects
+
+## Root Cause Analysis
+
+### The Core Problem
+
+The `Media.merge()` function uses a flawed algorithm that tracks only a single `last_insert_index` position. This works fine for merging two lists, but fails catastrophically when multiple merges are performed sequentially because it doesn't properly account for all ordering constraints that have been established.
+
+### How the Algorithm Fails
+
+**Current Algorithm Logic (Lines 127-155):**
+```python
+def merge(list_1, list_2):
+    combined_list = list(list_1)
+    last_insert_index = len(list_1)
+    
+    for path in reversed(list_2):
+        try:
+            index = combined_list.index(path)
+        except ValueError:
+            combined_list.insert(last_insert_index, path)
+        else:
+            if index > last_insert_index:
+                # WARNING ISSUED HERE
+                warnings.warn(...)
+            last_insert_index = index
+    return combined_list
+```
+
+**The Flaw:**
+- `last_insert_index` only tracks ONE insertion boundary
+- When iterating `list_2` in reverse, it assumes all elements that should come before position `last_insert_index` are already present
+- This assumption breaks when previous merges have created artificial ordering constraints
+
+### Concrete Example Walkthrough
+
+Given:
+- `ColorPicker().media.js = ['color-picker.js']`
+- `SimpleTextWidget().media.js = ['text-editor.js']`
+- `FancyTextWidget().media.js = ['text-editor.js', 'text-editor-extras.js', 'color-picker.js']`
+
+**Merge 1: ColorPicker + SimpleTextWidget**
+```
+merge(['color-picker.js'], ['text-editor.js'])
+Reverse list_2: ['text-editor.js']
+- 'text-editor.js' not in combined_list
+- Insert at position 1: ['color-picker.js', 'text-editor.js']
+- last_insert_index = 1
+
+ARTIFICIAL CONSTRAINT CREATED: color-picker.js must come before text-editor.js
+```
+
+**Merge 2: (Result1) + FancyTextWidget**
+```
+merge(
+    ['color-picker.js', 'text-editor.js'],
+    ['text-editor.js', 'text-editor-extras.js', 'color-picker.js']
+)
+
+Reverse list_2: ['color-picker.js', 'text-editor-extras.js', 'text-editor.js']
+combined_list starts: ['color-picker.js', 'text-editor.js']
+last_insert_index starts: 2
+
+Process 'color-picker.js' (index=0):
+  - Found at index 0
+  - 0 > 2? NO
+  - last_insert_index = 0
+
+Process 'text-editor-extras.js' (not found):
+  - Insert at last_insert_index (0)
+  - combined_list: ['text-editor-extras.js', 'color-picker.js', 'text-editor.js']
+  - last_insert_index = 0
+
+Process 'text-editor.js' (index=2):
+  - Found at index 2
+  - 2 > 0? YES → WARNING ISSUED HERE
+  - last_insert_index = 2
+
+FINAL RESULT: ['text-editor-extras.js', 'color-picker.js', 'text-editor.js']
+```
+
+### Why This Result is Wrong
+
+**What actually happened:**
+1. The artificial constraint "color-picker before text-editor" from Merge 1 was violated
+2. The algorithm detects this violation but reports it as "text-editor-extras vs text-editor" (incorrect pairs)
+3. The final order violates the actual dependency: text-editor.js should come BEFORE text-editor-extras.js
+
+**What should happen:**
+- The correct order should be: `['text-editor.js', 'text-editor-extras.js', 'color-picker.js']`
+- No warning should be issued because there's no actual dependency conflict
+- The artificial constraint "color-picker before text-editor" shouldn't have been created in Merge 1
+
+### Why The Detection is Also Wrong
+
+The warning message reports:
+```
+'text-editor-extras.js' and 'text-editor.js'
+```
+
+But these aren't even in opposite order in the original `list_2`! The real issue is that:
+- When we insert `text-editor-extras.js` at position 0, we're placing it BEFORE `text-editor.js`
+- But `text-editor-extras.js` depends on `text-editor.js` being loaded first
+- Later, when we encounter `text-editor.js` at index 2, we're seeing it after the artificial insertion point
+
+The algorithm doesn't understand *why* items are in certain positions, so it reports misleading conflict information.
+
+### The Fundamental Design Problem
+
+The merge function implements a **local, greedy insertion strategy** that:
+
+1. **Preserves order of list_1** - assumes list_1 is already correctly ordered
+2. **Processes list_2 backwards** - tries to insert new elements while respecting existing positions
+3. **Uses single insertion boundary** - tracks only `last_insert_index`, not all ordering constraints
+
+This breaks down because:
+- In a chain of merges (A + B) + C, the result of (A + B) is treated as "already correct"
+- But it may contain artificial constraints that contradict C's legitimate requirements
+- The algorithm has no way to distinguish between "genuine dependency constraints" and "coincidental orderings from prior merges"
+
+### Why Three or More Objects Triggers This
+
+- **Two objects:** The merge is straightforward; there's only one relative ordering to establish
+- **Three or more objects:** Sequential merges accumulate constraints. Each merge sees the previous result as "truth," but that result includes artificial orderings that weren't based on actual dependencies
+
+The problem only manifests with 3+ objects because you need at least two sequential merge operations to create an artificial constraint that then conflicts with new information.
+
+## Summary
+
+**Root Cause:** The `merge()` function uses a single-boundary insertion strategy that:
+1. Treats output of previous merges as immutable
+2. Can't distinguish genuine dependencies from artificial orderings
+3. Issues false warnings when multiple valid orderings exist
+4. Produces suboptimal or incorrect final orderings
+
+**Why it fails at 3+ objects:** Sequential application of the flawed merge algorithm allows artificial constraints from earlier merges to persist and conflict with new legitimate requirements in later merges.

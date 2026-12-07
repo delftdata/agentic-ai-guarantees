@@ -1,0 +1,58 @@
+## Analysis of Media Merging Root Cause
+
+### The Root Cause
+
+The bug stems from the **pairwise, sequential two-list merge** strategy used in the `_js` and `_css` properties combined with the `merge()` method. When merging 3+ media objects, each intermediate merge flattens two lists into one, which **destroys the information about which orderings were genuine constraints and which were arbitrary artifacts**.
+
+### Detailed Breakdown
+
+**1. `Media.__add__`** accumulates the original lists without flattening:
+```python
+def __add__(self, other):
+    combined = Media()
+    combined._css_lists = self._css_lists + other._css_lists
+    combined._js_lists = self._js_lists + other._js_lists
+    return combined
+```
+This is actually correct — it preserves the separate original lists, which is the groundwork for a proper solution.
+
+**2. `_js` property** does a left-to-right fold using pairwise merges:
+```python
+js = self._js_lists[0]
+for obj in filter(None, self._js_lists[1:]):
+    js = self.merge(js, obj)
+```
+This is where the problem manifests. Each `merge()` call produces a single flat list, and that flat list is treated as if **all its element orderings are real constraints** in the next merge.
+
+**3. `merge()`** is the two-list algorithm that inserts elements of `list_2` into `list_1` while detecting opposite-order conflicts.
+
+### Why the Example Fails
+
+For the three widgets:
+- `['color-picker.js']`
+- `['text-editor.js']`
+- `['text-editor.js', 'text-editor-extras.js', 'color-picker.js']`
+
+The fold proceeds:
+- `merge(['color-picker.js'], ['text-editor.js'])` → `['color-picker.js', 'text-editor.js']`
+  - This **invents a false constraint**: color-picker.js before text-editor.js. These two files are actually independent — the ordering is purely an artifact of the fold order.
+- `merge(['color-picker.js', 'text-editor.js'], ['text-editor.js', 'text-editor-extras.js', 'color-picker.js'])`
+  - The third list genuinely requires text-editor.js before color-picker.js.
+  - This now conflicts with the invented constraint from step 1, triggering the spurious `MediaOrderConflictWarning` and producing a worse final order.
+
+### The Fundamental Limitation
+
+Pairwise merging cannot distinguish:
+- **Genuine constraints**: pairs that appear in a definite order *within a single source list* (e.g., text-editor.js before text-editor-extras.js in FancyTextWidget).
+- **Incidental orderings**: pairs that only ended up adjacent/ordered because a previous pairwise merge flattened two independent lists together.
+
+Once a pairwise merge collapses two lists into one, the incidental orderings become indistinguishable from real ones and are enforced in all subsequent merges.
+
+### The Correct Approach
+
+The problem is inherently a **topological sort / dependency graph** problem:
+- Each *individual* original media list (preserved in `_js_lists` / `_css_lists`) contributes ordering edges: for consecutive elements within one list, the earlier must come before the later.
+- Only these intra-list orderings are real constraints.
+- A topological sort over the union of all lists at once preserves genuine constraints while allowing independent files (like color-picker.js and text-editor.js) to be ordered freely — eliminating spurious warnings and producing the intuitive result `text-editor.js, text-editor-extras.js, color-picker.js`.
+
+The existing `_css_lists`/`_js_lists` structure (retaining unflattened originals) is exactly what a graph-based merge across all lists simultaneously needs. The fix is to replace the pairwise fold in `_js`/`_css` with a single merge over all lists that builds a dependency graph and performs a topological sort, raising a warning only when a genuine cycle (true opposite-order constraint) is detected.

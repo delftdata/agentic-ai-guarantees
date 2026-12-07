@@ -1,0 +1,84 @@
+# Analysis of sqrt(sin(x)**2) Simplification in trigsimp.py
+
+## Problem Context
+The issue is that `trigsimp(cos(x) + sqrt(sin(x)**2))` incorrectly simplifies to `cos(x) + sin(x)` for general complex `x`, when it should preserve the absolute value semantics: `cos(x) + abs(sin(x))`.
+
+## Code Paths That Could Affect This Issue
+
+### 1. **_futrig Function (lines 1197-1241)**
+This is a critical function that applies a series of transformations via the `tree` strategy.
+- Calls various TR (transformation rule) functions from `sympy/simplify/fu.py`
+- Uses `greedy` strategy to apply transformations
+- The transformations could potentially rewrite `sqrt(sin(x)**2)` to `sin(x)` through intermediate steps
+- This is called by `futrig()` which is a default method in `trigsimp()`
+
+**Key concern:** The `tree` includes transformations like TR5, TR6, TR11, etc. that deal with powers of sin/cos. These could inadvertently handle the sqrt case.
+
+### 2. **futrig Function (lines 1176-1195)**
+- Acts as a wrapper around `_futrig()`
+- Applies `bottom_up` traversal with `_futrig` as the transformation function
+- Has special handling for hyperbolic functions via `hyper_as_trig`
+- Sets `hyper=True` by default
+
+**Key concern:** The `bottom_up` application means every subexpression gets processed, including `sqrt(sin(x)**2)`.
+
+### 3. **_trigsimp and __trigsimp Functions (lines 898-1055)**
+- `_trigsimp` (line 900): Guard function that only processes expressions with trig functions
+- `__trigsimp` (line 906): Cached recursive helper that applies pattern matching
+- Uses matchers for division, addition, and identity patterns
+- Processes both `Mul` and `Add` expressions with specific patterns
+
+**Key concern:** While these functions focus on trigonometric identities rather than radicals, they could interact with or precede `_futrig` calls.
+
+### 4. **_replace_mul_fpowxgpow Function (lines 785-825)**
+- Helper for rewriting products of powers
+- Checks conditions: `b.is_positive or e.is_integer`
+- Used by `_match_div_rewrite` to simplify sin/cos quotients
+
+**Key concern:** The condition `e.is_integer` could potentially apply to radical exponents in ways not intended.
+
+### 5. **_match_div_rewrite Function (lines 827-862)**
+- Applies specific rewrite rules for division patterns (indices 0-13)
+- Rules work on multiplication expressions with specific function pairs
+
+**Key concern:** While focused on trig functions, the helper it calls (_replace_mul_fpowxgpow) has general logic that might apply beyond intended scope.
+
+### 6. **trigsimp Function (lines 408-454)**
+- Main entry point with method selection
+- Routes to `futrig()`, `trigsimp_groebner()`, or other methods
+- The default method is 'matching' which calls `futrig(x)`
+
+**Key concern:** The default path goes through `futrig()` -> `_futrig()` -> various TR functions, so issues in that chain affect the default behavior.
+
+## Transformation Rule Context
+
+The problematic transformation likely occurs in one of these TR functions from fu.py that are called by _futrig:
+- **TR5**: Reduces sin/cos powers - could potentially handle `sqrt(sin(x)**2)`
+- **TR6**: Similar to TR5 but for cos
+- **TR15, TR16**: Handle positive/negative powers of sin/cos
+- **TR11, TR14**: Double angle reduction and factored identities
+
+These are applied via greedy strategy (line 1220: `e = greedy(tree, objective=Lops)(e)`)
+
+## Assessment: Where Fix Should Be Applied
+
+**Primary location:** `sympy/simplify/fu.py` - The TR transformation rules, particularly TR5, TR6, TR15, and TR16, need to properly handle the sqrt case and not unwrap `sqrt(sin(x)**2)` to `sin(x)` for general complex arguments.
+
+**Secondary location:** `sympy/simplify/trigsimp.py` - Potential locations for defensive fixes:
+
+1. **_futrig function (lines 1197-1241)**: Could add a guard to skip certain transformations when the expression contains square roots of squared trig functions.
+
+2. **futrig function (lines 1176-1195)**: Could add pre-processing or post-processing logic to protect sqrt expressions.
+
+3. **_trigsimp and __trigsimp functions (lines 900-1055)**: Could add pattern guards to prevent certain rewrites when radicals are involved.
+
+4. **_replace_mul_fpowxgpow function (line 785-825)**: The condition checking at line 793 (`if b.is_positive or e.is_integer:`) needs review - sqrt expressions should not automatically simplify squared trig terms.
+
+## Conclusion
+
+The fix likely belongs **primarily in fu.py** (in the TR transformation rules), but **may require complementary changes in trigsimp.py** at:
+- `_futrig()` to add guards before greedy application
+- `_replace_mul_fpowxgpow()` to handle radical exponents more carefully
+- Potentially in `futrig()` or `_trigsimp()` to protect certain expression structures
+
+The root cause is that radical exponents (like 1/2 in sqrt) are not being distinguished from integer exponents in the simplification heuristics, allowing incorrect unwrapping of `sqrt(x**2)` to `x`.

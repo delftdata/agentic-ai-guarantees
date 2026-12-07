@@ -1,0 +1,32 @@
+diff --git a/sympy/simplify/tests/test_trigsimp.py b/sympy/simplify/tests/test_trigsimp.py
+index bf15ee07a9..ded80d72b1 100644
+--- a/sympy/simplify/tests/test_trigsimp.py
++++ b/sympy/simplify/tests/test_trigsimp.py
+@@ -444,6 +444,27 @@ def test_Piecewise():
+     assert trigsimp(Piecewise((e1, e3 < e2), (e3, True))) == \
+         Piecewise((e1, e3 < s2), (e3, True))
+ 
++
++def test_issue_18087():
++    # trigsimp should not incorrectly simplify sqrt(sin(x)**2) to sin(x)
++    # for general complex x (issue #18087)
++    x = Symbol('x')
++    expr = cos(x) + sqrt(sin(x)**2)
++    result = trigsimp(expr)
++    # it must NOT simplify to cos(x) + sin(x) for general complex x
++    assert result != cos(x) + sin(x)
++    # the acceptable results leave the sqrt (or rewrite it as Abs)
++    from sympy import Abs
++    assert result in (cos(x) + sqrt(sin(x)**2), cos(x) + Abs(sin(x)))
++
++    # for real x, sqrt(sin(x)**2) is Abs(sin(x)) already at construction
++    xr = Symbol('x', real=True)
++    expr_real = cos(xr) + sqrt(sin(xr)**2)
++    result_real = trigsimp(expr_real)
++    assert result_real != cos(xr) + sin(xr)
++    assert result_real in (cos(xr) + Abs(sin(xr)), cos(xr) + sqrt(sin(xr)**2))
++
++
+ def test_trigsimp_old():
+     x, y = symbols('x,y')
+ 

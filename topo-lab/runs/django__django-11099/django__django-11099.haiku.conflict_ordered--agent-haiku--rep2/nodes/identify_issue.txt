@@ -1,0 +1,99 @@
+# Analysis of Username Validator Regex Issue
+
+## Current State of django/contrib/auth/validators.py
+
+The file `django/contrib/auth/validators.py` contains two validator classes for usernames:
+
+1. **ASCIIUsernameValidator**
+   - Current regex pattern: `r'^[\w.@+-]+$'`
+   - Used for ASCII-only usernames
+   - Inherits from `validators.RegexValidator`
+
+2. **UnicodeUsernameValidator**
+   - Current regex pattern: `r'^[\w.@+-]+$'`
+   - Used for Unicode usernames
+   - Inherits from `validators.RegexValidator`
+
+## Problem Identified
+
+Both validators use the regex pattern `r'^[\w.@+-]+$'` which has a critical security/correctness issue:
+
+### Python Regex Quirk
+In Python regular expressions, the `$` metacharacter has unexpected behavior:
+- It matches at the end of the string
+- **It also matches immediately before a trailing newline character**
+
+This means the current validators will incorrectly accept usernames that end with a newline character.
+
+### Concrete Example of the Bug
+```
+Username: "john\n" (the string "john" followed by a newline)
+Current regex: r'^[\w.@+-]+$'
+Expected result: FAIL validation (newline is not an allowed character)
+Actual result: PASS validation (bug - $ matches before the \n)
+```
+
+## Root Cause
+The issue stems from Python's regex engine treating `$` as matching either:
+1. At the end of the string, OR
+2. At a position immediately before a trailing newline character
+
+This is documented behavior but creates a security/correctness vulnerability for input validation.
+
+## Solution Required
+
+Replace both `^` and `$` anchors with `\A` and `\Z` anchors:
+
+### Anchor Comparison
+| Anchor | Behavior | Matches Newline? |
+|--------|----------|------------------|
+| `^` | Matches start of string or after newline | Yes (after) |
+| `$` | Matches end of string or before newline | Yes (before) |
+| `\A` | Matches only at start of string | No |
+| `\Z` | Matches only at end of string | No |
+
+### Corrected Regex Pattern
+**From:** `r'^[\w.@+-]+$'`
+**To:** `r'\A[\w.@+-]+\Z'`
+
+### Why This Works
+- `\A` ensures matching starts at the absolute beginning of the string only
+- `\Z` ensures matching ends at the absolute end of the string only
+- Newline characters (and any characters before/after them) will not match
+- Username "john\n" will correctly FAIL validation
+
+## Changes Required
+
+Both validator classes need their `regex` attribute updated:
+
+**ASCIIUsernameValidator:**
+```python
+# Change from:
+regex = r'^[\w.@+-]+$'
+
+# Change to:
+regex = r'\A[\w.@+-]+\Z'
+```
+
+**UnicodeUsernameValidator:**
+```python
+# Change from:
+regex = r'^[\w.@+-]+$'
+
+# Change to:
+regex = r'\A[\w.@+-]+\Z'
+```
+
+## Impact Assessment
+
+- **Breaking Changes:** None - this is a correctness fix that rejects invalid input
+- **Backward Compatibility:** Maintains compatibility with all valid usernames
+- **Security:** Improves security by properly rejecting malformed usernames with trailing newlines
+- **Scope:** Minimal - only affects two regex patterns in one file
+
+## Verification
+
+After the fix, the validators should:
+- ✓ Accept: `"john"`, `"user.name"`, `"test@example"`, `"user+tag"`, `"user-name"`
+- ✗ Reject: `"john\n"`, `"user\n"`, `"test\r\n"`
+- Maintain all existing valid username acceptance

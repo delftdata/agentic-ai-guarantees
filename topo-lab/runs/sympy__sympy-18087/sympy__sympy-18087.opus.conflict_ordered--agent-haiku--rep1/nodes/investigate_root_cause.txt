@@ -1,0 +1,174 @@
+# Analysis of the sqrt(sin(x)**2) Simplification Bug
+
+## Problem Statement
+The issue is that `trigsimp(cos(x) + sqrt(sin(x)**2))` incorrectly simplifies to `cos(x) + sin(x)` for general complex x, when it should remain as `cos(x) + sqrt(sin(x)**2)` or simplify to `cos(x) + abs(sin(x))`.
+
+For real x, `sqrt(sin(x)**2) = abs(sin(x))`, but for complex x, this simplification is invalid.
+
+## Root Cause Analysis
+
+The bug is NOT primarily in fu.py's transformation rules (TR5, TR6, _TR56). These rules are designed to work with explicit **even integer** exponents like `sin(x)**2`, `sin(x)**4`, etc.
+
+The real culprit is in **sympy's core power simplification** and how it interacts with the assumption system. Specifically:
+
+1. When SymPy encounters `sqrt(sin(x)**2)` = `sin(x)**(1/2 * 2)` = `sin(x)**1`, it **automatically simplifies** this to `sin(x)` through core evaluation rules.
+
+2. This happens **before** fu.py's transformation rules even get a chance to run.
+
+3. The issue is in the **Pow class's automatic evaluation** in `sympy/core/power.py`, not in fu.py.
+
+However, examining fu.py more closely, there IS a secondary issue:
+
+## Secondary Issue in fu.py
+
+In the file `sympy/simplify/fu.py`, the function `_TR56` (and its callers `TR5` and `TR6`) contains this logic:
+
+```python
+def _TR56(rv, f, g, h, max, pow):
+    def _f(rv):
+        # ... code ...
+        if not (rv.is_Pow and rv.base.func == f):
+            return rv
+        if not rv.exp.is_real:
+            return rv
+
+        if (rv.exp < 0) == True:
+            return rv
+        if (rv.exp > max) == True:
+            return rv
+        if rv.exp == 2:
+            return h(g(rv.base.args[0])**2)
+        else:
+            if rv.exp == 4:
+                e = 2
+            elif not pow:
+                if rv.exp % 2:  # <-- THIS LINE
+                    return rv
+                e = rv.exp//2
+            # ... rest ...
+```
+
+The check `if rv.exp % 2` is problematic because:
+- It only works correctly when `rv.exp` is an integer
+- If `rv.exp = 0.5` (from `sqrt(sin(x)**2)` being `sin(x)**0.5`), the modulo operation doesn't work as intended
+- The condition `rv.exp % 2` with float exponents behaves unexpectedly
+
+However, **the real problem is earlier in the pipeline**: the automatic simplification that converts `sin(x)**(1/2 * 2)` to `sin(x)**1` to `sin(x)`.
+
+## The Actual Fix Location
+
+The issue is that **the Pow class automatic simplification** in `sympy/core/power.py` is simplifying `sin(x)**2**(1/2)` = `sin(x)**1` without checking whether the base is a trig function that could be negative (in the complex domain).
+
+But this is outside fu.py. Looking strictly at fu.py:
+
+## fu.py's Role in the Problem
+
+The simplification chain in `fu()` function includes:
+
+```python
+def fu(rv, measure=lambda x: (L(x), x.count_ops())):
+    # ...
+    rv = TR1(rv)
+    if rv.has(tan, cot):
+        rv1 = fRL1(rv)
+        # ...
+    if rv.has(sin, cos):
+        rv1 = fRL2(rv)
+        rv2 = TR8(TRmorrie(rv1))
+        rv = min([was, rv, rv1, rv2], key=measure)
+    return min(TR2i(rv), rv, key=measure)
+```
+
+By the time `fu()` is called, `sqrt(sin(x)**2)` has already been converted to `sin(x)` by core evaluation. So fu.py never sees the original `sqrt()` expression.
+
+## Precise Root Cause in Context
+
+The issue is **not in fu.py itself**, but in how SymPy's core simplifies `sqrt(expr**2)`:
+
+1. `sqrt(sin(x)**2)` = `Pow(sin(x)**2, Rational(1,2))`
+2. Core simplification: `Pow(a**b, c)` → `a**(b*c)` 
+3. This gives: `sin(x)**(2 * Rational(1,2))` = `sin(x)**1` = `sin(x)`
+4. This assumes `sin(x) >= 0`, which is false for general complex x
+
+## Where the Problem Actually Manifests in fu.py
+
+However, if we consider that some intermediate forms might reach fu.py with exponent `0.5` or similar half-integer values, then **_TR56** has a logical issue:
+
+**Location: sympy/simplify/fu.py, function `_TR56`, the `_f` inner function**
+
+**Lines 283-298:**
+```python
+def _f(rv):
+    if not (rv.is_Pow and rv.base.func == f):
+        return rv
+    if not rv.exp.is_real:
+        return rv
+
+    if (rv.exp < 0) == True:
+        return rv
+    if (rv.exp > max) == True:
+        return rv
+    if rv.exp == 2:
+        return h(g(rv.base.args[0])**2)
+    else:
+        if rv.exp == 4:
+            e = 2
+        elif not pow:
+            if rv.exp % 2:  # <-- PROBLEMATIC LINE
+                return rv
+            e = rv.exp//2
+        else:
+            # ...
+```
+
+**The Problem:**
+The check `if rv.exp % 2:` attempts to verify that the exponent is even, but this only works for integers. If `rv.exp` is `0.5` or other non-integer rationals, this condition behaves unexpectedly.
+
+**More Critically:**
+The condition chain doesn't explicitly guard against **fractional exponents like 0.5**. The logic assumes:
+- If `rv.exp == 2`: handle as sin²
+- Else if `rv.exp == 4`: handle as sin⁴
+- Else if `rv.exp % 2 == 0`: handle as even power
+
+But there's **no check ensuring the exponent is an integer** before attempting the modulo operation or the `rv.exp//2` integer division.
+
+## Corrected Conditional Logic Required
+
+**Function:** `_TR56` (used by TR5 and TR6)
+
+**Current problematic section (lines 283-298):**
+```python
+if rv.exp == 2:
+    return h(g(rv.base.args[0])**2)
+else:
+    if rv.exp == 4:
+        e = 2
+    elif not pow:
+        if rv.exp % 2:
+            return rv
+        e = rv.exp//2
+```
+
+**Corrected logic should be:**
+```python
+if rv.exp == 2:
+    return h(g(rv.base.args[0])**2)
+else:
+    # Only proceed if exponent is an integer (not fractional like 0.5)
+    if not rv.exp.is_integer:
+        return rv
+    if rv.exp == 4:
+        e = 2
+    elif not pow:
+        if rv.exp % 2:  # Now safe because we know it's an integer
+            return rv
+        e = rv.exp//2
+```
+
+The key addition is: **`if not rv.exp.is_integer: return rv`** before attempting integer-specific operations like modulo (`%`) and floor division (`//`).
+
+This ensures that:
+- `sin(x)**2` → transformation applied (even integer exponent)
+- `sin(x)**4` → transformation applied (even integer exponent)
+- `sin(x)**0.5` (from `sqrt(sin(x)**2)`) → **no transformation** (non-integer exponent)
+- `sin(x)**1.5` → **no transformation** (non-integer exponent)

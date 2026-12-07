@@ -1,0 +1,69 @@
+diff --git a/sympy/simplify/tests/test_trigsimp.py b/sympy/simplify/tests/test_trigsimp.py
+index bf15ee07a9..5e189b8a26 100644
+--- a/sympy/simplify/tests/test_trigsimp.py
++++ b/sympy/simplify/tests/test_trigsimp.py
+@@ -1,7 +1,8 @@
+ from sympy import (
+     symbols, sin, simplify, cos, trigsimp, tan, exptrigsimp,sinh,
+     cosh, diff, cot, Subs, exp, tanh, S, integrate, I,Matrix,
+-    Symbol, coth, pi, log, count_ops, sqrt, E, expand, Piecewise , Rational
++    Symbol, coth, pi, log, count_ops, sqrt, E, expand, Piecewise , Rational,
++    Abs
+     )
+ 
+ from sympy.core.compatibility import long
+@@ -481,3 +482,54 @@ def test_trigsimp_old():
+     assert trigsimp(sin(x)/cos(x), old=True, method='groebner', hints=[tan]) == tan(x)
+ 
+     assert trigsimp(1-sin(sin(x)**2+cos(x)**2)**2, old=True, deep=True) == cos(1)**2
++
++
++def test_issue_18087():
++    """Test that sqrt(sin(x)**2) doesn't simplify to sin(x) for complex x.
++    
++    This is a regression test for issue #18087 where trigsimp incorrectly
++    simplified cos(x) + sqrt(sin(x)**2) to cos(x) + sin(x) for general
++    complex x. The correct simplification should produce abs(sin(x))
++    rather than sin(x).
++    """
++    # The main bug: sqrt(sin(x)**2) should become abs(sin(x)), not sin(x)
++    expr = cos(x) + sqrt(sin(x)**2)
++    result = trigsimp(expr)
++    # Result should contain Abs(sin(x)), not just sin(x)
++    # We verify that it's not simplified to cos(x) + sin(x)
++    assert result != cos(x) + sin(x), \
++        "sqrt(sin(x)**2) should not simplify to sin(x) for general complex x"
++    assert Abs(sin(x)) in result.free_symbols or result.has(Abs), \
++        "Result should contain Abs() for the square root of a squared trig function"
++    
++    # Test with other trig functions
++    expr2 = sqrt(cos(x)**2)
++    result2 = trigsimp(expr2)
++    assert result2 != cos(x), \
++        "sqrt(cos(x)**2) should not simplify to cos(x) for general complex x"
++    assert result2.has(Abs), \
++        "sqrt(cos(x)**2) should contain Abs for general complex x"
++    
++    # Test with hyperbolic functions
++    expr3 = sqrt(sinh(x)**2)
++    result3 = trigsimp(expr3)
++    assert result3 != sinh(x), \
++        "sqrt(sinh(x)**2) should not simplify to sinh(x) for general complex x"
++    assert result3.has(Abs), \
++        "sqrt(sinh(x)**2) should contain Abs for general complex x"
++    
++    # Test with tangent
++    expr4 = sqrt(tan(x)**2)
++    result4 = trigsimp(expr4)
++    assert result4 != tan(x), \
++        "sqrt(tan(x)**2) should not simplify to tan(x) for general complex x"
++    assert result4.has(Abs), \
++        "sqrt(tan(x)**2) should contain Abs for general complex x"
++    
++    # Test composite expression
++    expr5 = cos(x) + sqrt(sin(x)**2) + sqrt(cos(x)**2)
++    result5 = trigsimp(expr5)
++    # Should not simplify to cos(x) + sin(x) + cos(x) = 2*cos(x) + sin(x)
++    assert result5 != 2*cos(x) + sin(x), \
++        "Composite expression should not over-simplify sqrt(trig**2) terms"
++

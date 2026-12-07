@@ -1,0 +1,41 @@
+The current `merge` method in the `Media` class works as a pairwise two-list merge. Here's my analysis of the logic and why it causes the bug described in the problem statement.
+
+## How the current merge works
+
+`merge(list_1, list_2)`:
+1. Starts with a copy of `list_1` as `combined_list`.
+2. Sets `last_insert_index = len(list_1)` (points past the end of list_1).
+3. Walks `list_2` in reverse. For each `path`:
+   - If `path` is not in `combined_list` (ValueError), inserts it at `last_insert_index`.
+   - If `path` already exists at `index`:
+     - If `index > last_insert_index`, warns of a conflict (opposite order detected).
+     - Updates `last_insert_index = index` so subsequent items are inserted before this position.
+
+This effectively treats `list_2` as giving ordering constraints relative to `list_1`.
+
+## How `_js` combines multiple media
+
+The `_js` property merges lists in a left-to-right fold:
+```python
+js = self._js_lists[0]
+for obj in filter(None, self._js_lists[1:]):
+    js = self.merge(js, obj)
+```
+Each `Media` object accumulates `_js_lists`, and `__add__` concatenates these lists. So for three widgets, you get three (or more) lists merged sequentially, two at a time.
+
+## Why the bug occurs
+
+The root problem is that **pairwise merging imposes false ordering constraints**. When two independent lists are merged, the result is a single flat list where the relative order of all elements becomes "fixed." Later merges can't tell which orderings were real constraints and which were arbitrary artifacts of a previous merge.
+
+In the example:
+- `ColorPicker`: `['color-picker.js']`
+- `SimpleTextWidget`: `['text-editor.js']`
+- `FancyTextWidget`: `['text-editor.js', 'text-editor-extras.js', 'color-picker.js']`
+
+Merging the first two produces `['color-picker.js', 'text-editor.js']`. This wrongly asserts that color-picker.js must come before text-editor.js, even though those two files are completely independent. When this intermediate result is merged against FancyTextWidget's list (where text-editor.js comes before color-picker.js), a false conflict is detected.
+
+## The fundamental limitation
+
+The pairwise, two-list `merge` approach cannot distinguish genuine ordering constraints (text-editor.js before text-editor-extras.js, within one widget's list) from incidental orderings that arose from flattening independent lists. The correct approach is to treat the problem as a **topological sort**: each individual media list contributes edges/constraints to a dependency graph, and only pairs that appear in a definite order within some single source list represent real constraints. Collecting all the original lists and performing a topological sort (rather than iteratively flattening pairwise) would preserve the true constraints while allowing independent files to be freely ordered, eliminating spurious `MediaOrderConflictWarning`s.
+
+The `_css_lists` and `_js_lists` structure already retains the original separate lists (rather than eagerly flattening on `__add__`), which is the groundwork needed for a graph-based/topological merge solution across all lists at once instead of the current two-at-a-time fold.

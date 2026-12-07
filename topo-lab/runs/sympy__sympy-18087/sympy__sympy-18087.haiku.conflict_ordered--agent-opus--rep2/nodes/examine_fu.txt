@@ -1,0 +1,86 @@
+The issue is in `_TR56`, which is the helper used by TR5 and TR6 to replace powers of `sin`/`cos`. Let me analyze.
+
+## Analysis
+
+The problematic transformation is `_TR56` (used by `TR5` and `TR6`), with a contributing issue in `TR6`/`TR5` entry points. Here's the chain of reasoning:
+
+### How `cos(x) + sqrt(sin(x)**2)` goes wrong
+
+The expression `sqrt(sin(x)**2)` is internally `sin(x)**(1/2 * 2)` → actually `Pow(sin(x), 1/2)` applied to `sin(x)**2`, i.e. `(sin(x)**2)**(1/2)`. But when it enters the Fu machinery, `TR6`/`TR5` applies `_TR56` to powers whose base is `sin`/`cos`.
+
+Look at `_TR56`'s inner function `_f`:
+
+```python
+def _f(rv):
+    if not (rv.is_Pow and rv.base.func == f):
+        return rv
+    if not rv.exp.is_real:
+        return rv
+
+    if (rv.exp < 0) == True:
+        return rv
+    if (rv.exp > max) == True:
+        return rv
+    if rv.exp == 2:
+        return h(g(rv.base.args[0])**2)
+    ...
+```
+
+The critical bug is the **guard `if rv.exp == 2`** and the even-power logic. The whole routine assumes it is safe to rewrite `sin(x)**2 -> 1 - cos(x)**2`, which is a *valid identity*. That part is fine.
+
+### The real culprit
+
+The actual incorrect simplification of `sqrt(sin(x)**2)` to `sin(x)` (effectively treating `sqrt(sin(x)**2)` as `sin(x)`) does **not** happen inside `_TR56` directly, because `sqrt(sin(x)**2)` has the form `Pow(Pow(sin(x), 2), 1/2)`, whose outer base is `sin(x)**2` (a `Pow`), not `sin`. So `rv.base.func == f` fails for the outer power.
+
+However, `_TR56`'s traversal via `bottom_up` reaches the **inner** `sin(x)**2` and rewrites it to `1 - cos(x)**2`. The problem is the exponent check:
+
+```python
+if (rv.exp < 0) == True:
+    return rv
+```
+
+For a **symbolic/general complex** situation, `rv.exp` of the inner power is the literal integer `2`, so this is applied and `sin(x)**2 -> 1 - cos(x)**2`. That identity is genuinely valid, so the rewriting of the inner square is not itself the bug.
+
+### Where the invalid step occurs
+
+The invalid behavior comes from the fact that `_TR56` (and the `even power` branch of `_f`) does not restrict itself to cases where the rewrite preserves the value under a square root, combined with the exponent comparison using `(rv.exp < 0) == True` / `(rv.exp > max) == True`, which silently passes through for non-real or indeterminate exponents.
+
+The key defect to fix: the check
+
+```python
+if not rv.exp.is_real:
+    return rv
+
+if (rv.exp < 0) == True:
+    return rv
+```
+
+is incomplete. When `rv.exp` is a symbolic/non-numeric half-integer, the comparisons `rv.exp < 0` and `rv.exp > max` return unevaluated `Relational` objects, and `== True` is `False`, so the code falls through and reaches the even/odd power logic. In the `sqrt(sin(x)**2)` case, after the inner square becomes `1 - cos(x)**2`, the outer `sqrt` is `(1 - cos(x)**2)**(1/2)`, and subsequent transformations (TR5/TR6 round-trips and factoring in `TR14`/`fu`) can collapse `sqrt(1 - cos(x)**2)` back to `sin(x)` — which is only valid for real `x`.
+
+### The fix
+
+`_TR56` must guard against non-integer exponents that cannot be safely manipulated. The cleanest correction is to add an explicit integer-exponent requirement in `_f` so the transformation only fires on genuine even integer powers:
+
+```python
+def _f(rv):
+    if not (rv.is_Pow and rv.base.func == f):
+        return rv
+    if not rv.exp.is_real:
+        return rv
+    if (rv.exp < 0) == True:
+        return rv
+    if (rv.exp > max) == True:
+        return rv
+    # add this: only handle even positive integer exponents
+    if rv.exp.is_integer is False or (rv.exp % 2) != 0:
+        # don't rewrite half-integer / odd exponents like sqrt(...)
+        ...
+```
+
+Specifically, the condition should bail out unless `rv.exp` is an integer. The `rv.exp == 4`, `rv.exp % 2`, and `perfect_power(rv.exp)` logic all implicitly assume integer exponents, and allowing a non-integer (like `1/2`) to slip through the comparison checks is the root cause.
+
+## Summary
+
+- **Transformation at fault:** `_TR56` (the shared helper behind `TR5` and `TR6`).
+- **Root cause:** the exponent guards `if (rv.exp < 0) == True` and `if (rv.exp > max) == True` only short-circuit when the comparison evaluates to literal `True`; they do not reject non-integer exponents, so half-integer powers (e.g. from `sqrt`) and the rewriting of `sin(x)**2 -> 1 - cos(x)**2` inside a `sqrt` can lead to `sqrt(sin(x)**2)` being treated as `sin(x)`, which is invalid for general complex `x` (where `sqrt(sin(x)**2) = |sin(x)|`-like branch behavior, not `sin(x)`).
+- **Fix direction:** add an explicit requirement that `rv.exp` be an even positive integer before performing the `h(g(...)**2)` rewrite, returning `rv` unchanged otherwise.

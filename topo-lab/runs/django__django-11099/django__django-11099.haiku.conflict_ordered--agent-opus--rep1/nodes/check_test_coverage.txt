@@ -1,0 +1,42 @@
+Based on the analysis from the read_validator_tests node, here is my review of the test coverage for username validation:
+
+## Current Test Coverage
+
+The test file `tests/auth_tests/test_validators.py` contains a `UsernameValidatorsTests` class (a `SimpleTestCase`) with two test methods:
+
+### 1. `test_unicode_validator`
+Tests `validators.UnicodeUsernameValidator()`:
+- **Valid usernames:** `['joe', 'René', 'ᴮᴵᴳᴮᴵᴿᴰ', 'أحمد']`
+- **Invalid usernames:** `["o'connell", "عبد ال", "zerowidth\u200Bspace", "nonbreaking\u00A0space", "en\u2013dash"]`
+- Loops over each case, calling the validator directly as a callable (`v(valid)`), expecting `ValidationError` for invalid entries. Uses `subTest` for independent reporting.
+
+### 2. `test_ascii_validator`
+Tests `validators.ASCIIUsernameValidator()`:
+- **Valid usernames:** `['glenn', 'GLEnN', 'jean-marc']`
+- **Invalid usernames:** `["o'connell", 'Éric', 'jean marc', "أحمد"]`
+- Same loop pattern with `subTest`.
+
+## Gap Analysis: Newline Handling
+
+**There is currently NO test for newline handling.** Neither invalid-username list contains any entry with a trailing newline character. This is exactly the gap the bug report highlights:
+
+- The current regex `r'^[\w.@+-]+$'` uses `$`, which in Python regexes also matches *before* a trailing newline.
+- Consequently, a username like `'joe\n'` would incorrectly pass validation.
+- Since no test exercises this scenario, the bug goes undetected by the existing suite.
+
+## New Tests Needed
+
+To properly cover the fix (changing the regex to `r'\A[\w.@+-]+\Z'`), the invalid-username lists in both test methods must be extended with trailing-newline cases:
+
+- **In `test_unicode_validator`:** add `'trailingnewline\u000A'` to the `invalid_usernames` list.
+- **In `test_ascii_validator`:** add `'trailingnewline\n'` to the `invalid_usernames` list.
+
+These additions leverage the existing `subTest` loop structure, so each new case is reported independently. After the regex fix, these entries should correctly raise `ValidationError`, confirming trailing newlines are rejected.
+
+## Conclusion
+
+The fix requires two coordinated sets of changes:
+1. **Source fix** in `django/contrib/auth/validators.py` — change both `ASCIIUsernameValidator.regex` and `UnicodeUsernameValidator.regex` from `r'^[\w.@+-]+$'` to `r'\A[\w.@+-]+\Z'`.
+2. **Test coverage** in `tests/auth_tests/test_validators.py` — add newline-containing usernames to both invalid lists to verify the trailing-newline case is now rejected.
+
+The diff produced by the upstream node correctly addresses both the source and the test gap.

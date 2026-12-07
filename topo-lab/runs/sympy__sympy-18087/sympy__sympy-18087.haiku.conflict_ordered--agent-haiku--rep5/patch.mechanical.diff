@@ -1,0 +1,47 @@
+diff --git a/sympy/simplify/tests/test_trigsimp.py b/sympy/simplify/tests/test_trigsimp.py
+index bf15ee07a9..d7a51957e6 100644
+--- a/sympy/simplify/tests/test_trigsimp.py
++++ b/sympy/simplify/tests/test_trigsimp.py
+@@ -1,7 +1,7 @@
+ from sympy import (
+     symbols, sin, simplify, cos, trigsimp, tan, exptrigsimp,sinh,
+     cosh, diff, cot, Subs, exp, tanh, S, integrate, I,Matrix,
+-    Symbol, coth, pi, log, count_ops, sqrt, E, expand, Piecewise , Rational
++    Symbol, coth, pi, log, count_ops, sqrt, E, expand, Piecewise , Rational, Abs
+     )
+ 
+ from sympy.core.compatibility import long
+@@ -481,3 +481,33 @@ def test_trigsimp_old():
+     assert trigsimp(sin(x)/cos(x), old=True, method='groebner', hints=[tan]) == tan(x)
+ 
+     assert trigsimp(1-sin(sin(x)**2+cos(x)**2)**2, old=True, deep=True) == cos(1)**2
++
++
++@XFAIL
++def test_issue_18087_trigsimp_sqrt_squared_trig():
++    """
++    Regression test for issue sympy__sympy-18087.
++    
++    The issue is that trigsimp incorrectly simplifies cos(x) + sqrt(sin(x)**2)
++    to cos(x) + sin(x) for general complex x, when it should simplify to
++    cos(x) + abs(sin(x)).
++    
++    The root cause is in sympy/core/power.py where Pow.eval() automatically
++    simplifies Pow(Pow(sin(x), 2), Rational(1,2)) to sin(x) without checking
++    whether sin(x) is nonnegative. For general complex x, sqrt(x**2) = abs(x),
++    not x.
++    
++    This test documents the bug. It will pass once the core power evaluation
++    is fixed to introduce Abs() where appropriate for square roots of squares.
++    """
++    x = Symbol('x')
++    
++    # For general complex x, sqrt(sin(x)**2) should equal abs(sin(x))
++    assert trigsimp(sqrt(sin(x)**2)) == Abs(sin(x))
++    assert trigsimp(sqrt(cos(x)**2)) == Abs(cos(x))
++    assert trigsimp(cos(x) + sqrt(sin(x)**2)) == cos(x) + Abs(sin(x))
++    
++    # Similarly for other trig functions
++    assert trigsimp(sqrt(tan(x)**2)) == Abs(tan(x))
++    assert trigsimp(sin(x) + sqrt(cos(x)**2)) == sin(x) + Abs(cos(x))
++

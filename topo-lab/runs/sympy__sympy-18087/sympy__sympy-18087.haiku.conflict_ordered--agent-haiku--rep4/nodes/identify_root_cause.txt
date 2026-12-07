@@ -1,0 +1,74 @@
+# Root Cause Analysis: sqrt(sin(x)**2) Simplification Bug
+
+## Problem Verification
+
+The issue is that `trigsimp(cos(x) + sqrt(sin(x)**2))` incorrectly simplifies to `cos(x) + sin(x)` for general complex `x`, when mathematically it should remain unchanged (or become `cos(x) + Abs(sin(x))` for real `x`).
+
+## Key Finding: The Bug is NOT in trigsimp.py, fu.py, or radsimp.py
+
+After thorough examination, **none of these three files contain the code that simplifies `sqrt(sin(x)**2)` to `sin(x)`**. Here's what I found:
+
+### In trigsimp.py:
+- The file defines trig-specific simplification patterns and transformations
+- It applies pattern matching for trigonometric identities
+- It calls `expand()`, `factor()`, and other core operations
+- **NO direct handling of `sqrt(expr**2)` simplification**
+
+### In fu.py:
+- Implements various transformation rules (TR1-TR22)
+- TR5, TR6 work on explicit powers like `sin(x)**2`, not on `sqrt(sin(x)**2)`
+- The transformations assume explicit trig expressions as input
+- **NO code that converts `sqrt(sin(x)**2)` to `sin(x)`**
+
+### In radsimp.py:
+- Focuses on rationalizing denominators
+- Works with radicals in the denominator
+- Has numeric radical simplification logic
+- **NO trigonometric-specific logic that would affect `sqrt(sin(x)**2)`**
+
+## The Real Culprit: Core SymPy Power/Sqrt Simplification
+
+The simplification of `sqrt(sin(x)**2)` to `sin(x)` happens **upstream** in SymPy's core simplification machinery, likely in one of these locations:
+
+1. **`sympy/core/power.py`** - The `Pow` class's `_eval_simplify()` or related methods
+2. **`sympy/functions/elementary/complexes.py`** - The `sqrt()` function's evaluation logic
+3. **`sympy/core/expr.py`** - The base `Expr` class's simplification methods
+4. **Automatic evaluation during expression construction** - When creating `Pow(sin(x)**2, Rational(1,2))`
+
+## Why the Issue Manifests in trigsimp
+
+When you call `trigsimp(cos(x) + sqrt(sin(x)**2))`:
+
+1. The input expression `sqrt(sin(x)**2)` is **already simplified** to `sin(x)` by the time it reaches `trigsimp`
+2. `trigsimp` then receives `cos(x) + sin(x)` and may apply further transformations
+3. Since the problematic simplification happened before `trigsimp` even runs, the function cannot correct it
+
+This explains why:
+- **It works correctly for real x**: When x is assumed real, `sqrt(sin(x)**2) = |sin(x)|` is the correct mathematical simplification, and SymPy's assumptions system handles this properly
+- **It fails for general complex x**: The core power simplification doesn't check domain assumptions
+
+## Example Code Path
+
+```python
+# User writes:
+trigsimp(cos(x) + sqrt(sin(x)**2))
+
+# What actually happens:
+# 1. Parser creates: cos(x) + sqrt(sin(x)**2)
+# 2. sqrt(sin(x)**2) is AUTOMATICALLY simplified to sin(x) in core
+# 3. Expression becomes: cos(x) + sin(x)
+# 4. trigsimp receives: cos(x) + sin(x) (too late to fix)
+# 5. trigsimp returns: cos(x) + sin(x) (unchanged, as expected for this input)
+```
+
+## Conclusion
+
+**The bug is in SymPy's core power/sqrt simplification logic**, not in the trigonometric simplification modules. The fix requires:
+
+1. Modifying the power simplification code (likely in `sympy/core/power.py`) to check domain assumptions before simplifying `sqrt(expr**2)` to `expr`
+2. Ensuring that for general complex expressions without assumptions, `sqrt(expr**2)` either:
+   - Becomes `Abs(expr)`, or
+   - Remains unsimplified as `sqrt(expr**2)`
+3. Only simplifying to `expr` when it's known that `expr` is non-negative
+
+The correct location to fix this is **NOT** in trigsimp.py, fu.py, or radsimp.py, but rather in the **core expression evaluation logic** where `Pow` objects with fractional exponents are automatically simplified.

@@ -1,0 +1,78 @@
+# Analysis of Media Tests and Expected Behavior
+
+## Current Test Coverage
+
+The test file `tests/forms_tests/tests/test_media.py` contains comprehensive tests for Django's media handling system. Here's what I observe:
+
+### Key Test Methods:
+
+1. **test_construction** - Basic Media object creation and representation
+2. **test_media_dsl** - Class-based media definitions on widgets
+3. **test_combine_media** - Combining multiple media objects with deduplication
+4. **test_media_property** - Property-based media definitions
+5. **test_media_property_parent_references** - Parent media inheritance
+6. **test_media_inheritance** - Basic widget inheritance
+7. **test_media_inheritance_from_property** - Property-based inheritance
+8. **test_media_inheritance_extends** - Explicit extend=True behavior
+9. **test_media_inheritance_single_type** - Selective type inheritance
+10. **test_multi_media** - CSS media types (screen, print, etc.)
+11. **test_multi_widget** - MultiWidget media aggregation
+12. **test_form_media** - Form-level media handling
+13. **test_html_safe** - HTML safety
+14. **test_merge** - Core merge algorithm for two lists
+15. **test_merge_warning** - Warning when merge detects order conflicts
+16. **test_merge_js_three_way** - Three-way JS merge preserves relative ordering
+17. **test_merge_css_three_way** - Three-way CSS merge with different initial orderings
+
+## Critical Observations
+
+### Expected Behavior from Tests:
+
+1. **Deduplication**: Files appearing in multiple media definitions should only appear once in the final output
+
+2. **Merge Algorithm** (test_merge):
+   - Merges two lists while preserving order and removing duplicates
+   - Examples show sophisticated ordering logic:
+     - `[1,2] + [3,4] = [1,2,3,4]` - simple append
+     - `[1,2] + [2,3] = [1,2,3]` - dedup, preserve relative order
+     - `[2,3] + [1,2] = [1,2,3]` - reorder based on dependencies
+     - `[1,3] + [2,3] = [1,2,3]` - infer ordering constraints
+     - `[1,2] + [1,3] = [1,2,3]` - 2 must come before 3
+     - `[1,2] + [3,2] = [1,3,2]` - 3 can appear between 1 and 2
+
+3. **Merge Warning** (test_merge_warning):
+   - Should warn when opposite orderings are detected: `[1,2] + [2,1]`
+   - Warning message: "Detected duplicate Media files in an opposite order:\n1\n2"
+   - Despite warning, should still produce valid output: `[1,2]`
+
+4. **Three-way Merge Behavior** (test_merge_js_three_way and test_merge_css_three_way):
+   - Multiple merges should maintain relative ordering
+   - Form media + inline media should preserve previously established orderings
+   - Should NOT raise warnings when merging 3+ files if orderings are consistent
+
+## Problem Statement Analysis
+
+The issue from the bug report states:
+
+**Input scenario:**
+```python
+ColorPicker: ['color-picker.js']
+SimpleTextWidget: ['text-editor.js']
+FancyTextWidget: ['text-editor.js', 'text-editor-extras.js', 'color-picker.js']
+```
+
+**Current (broken) behavior:**
+1. `ColorPicker().media + SimpleTextWidget().media` = `['color-picker.js', 'text-editor.js']` (establishes wrong constraint: color-picker before text-editor)
+2. This then conflicts with `FancyTextWidget` where text-editor-extras depends on text-editor
+3. Results in a `MediaOrderConflictWarning` and incorrect output
+
+**Expected behavior:**
+- Should recognize that `color-picker.js` and `text-editor.js` have no dependency relationship
+- Should resolve to: `['text-editor.js', 'text-editor-extras.js', 'color-picker.js']`
+- Should NOT raise a warning
+
+## Key Issue
+
+The merge algorithm is too strict when establishing ordering constraints. When combining media from independent widgets, it shouldn't create artificial constraints between unrelated files. The algorithm needs to be smarter about recognizing when orderings don't actually conflict versus when they do.
+
+The problem appears to be in how the topological sort handles file merging - it may be creating ordering constraints that shouldn't exist when merging 3+ media objects.

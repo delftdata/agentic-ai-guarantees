@@ -1,0 +1,155 @@
+# Analysis of Existing Media Tests
+
+## Tests That Assert on Merge Ordering and Warning Behavior
+
+### 1. `test_merge` - Core merge function testing
+```python
+def test_merge(self):
+    test_values = (
+        (([1, 2], [3, 4]), [1, 2, 3, 4]),
+        (([1, 2], [2, 3]), [1, 2, 3]),
+        (([2, 3], [1, 2]), [1, 2, 3]),
+        (([1, 3], [2, 3]), [1, 2, 3]),
+        (([1, 2], [1, 3]), [1, 2, 3]),
+        (([1, 2], [3, 2]), [1, 3, 2]),
+    )
+    for (list1, list2), expected in test_values:
+        with self.subTest(list1=list1, list2=list2):
+            self.assertEqual(Media.merge(list1, list2), expected)
+```
+**Key assertion:** Tests 6 cases of list merging. The last case `([1, 2], [3, 2]) → [1, 3, 2]` demonstrates that when item 2 appears at different positions, the merge respects the later position from list2.
+
+### 2. `test_merge_warning` - Warning generation
+```python
+def test_merge_warning(self):
+    msg = 'Detected duplicate Media files in an opposite order:\n1\n2'
+    with self.assertWarnsMessage(RuntimeWarning, msg):
+        self.assertEqual(Media.merge([1, 2], [2, 1]), [1, 2])
+```
+**Key assertion:** When lists have opposite ordering `[1, 2]` and `[2, 1]`, a RuntimeWarning is raised with specific message text listing the conflicting items. Final result is `[1, 2]`.
+
+### 3. `test_merge_js_three_way` - Three-way JS merging
+```python
+def test_merge_js_three_way(self):
+    widget1 = Media(js=['custom_widget.js'])
+    widget2 = Media(js=['jquery.js', 'uses_jquery.js'])
+    form_media = widget1 + widget2
+    self.assertEqual(form_media._js, ['custom_widget.js', 'jquery.js', 'uses_jquery.js'])
+    
+    inline_media = Media(js=['jquery.js', 'also_jquery.js']) + Media(js=['custom_widget.js'])
+    merged = form_media + inline_media
+    self.assertEqual(merged._js, ['custom_widget.js', 'jquery.js', 'uses_jquery.js', 'also_jquery.js'])
+```
+**Key assertions:** 
+- After `widget1 + widget2`: expects `['custom_widget.js', 'jquery.js', 'uses_jquery.js']`
+- After final merge with inline_media: expects `['custom_widget.js', 'jquery.js', 'uses_jquery.js', 'also_jquery.js']`
+
+### 4. `test_merge_css_three_way` - Three-way CSS merging
+```python
+def test_merge_css_three_way(self):
+    widget1 = Media(css={'screen': ['a.css']})
+    widget2 = Media(css={'screen': ['b.css']})
+    widget3 = Media(css={'all': ['c.css']})
+    form1 = widget1 + widget2
+    form2 = widget2 + widget1
+    self.assertEqual(form1._css, {'screen': ['a.css', 'b.css']})
+    self.assertEqual(form2._css, {'screen': ['b.css', 'a.css']})
+    
+    merged = widget3 + form1 + form2
+    self.assertEqual(merged._css, {'screen': ['a.css', 'b.css'], 'all': ['c.css']})
+```
+**Key assertions:**
+- `form1` creates `['a.css', 'b.css']` ordering
+- `form2` creates `['b.css', 'a.css']` ordering (opposite order, but no warning expected)
+- Final merge resolves to `['a.css', 'b.css']` without warning because ordering was never truly conflicting
+
+## Pattern for Warning Assertions
+
+The test uses `self.assertWarnsMessage(RuntimeWarning, msg)` - a context manager that:
+1. Expects a RuntimeWarning to be raised
+2. Verifies the warning message matches the provided string
+3. The message format is: `'Detected duplicate Media files in an opposite order:\n' + '\n'.join(items)`
+
+## (A) Tests That Must Still Pass Unchanged
+
+1. **`test_merge` (cases 1-5)**: First 5 test cases should pass as-is:
+   - `([1, 2], [3, 4]) → [1, 2, 3, 4]` - no overlap
+   - `([1, 2], [2, 3]) → [1, 2, 3]` - single conflict resolved by topological sort
+   - `([2, 3], [1, 2]) → [1, 2, 3]` - single conflict resolved by topological sort
+   - `([1, 3], [2, 3]) → [1, 2, 3]` - single conflict resolved by topological sort
+   - `([1, 2], [1, 3]) → [1, 2, 3]` - single conflict resolved by topological sort
+
+2. **`test_merge_css_three_way` (unchanged)**: The CSS merge that correctly handles unspecified ordering should work identically with topological sorting.
+
+3. **Most existing tests** in `test_construction`, `test_media_dsl`, `test_combine_media`, `test_media_property`, `test_media_inheritance`, `test_multi_media`, `test_multi_widget`, `test_form_media` - These don't directly test merge behavior and should pass unchanged.
+
+## (B) Tests Whose Expected Values May Need Updating
+
+1. **`test_merge` (case 6)**: 
+   - Current: `([1, 2], [3, 2]) → [1, 3, 2]`
+   - With topological sort, this may need re-evaluation as the constraint is: 1 before 2 (from first list), 3 before 2 (from second list)
+   - Expected result with topo sort: `[1, 3, 2]` (unchanged) - both constraints satisfied
+
+2. **`test_merge_warning`**: 
+   - Current: `Media.merge([1, 2], [2, 1])` raises warning and returns `[1, 2]`
+   - With topological sort: This creates a genuine cycle (1→2 and 2→1) which cannot be resolved
+   - **Should still raise warning**, but detection algorithm may change
+   - Expected result likely: `[1, 2]` or `[2, 1]` (topological sort breaks ties; behavior depends on implementation)
+
+3. **`test_merge_js_three_way`**: 
+   - Current expectations are:
+     - `form_media._js = ['custom_widget.js', 'jquery.js', 'uses_jquery.js']`
+     - `merged._js = ['custom_widget.js', 'jquery.js', 'uses_jquery.js', 'also_jquery.js']`
+   - With topological sort respecting only real dependencies:
+     - Should produce same results (no spurious ordering constraints from intermediary steps)
+     - Expected: **unchanged**
+
+## (C) New Test Scenario (Bug Report Case)
+
+A new test method should cover the ColorPicker/SimpleTextWidget/FancyTextWidget scenario:
+
+```python
+def test_merge_three_widgets_no_spurious_warning(self):
+    """
+    Merging 3+ media objects with shared dependencies should not raise
+    unnecessary warnings. Test case from issue #11019:
+    - ColorPicker: ['color-picker.js']
+    - SimpleTextWidget: ['text-editor.js']
+    - FancyTextWidget: ['text-editor.js', 'text-editor-extras.js', 'color-picker.js']
+    
+    Expected order: text-editor.js, text-editor-extras.js, color-picker.js
+    with NO MediaOrderConflictWarning.
+    """
+    color_picker = Media(js=['color-picker.js'])
+    simple_text = Media(js=['text-editor.js'])
+    fancy_text = Media(js=['text-editor.js', 'text-editor-extras.js', 'color-picker.js'])
+    
+    # Merge in the order they appear in the form
+    result = color_picker + simple_text + fancy_text
+    
+    # Should resolve to: text-editor.js, text-editor-extras.js, color-picker.js
+    # with NO warning (the spurious constraint that color-picker must come
+    # before text-editor should not be created)
+    self.assertEqual(
+        result._js,
+        ['text-editor.js', 'text-editor-extras.js', 'color-picker.js']
+    )
+```
+
+**Key expectations:**
+- No RuntimeWarning should be raised
+- Order must respect the dependency: `text-editor-extras.js` requires `text-editor.js` before it
+- The intermediate constraint `color-picker.js` before `text-editor.js` (which was incorrectly created from `color_picker + simple_text`) must not propagate
+
+---
+
+## Summary Table
+
+| Category | Test Name | Current Status | Required Change |
+|----------|-----------|-----------------|-----------------|
+| Must Pass | test_merge (1-5) | ✓ | No change |
+| Must Pass | test_merge_css_three_way | ✓ | No change |
+| Must Pass | test_merge_js_three_way | ✓ (likely) | Verify output unchanged |
+| May Need Update | test_merge (case 6) | Expected `[1, 3, 2]` | Likely unchanged, verify |
+| May Need Update | test_merge_warning | Expects warning on `[1,2],[2,1]` | Still expects warning |
+| Must Add | test_merge_three_widgets_no_spurious_warning | N/A | New test for bug fix |

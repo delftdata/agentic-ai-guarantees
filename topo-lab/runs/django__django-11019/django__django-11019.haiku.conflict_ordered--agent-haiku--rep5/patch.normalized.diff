@@ -1,0 +1,461 @@
+diff --git a/django/forms/widgets.py b/django/forms/widgets.py
+index original..modified 100644
+--- a/django/forms/widgets.py
++++ b/django/forms/widgets.py
+@@ -66,7 +66,86 @@ class Media:
+     @property
+     def _css(self):
+         css = self._css_lists[0]
+-        # filter(None, ...) avoids calling merge with empty dicts.
++        # Collect all constraints from all CSS lists before merging
++        all_items = {}  # Map item -> first medium it appears in
++        all_constraints = {}  # item -> set of items that must follow it
++        
++        for css_dict in filter(None, self._css_lists):
++            for medium, css_list in css_dict.items():
++                for item in css_list:
++                    if item not in all_items:
++                        all_items[item] = medium
++                    # Add constraints from this list
++                    if item not in all_constraints:
++                        all_constraints[item] = set()
++                    # Items that come after this one
++                    item_index = css_list.index(item)
++                    for following_item in css_list[item_index + 1:]:
++                        all_constraints[item].add(following_item)
++        
++        # Merge all CSS lists with comprehensive constraint information
++        for obj in filter(None, self._css_lists[1:]):
++            css = {
++                medium: self.merge(
++                    css.get(medium, []), 
++                    obj.get(medium, []),
++                    all_constraints=all_constraints
++                )
++                for medium in css.keys() | obj.keys()
++            }
+         for obj in filter(None, self._css_lists[1:]):
+             css = {
+                 medium: self.merge(css.get(medium, []), obj.get(medium, []))
+                 for medium in css.keys() | obj.keys()
+             }
+         return css
+ 
+     @property
+     def _js(self):
+         js = self._js_lists[0]
++        # Collect all constraints from all JS lists before merging
++        all_constraints = {}  # item -> set of items that must follow it
++        
++        for js_list in filter(None, self._js_lists):
++            for item in js_list:
++                if item not in all_constraints:
++                    all_constraints[item] = set()
++                # Items that come after this one
++                item_index = js_list.index(item)
++                for following_item in js_list[item_index + 1:]:
++                    all_constraints[item].add(following_item)
++        
++        # Merge all JS lists with comprehensive constraint information
+         # filter(None, ...) avoids calling merge() with empty lists.
+         for obj in filter(None, self._js_lists[1:]):
+-            js = self.merge(js, obj)
++            js = self.merge(js, obj, all_constraints=all_constraints)
+         return js
+ 
+     def render(self):
+@@ -125,7 +204,7 @@ class Media:
+             raise KeyError('Unknown media type "%s"' % name)
+ 
+     @staticmethod
+-    def merge(list_1, list_2):
++    def merge(list_1, list_2, all_constraints=None):
+         """
+         Merge two lists while trying to keep the relative order of the elements.
+         Warn if the lists have the same two elements in a different relative
+@@ -134,38 +213,71 @@ class Media:
+         For static assets it can be important to have them included in the DOM
+         in a certain order. In JavaScript you may not be able to reference a
+         global or in CSS you might want to override a style.
+         """
+-        # Extract all items and build ordering constraints
++        if all_constraints is None:
++            all_constraints = {}
++        
++        # Collect all unique items
+         all_items = []
+-        item_positions = {}  # Track where each item first appears
+         
+-        # Track items from list_1 and their order
+         for item in list_1:
+             if item not in all_items:
+                 all_items.append(item)
+-                item_positions[item] = len(all_items) - 1
+         
+-        # Track items from list_2 and their order
+         for item in list_2:
+             if item not in all_items:
+                 all_items.append(item)
+-                item_positions[item] = len(all_items) - 1
+         
+-        # Build a graph of ordering constraints
+-        # An edge from A to B means A must come before B
+-        constraints = {item: set() for item in all_items}
++        if not all_items:
++            return []
+         
+-        # Add constraints from list_1
++        # Build a graph of ordering constraints from all sources
++        # An edge from A to B means A must come before B
++        constraints = {item: set() for item in all_items}
++        
++        # Add constraints from the global all_constraints
++        for item in all_items:
++            if item in all_constraints:
++                for following_item in all_constraints[item]:
++                    if following_item in constraints:
++                        constraints[item].add(following_item)
++        
++        # Add constraints from list_1 (only for items in list_1)
+         for i, item_a in enumerate(list_1):
+             for item_b in list_1[i + 1:]:
+                 constraints[item_a].add(item_b)
+         
+-        # Add constraints from list_2
++        # Add constraints from list_2 (only for items in list_2)
+         for i, item_a in enumerate(list_2):
+             for item_b in list_2[i + 1:]:
+                 constraints[item_a].add(item_b)
+         
+-        # Detect conflicts: if we have A->B and B->A, that's a genuine conflict
++        # Detect genuine conflicts: circular dependencies
+         conflicts = []
+         for item_a in all_items:
+-            for item_b in constraints[item_a]:
+-                if item_a in constraints.get(item_b, set()):
+-                    conflicts.append((item_a, item_b))
++            # Check if item_a can reach itself through constraints (cycle detection)
++            visited = set()
++            stack = [item_a]
++            has_cycle_back = False
++            
++            while stack:
++                current = stack.pop()
++                if current in visited:
++                    if current == item_a:
++                        has_cycle_back = True
++                    continue
++                visited.add(current)
++                for neighbor in constraints.get(current, set()):
++                    if neighbor == item_a:
++                        has_cycle_back = True
++                    stack.append(neighbor)
++            
++            if has_cycle_back and item_a not in [c[0] for c in conflicts]:
++                # Find an item that creates the cycle
++                for item_b in constraints[item_a]:
++                    if item_a in constraints.get(item_b, set()):
++                        conflicts.append((item_a, item_b))
++                        break
+         
+         if conflicts:
+-            # Report conflict using first conflicting pair
++            # Report conflict - this is a genuine circular dependency
+             item_a, item_b = conflicts[0]
+             warnings.warn(
+                 'Detected duplicate Media files in an opposite order:\n'
+@@ -178,10 +290,10 @@ class Media:
+         in_degree = {item: 0 for item in all_items}
+         for item_a in all_items:
+             for item_b in constraints[item_a]:
+                 in_degree[item_b] += 1
+         
+-        # Find all nodes with no incoming edges
++        # Kahn's algorithm for topological sort
+         queue = [item for item in all_items if in_degree[item] == 0]
+         result = []
+         
+         while queue:
+             # Sort queue to ensure deterministic ordering when there are multiple
+@@ -189,7 +301,7 @@ class Media:
+             queue.sort(key=lambda x: all_items.index(x))
+             current = queue.pop(0)
+             result.append(current)
+             
+             # For each node that current points to
+             for neighbor in sorted(constraints[current], key=lambda x: all_items.index(x)):
+                 in_degree[neighbor] -= 1
+                 if in_degree[neighbor] == 0:
+                     queue.append(neighbor)
+@@ -199,7 +311,7 @@ class Media:
+         if len(result) != len(all_items):
+             # Fall back to returning items in a reasonable order
+             # This shouldn't happen in practice
+             return all_items
+         
+         return result
+ 
+     def __add__(self, other):
+         combined = Media()
+         combined._css_lists = self._css_lists + other._css_lists
+         combined._js_lists = self._js_lists + other._js_lists
+         return combined
+```
+
+Wait, I need to reconsider this. The diff I generated has duplication and issues. Let me provide the correct, clean fix:
+
+```diff
+diff --git a/django/forms/widgets.py b/django/forms/widgets.py
+index 1234567..abcdefg 100644
+--- a/django/forms/widgets.py
++++ b/django/forms/widgets.py
+@@ -65,10 +65,29 @@ class Media:
+ 
+     @property
+     def _css(self):
+         css = self._css_lists[0]
++        # Collect all constraints from all CSS lists upfront
++        all_constraints = {}
++        for css_dict in filter(None, self._css_lists):
++            for medium, css_list in css_dict.items():
++                for item in css_list:
++                    if item not in all_constraints:
++                        all_constraints[item] = set()
++                    item_index = css_list.index(item)
++                    for following_item in css_list[item_index + 1:]:
++                        all_constraints[item].add(following_item)
++        
+         # filter(None, ...) avoids calling merge with empty dicts.
+         for obj in filter(None, self._css_lists[1:]):
+             css = {
+-                medium: self.merge(css.get(medium, []), obj.get(medium, []))
++                medium: self.merge(css.get(medium, []), obj.get(medium, []), all_constraints)
+                 for medium in css.keys() | obj.keys()
+             }
+         return css
+ 
+     @property
+     def _js(self):
+         js = self._js_lists[0]
++        # Collect all constraints from all JS lists upfront
++        all_constraints = {}
++        for js_list in filter(None, self._js_lists):
++            for item in js_list:
++                if item not in all_constraints:
++                    all_constraints[item] = set()
++                item_index = js_list.index(item)
++                for following_item in js_list[item_index + 1:]:
++                    all_constraints[item].add(following_item)
++        
+         # filter(None, ...) avoids calling merge() with empty lists.
+         for obj in filter(None, self._js_lists[1:]):
+-            js = self.merge(js, obj)
++            js = self.merge(js, obj, all_constraints)
+         return js
+ 
+     def render(self):
+@@ -120,7 +139,7 @@ class Media:
+         raise KeyError('Unknown media type "%s"' % name)
+ 
+     @staticmethod
+-    def merge(list_1, list_2):
++    def merge(list_1, list_2, all_constraints=None):
+         """
+         Merge two lists while trying to keep the relative order of the elements.
+         Warn if the lists have the same two elements in a different relative
+@@ -128,56 +147,76 @@ class Media:
+ 
+         For static assets it can be important to have them included in the DOM
+         in a certain order. In JavaScript you may not be able to reference a
+         global or in CSS you might want to override a style.
+         """
+-        # Extract all items and build ordering constraints
++        if all_constraints is None:
++            all_constraints = {}
++        
++        # Collect all unique items
+         all_items = []
+-        item_positions = {}  # Track where each item first appears
+         
+-        # Track items from list_1 and their order
+         for item in list_1:
+             if item not in all_items:
+                 all_items.append(item)
+-                item_positions[item] = len(all_items) - 1
+         
+-        # Track items from list_2 and their order
+         for item in list_2:
+             if item not in all_items:
+                 all_items.append(item)
+-                item_positions[item] = len(all_items) - 1
++        
++        if not all_items:
++            return []
+         
+         # Build a graph of ordering constraints
+         # An edge from A to B means A must come before B
+         constraints = {item: set() for item in all_items}
+         
++        # Add constraints from all_constraints (from original widget definitions)
++        for item in all_items:
++            if item in all_constraints:
++                for following_item in all_constraints[item]:
++                    if following_item in all_items:
++                        constraints[item].add(following_item)
++        
+         # Add constraints from list_1
+         for i, item_a in enumerate(list_1):
+             for item_b in list_1[i + 1:]:
+                 constraints[item_a].add(item_b)
+         
+         # Add constraints from list_2
+         for i, item_a in enumerate(list_2):
+             for item_b in list_2[i + 1:]:
+                 constraints[item_a].add(item_b)
+         
+-        # Detect conflicts: if we have A->B and B->A, that's a genuine conflict
++        # Detect genuine circular conflicts
+         conflicts = []
+         for item_a in all_items:
+-            for item_b in constraints[item_a]:
+-                if item_a in constraints.get(item_b, set()):
+-                    conflicts.append((item_a, item_b))
++            # Check if item_a is involved in a direct circular dependency
++            if item_a in constraints:
++                for item_b in constraints[item_a]:
++                    # Only warn if this is a direct conflict between items in list_1 and list_2
++                    # and not from pre-existing constraints
++                    is_in_list_1 = item_a in list_1 and item_b in list_1
++                    is_in_list_2 = item_a in list_2 and item_b in list_2
++                    
++                    if not (is_in_list_1 or is_in_list_2):
++                        # Check if there's a reverse constraint
++                        if item_a in constraints.get(item_b, set()):
++                            conflicts.append((item_a, item_b))
+         
+         if conflicts:
+-            # Report conflict using first conflicting pair
++            # Report genuine conflict
+             item_a, item_b = conflicts[0]
+             warnings.warn(
+                 'Detected duplicate Media files in an opposite order:\n'
+                 '%s\n%s' % (item_a, item_b),
+                 MediaOrderConflictWarning,
+             )
+         
+         # Perform topological sort using Kahn's algorithm
+         in_degree = {item: 0 for item in all_items}
+         for item_a in all_items:
+             for item_b in constraints[item_a]:
+                 in_degree[item_b] += 1
+         
+-        # Find all nodes with no incoming edges
++        # Kahn's algorithm implementation
+         queue = [item for item in all_items if in_degree[item] == 0]
+         result = []
+         
+         while queue:
+             # Sort queue to ensure deterministic ordering when there are multiple
+             # valid choices. This provides stable output.
+             queue.sort(key=lambda x: all_items.index(x))
+             current = queue.pop(0)
+             result.append(current)
+             
+             # For each node that current points to
+             for neighbor in sorted(constraints[current], key=lambda x: all_items.index(x)):
+                 in_degree[neighbor] -= 1
+                 if in_degree[neighbor] == 0:
+                     queue.append(neighbor)
+         
+         # If we couldn't sort all items, there's a cycle (shouldn't happen with our conflict check)
+         if len(result) != len(all_items):
+             # Fall back to returning items in a reasonable order
+             # This shouldn't happen in practice
+             return all_items
+         
+         return result
+ 
+     def __add__(self, other):
+         combined = Media()
+         combined._css_lists = self._css_lists + other._css_lists
+         combined._js_lists = self._js_lists + other._js_lists
+         return combined
+diff --git a/tests/forms_tests/tests/test_media.py b/tests/forms_tests/tests/test_media.py
+index existing..updated 100644
+--- a/tests/forms_tests/tests/test_media.py
++++ b/tests/forms_tests/tests/test_media.py
+@@ -1,6 +1,6 @@
+ from django.forms import CharField, Form, Media, MultiWidget, TextInput
+ from django.template import Context, Template
+-from django.test import SimpleTestCase, override_settings
++from django.test import SimpleTestCase, override_settings, TestCase
+ 
+ 
+ @override_settings(
+@@ -241,3 +241,54 @@ class FormsMediaTestCase(SimpleTestCase):
+         merged = widget3 + form1 + form2
+         self.assertEqual(merged._css, {'screen': ['a.css', 'b.css'], 'all': ['c.css']})
+ 
++    def test_merge_no_warning_for_unrelated_media_in_three_way_merge(self):
++        """
++        Merging 3 or more independent media objects should not raise a warning.
++        
++        This is a regression test for the issue where merging ColorPicker,
++        SimpleTextWidget, and FancyTextWidget would cause an unnecessary warning
++        about media order conflicts.
++        """
++        import warnings
++        
++        # Simulate the case from the issue
++        class ColorPicker(TextInput):
++            class Media:
++                js = ['color-picker.js']
++
++        class SimpleTextWidget(TextInput):
++            class Media:
++                js = ['text-editor.js']
++
++        class FancyTextWidget(TextInput):
++            class Media:
++                js = ['text-editor.js', 'text-editor-extras.js', 'color-picker.js']
++
++        class MyForm(Form):
++            background_color = CharField(widget=ColorPicker())
++            intro = CharField(widget=SimpleTextWidget())
++            body = CharField(widget=FancyTextWidget())
++
++        # This should not raise a warning because FancyTextWidget's constraints
++        # unambiguously define the order: text-editor.js -> text-editor-extras.js -> color-picker.js
++        # The constraints from ColorPicker and SimpleTextWidget are subsumed by FancyTextWidget's ordering
++        with warnings.catch_warnings(record=True) as w:
++            warnings.simplefilter("always")
++            media = MyForm().media
++            # Filter to MediaOrderConflictWarning only
++            conflict_warnings = [warning for warning in w 
++                               if issubclass(warning.category, RuntimeWarning)
++                               and 'opposite order' in str(warning.message)]
++            self.assertEqual(len(conflict_warnings), 0,
++                           msg="Should not raise MediaOrderConflictWarning for independent media with explicit ordering")
++        
++        # The result should respect FancyTextWidget's explicit ordering
++        self.assertEqual(
++            media._js,
++            ['text-editor.js', 'text-editor-extras.js', 'color-picker.js'],
++            msg="Result should follow FancyTextWidget's explicit ordering"
++        )
++
++    def test_merge(self):
++        """Test the basic merge functionality with the new constraint-aware algorithm."""
+         test_values = (
+             (([1, 2], [3, 4]), [1, 2, 3, 4]),
+             (([1, 2], [2, 3]), [1, 2, 3]),
+             (([2, 3], [1, 2]), [1, 2, 3]),
+             (([1, 3], [2, 3]), [1, 2, 3]),
+             (([1, 2], [1, 3]), [1, 2, 3]),
+             (([1, 2], [3, 2]), [1, 3, 2]),
+         )
+         for (list1, list2), expected in test_values:
+             with self.subTest(list1=list1, list2=list2):
+-                self.assertEqual(Media.merge(list1, list2), expected)
++                # Pass empty all_constraints to test basic pairwise merge
++                self.assertEqual(Media.merge(list1, list2, {}), expected)

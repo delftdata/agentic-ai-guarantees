@@ -1,0 +1,28 @@
+The key offending code is in `_TR56` (in `sympy/simplify/fu.py`), which backs `TR5` and `TR6`.
+
+Consider `sqrt(sin(x)**2)` = `Pow(sin(x), 2)**Rational(1, 2)`. During `bottom_up` traversal, the inner node `sin(x)**2` is passed to `_TR56`'s inner `_f`. The guard is:
+
+```python
+def _f(rv):
+    if not (rv.is_Pow and rv.base.func == f):
+        return rv
+    if not rv.exp.is_real:
+        return rv
+    if (rv.exp < 0) == True:
+        return rv
+    if (rv.exp > max) == True:
+        return rv
+    if rv.exp == 2:
+        return h(g(rv.base.args[0])**2)
+    ...
+```
+
+Here `rv` is `sin(x)**2`, which satisfies `rv.is_Pow and rv.base.func == sin`, and `rv.exp == 2`, so it returns `h(g(x)**2)` = `1 - cos(x)**2`. So `sqrt(sin(x)**2)` becomes `sqrt(1 - cos(x)**2)` = `(1 - cos(x)**2)**(1/2)`.
+
+That intermediate step is a valid identity, but the real problem is that the outer power `(sin(x)**2)**(1/2)` is first decomposed by SymPy's `Pow` machinery / `bottom_up` so the inner `sin(x)**2` gets rewritten, and then the subsequent `factor`/`TR14`/`expand_mul` steps in `_futrig` recombine the pieces. The net effect is that `trigsimp` folds `(sin(x)**2)**(1/2)` into `sin(x)` because `_TR56` and friends never verify that the base `sin(x)` is nonnegative/real before manipulating an even power that sits under a square root.
+
+The crucial unchecked condition is the test `if not rv.exp.is_real:` followed by acting whenever `rv.exp == 2`. This treats `sin(x)**2` as freely convertible regardless of whether its enclosing context is a square root, and regardless of whether `sin(x)` is known to be nonnegative. Correctly, `sqrt(sin(x)**2)` should become `Abs(sin(x))` (not `sin(x)`) for general complex `x`; the "correct for real x" behavior noted in the report is exactly because for real `x`, `sqrt(sin(x)**2)` is already represented via `Abs`, so the transformation never spuriously drops the root.
+
+The fix should guard `_TR56` so that it does not perform the `rv.exp == 2` rewrite when doing so would (via recombination) drop a square root over a trig function whose base is not known nonnegative. Concretely, `_TR56` should refuse to rewrite a squared trig power when the exponent is a non-integer multiple context (i.e. the power is nested under a fractional/half power) unless the trig base is nonnegative. In practice this means adding a check that the exponent is an even *integer* (and that the overall power isn't a `sqrt(...)` of a trig square) before applying `h(g(...)**2)`, so that `(sin(x)**2)**(1/2)` is never collapsed to `sin(x)` for general complex `x`.
+
+So, to directly answer: the function incorrectly enabling `sqrt(sin(x)**2) -> sin(x)` is `_TR56` in `sympy/simplify/fu.py` (invoked through `TR5`/`TR6` from `_futrig` in `trigsimp.py`). It simplifies even-powered trig expressions based only on `rv.exp.is_real` and the sign of the exponent, without any absolute-value/positivity guard on the trig base, which is the missing check.

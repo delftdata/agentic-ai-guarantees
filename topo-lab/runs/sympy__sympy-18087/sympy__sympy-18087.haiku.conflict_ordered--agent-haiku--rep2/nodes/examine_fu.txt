@@ -1,0 +1,55 @@
+# Analysis of sqrt(sin(x)**2) Issue in fu.py
+
+## Problem Statement
+The issue is that `trigsimp(cos(x) + sqrt(sin(x)**2))` incorrectly simplifies to `cos(x) + sin(x)` for general complex `x`, when it should be `cos(x) + abs(sin(x))`. The function works correctly when `x` is assumed to be real.
+
+## Root Cause Analysis
+
+The problem does NOT lie in `fu.py` itself, but rather in how the simplification pipeline handles sqrt of squared expressions BEFORE they reach the `fu` algorithm. Here's why:
+
+### Key Issue: Automatic Simplification of `sqrt(sin(x)**2)`
+
+1. **sqrt(x**2) -> abs(x) is conditional**: For general complex numbers, `sqrt(x**2)` does not equal `x`. It equals `abs(x)` only when `x` is real or when assumptions are properly applied.
+
+2. **SymPy's default behavior**: When `x` has no assumptions (general complex), `sqrt(sin(x)**2)` should NOT automatically simplify to `sin(x)`. However, somewhere in the pipeline (likely in `radsimp` or the core power simplification), this automatic cancellation occurs.
+
+3. **The `fu.py` file itself is innocent**: None of the transformation rules in `fu.py` explicitly target `sqrt(sin(x)**2)` or `sqrt(cos(x)**2)`. The transformations in `fu.py` work on already-simplified expressions.
+
+### Transformations That Could Be Involved (But Not the Real Culprit)
+
+Looking through `fu.py`, these transformations handle squared trig functions:
+- **TR5**: Replaces `sin(x)**2` with `1 - cos(x)**2` (but this targets explicit **2 exponents, not sqrt)
+- **TR6**: Replaces `cos(x)**2` with `1 - sin(x)**2` (same limitation)
+- **TR7**: Lowers degree of `cos(x)**2` to `cos(2*x)/2 + 1/2`
+
+None of these would cause `sqrt(sin(x)**2)` to become `sin(x)` because they operate on squared expressions, not square roots.
+
+## The Real Issue Location
+
+The problem likely occurs in:
+1. **Core power simplification** (in `sympy/core/power.py` or related)
+2. **radsimp** (in `sympy/simplify/radsimp.py`)
+3. **The automatic evaluator** when creating `Pow(sin(x)**2, Rational(1, 2))`
+
+These components simplify `sqrt(x**2)` to `abs(x)` for real values but may incorrectly simplify to `x` without checking assumptions for complex values.
+
+## What Should Happen
+
+```
+For general complex x:
+  sqrt(sin(x)**2) = abs(sin(x))
+  cos(x) + sqrt(sin(x)**2) = cos(x) + abs(sin(x))
+
+For real x:
+  sqrt(sin(x)**2) = abs(sin(x))
+  cos(x) + sqrt(sin(x)**2) = cos(x) + abs(sin(x))
+  
+For positive real sin(x):
+  cos(x) + sqrt(sin(x)**2) = cos(x) + sin(x)
+```
+
+The issue is that `trigsimp` is producing `cos(x) + sin(x)` without applying `abs()`.
+
+## Conclusion
+
+The fix needs to be in the **core power simplification** or **radsimp**, NOT in `fu.py`. The `fu.py` module should check for and preserve `abs()` expressions when they appear in the input, but the real issue is upstream where `sqrt(sin(x)**2)` is being incorrectly simplified to `sin(x)` without assumptions validation.

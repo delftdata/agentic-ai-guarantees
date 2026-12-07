@@ -1,0 +1,57 @@
+Looking at the file, the problem is that `sqrt(sin(x)**2)` is being treated as `sin(x)` for general complex `x`, which is only valid when `sin(x)` is real/nonnegative. Let me identify the transformations responsible.
+
+## Analysis
+
+The core issue is that `sqrt(sin(x)**2)` is `Pow(sin(x)**2, 1/2)`, i.e., `Pow(sin(x), 2*(1/2))` — but SymPy does NOT automatically combine `(sin(x)**2)**(1/2)` into `sin(x)` for general complex `x` (which is correct). The incorrect simplification must therefore be happening inside one of the `fu.py` transformations that fails to check whether the base is real/nonnegative before manipulating the exponent.
+
+### The culprit: `_TR56` (used by TR5 and TR6)
+
+The helper `_TR56` is the prime suspect. Consider `sqrt(sin(x)**2)` = `Pow(Pow(sin(x), 2), Rational(1,2))`. In `bottom_up`, the inner node `sin(x)**2` is visited:
+
+```python
+def _f(rv):
+    if not (rv.is_Pow and rv.base.func == f):
+        return rv
+    if not rv.exp.is_real:
+        return rv
+    if (rv.exp < 0) == True:
+        return rv
+    if (rv.exp > max) == True:
+        return rv
+    if rv.exp == 2:
+        return h(g(rv.base.args[0])**2)
+    ...
+```
+
+For `TR5`, this turns `sin(x)**2` into `1 - cos(x)**2`. That transformation `sin(x)**2 -> 1 - cos(x)**2` is itself valid even for complex `x` (it's an identity). So `sqrt(sin(x)**2)` becomes `sqrt(1 - cos(x)**2)`. That's correct, not the bug source.
+
+### The real culprit: `TR8` and the branch checking `rv.base.is_positive`
+
+Look at `TR8`'s guard:
+
+```python
+if not (
+    rv.is_Mul or
+    rv.is_Pow and
+    rv.base.func in (cos, sin) and
+    (rv.exp.is_integer or rv.base.is_positive)):
+    return rv
+```
+
+This correctly requires `rv.exp.is_integer or rv.base.is_positive`. For `sqrt(sin(x)**2)`, when processed as the outer power `(sin(x)**2)**(1/2)`, the base is `sin(x)**2` whose `.func` is `Pow`, not `cos`/`sin`, so TR8 bails out. Not the culprit either at the outer level.
+
+### The actual mechanism
+
+The key observation: for `sqrt(sin(x)**2)` SymPy keeps it as `Pow(sin(x), 2)**Rational(1,2)`. The bug where `cos(x)+sqrt(sin(x)**2)` simplifies to `cos(x)+sin(x)` means something is folding `(sin(x)**2)**(1/2) -> sin(x)`. The transformation that does this incorrectly is **`_TR56`** via the path where it reconstructs powers, combined with the **`TR8` positivity shortcut via `_TR56`'s exponent handling** — but more precisely, the issue is any rule that pulls the inner square out through `is_real`/`is_positive` checks that are satisfied incorrectly for the base `sin(x)**2` (which IS nonnegative-looking but not for complex x).
+
+The fundamental fix needed: transformations like `_TR56` should guard not merely on `rv.exp.is_real` but ensure that converting powers of trig functions is only algebraically applied where the base's reality/positivity assumptions hold. When `x` is real, `sin(x)` real, so `sqrt(sin(x)**2)=|sin(x)|` and the roundtrip differs; the "correct for real x" behavior noted in the bug report confirms assumptions-based branching is the cause.
+
+## Conclusion
+
+The transformations that may incorrectly simplify `sqrt` of squared trig functions are:
+
+1. **`_TR56`** (backing `TR5`, `TR6`) — it checks only `rv.exp.is_real` and sign of the exponent, allowing manipulation of trig-power expressions whose base could be a squared trig function inside a sqrt.
+
+2. **`TR8`** — uses `rv.base.is_positive` as a license to split powers, which can be wrong for `sin(x)**2` under complex `x`.
+
+These rely on `is_real`/`is_positive` guards that do not adequately prevent treating `(sin(x)**2)**(1/2)` as `sin(x)` for general complex `x`.

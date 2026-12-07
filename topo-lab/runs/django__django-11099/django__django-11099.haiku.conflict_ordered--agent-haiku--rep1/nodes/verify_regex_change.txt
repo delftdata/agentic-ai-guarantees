@@ -1,0 +1,51 @@
+# Analysis of Username Validator Changes
+
+## Current State Verification
+
+The file `django/contrib/auth/validators.py` currently shows:
+
+```python
+@deconstructible
+class ASCIIUsernameValidator(validators.RegexValidator):
+    regex = r'\A[\w.@+-]+\Z'
+    message = _(
+        'Enter a valid username. This value may contain only English letters, '
+        'numbers, and @/./+/-/_ characters.'
+    )
+    flags = re.ASCII
+
+
+@deconstructible
+class UnicodeUsernameValidator(validators.RegexValidator):
+    regex = r'\A[\w.@+-]+\Z'
+    message = _(
+        'Enter a valid username. This value may contain only letters, '
+        'numbers, and @/./+/-/_ characters.'
+    )
+    flags = 0
+```
+
+## Verification Results
+
+### ASCIIUsernameValidator
+✓ **CORRECT**: The regex pattern is `r'\A[\w.@+-]+\Z'`
+- Uses `\A` anchor at the start (matches only at absolute beginning of string)
+- Uses `\Z` anchor at the end (matches only at absolute end of string, excluding newlines)
+- This properly rejects usernames with trailing newlines
+
+### UnicodeUsernameValidator
+✓ **CORRECT**: The regex pattern is `r'\A[\w.@+-]+\Z'`
+- Uses `\A` anchor at the start (matches only at absolute beginning of string)
+- Uses `\Z` anchor at the end (matches only at absolute end of string, excluding newlines)
+- This properly rejects usernames with trailing newlines
+
+## Security Impact
+
+Both validators have been correctly updated from the problematic `^...$` pattern to the secure `\A...\Z` pattern. This eliminates the vulnerability where:
+
+- `r'^[\w.@+-]+$'` would accept `"validuser\n"` (matches because $ matches before trailing newline)
+- `r'\A[\w.@+-]+\Z'` correctly rejects `"validuser\n"` (no match because \Z requires absolute end)
+
+## Conclusion
+
+**VERIFICATION PASSED**: Both `ASCIIUsernameValidator` and `UnicodeUsernameValidator` have been correctly updated to use the more restrictive `\A` and `\Z` anchors instead of `^` and `$`. The fix properly addresses the issue described in the problem statement where trailing newlines were incorrectly accepted in usernames.

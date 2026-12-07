@@ -1,0 +1,37 @@
+Based on the analysis from the upstream node, here is my review of the username validation tests:
+
+## Current Test Structure
+
+The `test_validators.py` file contains a `UsernameValidatorsTests` class (a `SimpleTestCase`) with two test methods:
+
+1. **`test_unicode_validator`** - Tests the `UnicodeUsernameValidator`
+   - `valid_usernames`: includes Unicode-capable names
+   - `invalid_usernames`: `["o'connell", "عبد ال", "zerowidth\u200Bspace", "nonbreaking\u00A0space", "en\u2013dash"]`
+
+2. **`test_ascii_validator`** - Tests the `ASCIIUsernameValidator`
+   - `valid_usernames`: `['glenn', 'GLEnN', 'jean-marc']`
+   - `invalid_usernames`: `["o'connell", 'Éric', 'jean marc', "أحمد"]`
+
+Each test iterates over valid usernames (expecting them to pass) and invalid usernames (expecting `ValidationError` to be raised), using `subTest` for clear per-case reporting.
+
+## Gap Identified: Newline Handling
+
+Neither test currently includes any usernames containing a **trailing newline** character in their `invalid_usernames` lists. This is the core gap.
+
+The underlying bug is that the validators use the regex `r'^[\w.@+-]+$'`. In Python, the `$` anchor matches both the end of the string **and** immediately before a trailing newline. As a result, a username like `'trailingnewline\n'` would incorrectly pass validation.
+
+## New Tests Needed
+
+To properly cover newline handling and guard against regression, the following additions are required:
+
+1. **Unicode validator** — add a newline-terminated username to its `invalid_usernames` list, e.g. `'trailingnewline\u000A'` (where `\u000A` is the newline character `\n`).
+
+2. **ASCII validator** — add a newline-terminated username to its `invalid_usernames` list, e.g. `'trailingnewline\n'`.
+
+These new cases will only pass once the validators' regex is changed from `r'^[\w.@+-]+$'` to `r'\A[\w.@+-]+\Z'`. The `\A` and `\Z` anchors match strictly at the start and end of the string, with `\Z` (unlike `$`) **not** matching before a trailing newline — thereby rejecting usernames that end in a newline.
+
+## Conclusion
+
+The fix requires two coordinated changes:
+- **Source change** in `django/contrib/auth/validators.py`: update the regex in both `ASCIIUsernameValidator` and `UnicodeUsernameValidator`.
+- **Test change** in `tests/auth_tests/test_validators.py`: add trailing-newline usernames to both validators' invalid lists to verify the fix and prevent regression.

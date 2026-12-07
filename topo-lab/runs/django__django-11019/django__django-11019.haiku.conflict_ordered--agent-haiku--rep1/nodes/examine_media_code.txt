@@ -1,0 +1,79 @@
+# Analysis of Media Class Implementation
+
+## Current Merging Logic
+
+The `Media` class handles combining CSS and JS assets from multiple sources. The key method is `Media.merge()` which is a static method that attempts to merge two lists while preserving order and detecting conflicts.
+
+### How Media Combining Works
+
+1. **Addition via `__add__`**: When two Media objects are combined with `+`, the method appends both `_css_lists` and `_js_lists` to tracking lists rather than immediately merging.
+
+2. **Lazy Merging via Properties**: 
+   - `_css` property: Iterates through `_css_lists` and merges them sequentially
+   - `_js` property: Iterates through `_js_lists` and merges them sequentially
+
+### The `merge()` Method Logic
+
+The current algorithm:
+
+```
+1. Start with a copy of list_1
+2. Set last_insert_index = len(list_1)
+3. Walk list_2 in REVERSE order
+4. For each path in list_2:
+   - If path exists in combined_list at index i:
+     - If i > last_insert_index: WARN about conflict
+     - Set last_insert_index = i
+   - Else (path doesn't exist):
+     - Insert path at last_insert_index position
+     - Keep last_insert_index unchanged
+```
+
+## The Problem
+
+When merging 3+ media objects, the algorithm processes them sequentially left-to-right:
+
+**Example from the issue:**
+- `ColorPicker().media` = `['color-picker.js']`
+- `SimpleTextWidget().media` = `['text-editor.js']`
+- `FancyTextWidget().media` = `['text-editor.js', 'text-editor-extras.js', 'color-picker.js']`
+
+**Step 1:** Merge `ColorPicker` + `SimpleTextWidget`:
+- Starts with `['color-picker.js']`
+- Processes `'text-editor.js'` (not found), inserts at position 1
+- Result: `['color-picker.js', 'text-editor.js']`
+- **This creates an implicit constraint: color-picker.js must come before text-editor.js**
+
+**Step 2:** Merge result + `FancyTextWidget`:
+- Starts with `['color-picker.js', 'text-editor.js']`
+- last_insert_index = 2
+- Processes in reverse: `'color-picker.js'` (found at index 0)
+  - 0 is NOT > 2, so no warning
+  - last_insert_index = 0
+- Processes `'text-editor-extras.js'` (not found)
+  - Inserts at last_insert_index = 0
+  - Result: `['text-editor-extras.js', 'color-picker.js', 'text-editor.js']`
+- Processes `'text-editor.js'` (found at index 2)
+  - 2 is NOT > 0, so no warning (but this is wrong!)
+  - last_insert_index = 2
+
+**The Issue:** The algorithm doesn't detect that `text-editor.js` and `text-editor-extras.js` are in the wrong order relative to what FancyTextWidget specified.
+
+## Root Cause
+
+The merge algorithm is **order-dependent**. The sequence of additions matters:
+- It enforces ordering constraints from earlier merges that may conflict with later merges
+- It doesn't consider all constraints holistically
+- When processing multiple items in reverse, it fails to detect conflicts between items that were inserted after other items
+
+## What Should Happen
+
+For the example, the algorithm should:
+1. Recognize that `text-editor.js` must come before `text-editor-extras.js` (from FancyTextWidget)
+2. Recognize that all three files are needed
+3. Output: `['text-editor.js', 'text-editor-extras.js', 'color-picker.js']` with no warning
+
+The correct approach would need to:
+- Consider all dependency constraints together (not just pairwise)
+- Use topological sorting or similar to resolve conflicts
+- Only warn when truly conflicting constraints exist (e.g., A before B AND B before A)

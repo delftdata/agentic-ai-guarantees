@@ -1,0 +1,91 @@
+# Analysis of Username Validator Tests and Newline Handling
+
+## Current Test Coverage
+
+The `UsernameValidatorsTests` class in `test_validators.py` contains two main test methods:
+
+1. **test_unicode_validator()**: Tests `UnicodeUsernameValidator`
+   - Valid cases: 'joe', 'René', 'ᴮᴵᴳᴮᴵᴿᴰ', 'أحمد'
+   - Invalid cases: "o'connell", "عبد ال", "zerowidth\u200Bspace", "nonbreaking\u00A0space", "en\u2013dash"
+
+2. **test_ascii_validator()**: Tests `ASCIIUsernameValidator`
+   - Valid cases: 'glenn', 'GLEnN', 'jean-marc'
+   - Invalid cases: "o'connell", 'Éric', 'jean marc', "أحمد"
+
+## Critical Gap: No Newline Handling Tests
+
+**Current Status**: The existing tests do NOT validate behavior with newline characters.
+
+The issue identifies that Python regex `$` anchor matches before a trailing newline, allowing invalid usernames like `'joe\n'` to pass validation when they should be rejected.
+
+## Required New Test Cases
+
+The following test scenarios are missing and need to be added:
+
+### For Both Validators (UnicodeUsernameValidator and ASCIIUsernameValidator):
+
+1. **Trailing newline**: `'username\n'` should be **rejected**
+   - Example: `'joe\n'`, `'Glenn\n'`
+
+2. **Leading newline**: `'\nusername'` should be **rejected**
+   - Example: `'\njoe'`, `'\nGlenn'`
+
+3. **Embedded newline**: `'user\nname'` should be **rejected**
+   - Example: `'jo\nee'`, `'gle\nnn'`
+
+4. **Multiple newlines**: `'username\n\n'` should be **rejected**
+
+5. **Mixed whitespace with newlines**: `'username \n'`, `' \nusername'` should be **rejected**
+
+## Test Implementation Pattern
+
+Tests should follow the existing pattern:
+```python
+def test_unicode_validator_rejects_newlines(self):
+    v = validators.UnicodeUsernameValidator()
+    invalid_usernames = [
+        'joe\n',
+        '\njoe',
+        'jo\nee',
+        'René\n',
+        '\nRené',
+    ]
+    for invalid in invalid_usernames:
+        with self.assertRaises(ValidationError):
+            v(invalid)
+
+def test_ascii_validator_rejects_newlines(self):
+    v = validators.ASCIIUsernameValidator()
+    invalid_usernames = [
+        'glenn\n',
+        '\nglenn',
+        'gle\nnn',
+        'jean-marc\n',
+        '\njean-marc',
+    ]
+    for invalid in invalid_usernames:
+        with self.assertRaises(ValidationError):
+            v(invalid)
+```
+
+## Root Cause in Implementation
+
+The issue states that the validators currently use the regex pattern:
+```python
+r'^[\w.@+-]+$'
+```
+
+This needs to be changed to:
+```python
+r'\A[\w.@+-]+\Z'
+```
+
+The difference:
+- `^` and `$` match at line boundaries (before/after newlines)
+- `\A` and `\Z` match only at absolute string start/end (never matches before trailing newlines)
+
+## Files Requiring Changes
+
+1. **django/contrib/auth/validators.py** - Fix the regex patterns in both `ASCIIUsernameValidator` and `UnicodeUsernameValidator`
+
+2. **tests/auth_tests/test_validators.py** - Add new test methods to validate that newlines are properly rejected

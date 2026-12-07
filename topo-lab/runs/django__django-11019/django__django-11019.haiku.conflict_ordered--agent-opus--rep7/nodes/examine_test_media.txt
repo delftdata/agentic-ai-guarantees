@@ -1,0 +1,55 @@
+# Analysis of Media Merging Behavior and the Fix
+
+## Understanding the Current Problem
+
+The issue is that merging 3+ media objects produces unnecessary `MediaOrderConflictWarning`s because of the pairwise, 2-list merge strategy. When `ColorPicker().media + SimpleTextWidget().media` is computed, it produces `['color-picker.js', 'text-editor.js']`, which falsely imposes the constraint that `color-picker.js` must come before `text-editor.js`. This spurious constraint then conflicts later when `FancyTextWidget`'s media lists them in the opposite order.
+
+## Key Insights from the Test File
+
+Looking at the test file, I can see the expected behavior and the shape of the intended fix:
+
+1. **`test_merge`** — The `Media.merge` method is being tested with simple 2-list cases. The current signature is `Media.merge(list1, list2)`. The test cases show:
+   - `([1, 2], [3, 4]) → [1, 2, 3, 4]` (independent lists concatenate)
+   - `([1, 2], [2, 3]) → [1, 2, 3]` (overlap merges)
+   - `([2, 3], [1, 2]) → [1, 2, 3]`
+   - `([1, 2], [3, 2]) → [1, 3, 2]` (relative order of 2 preserved)
+
+2. **`test_merge_warning`** — Confirms that a genuine conflict (`[1, 2]` vs `[2, 1]`) still produces a `RuntimeWarning` with the message `'Detected duplicate Media files in an opposite order:\n1\n2'`.
+
+3. **`test_merge_js_three_way`** — This is the crucial new test demonstrating the fix:
+   - `custom_widget.js` doesn't depend on `jquery.js`.
+   - `widget1 + widget2` yields `['custom_widget.js', 'jquery.js', 'uses_jquery.js']` — a *weak* relative ordering is established but shouldn't cause conflicts.
+   - A three-way merge of `form_media + inline_media` yields `['custom_widget.js', 'jquery.js', 'uses_jquery.js', 'also_jquery.js']` **without a warning**, even though `custom_widget.js` appears in different positions across the inputs.
+
+4. **`test_merge_css_three_way`** — Similarly, `widget3 + form1 + form2` succeeds without conflict even though `form1` has `['a.css', 'b.css']` and `form2` has `['b.css', 'a.css']`, because the relative ordering of `a.css` and `b.css` was never *actually* required.
+
+## What the Fix Needs to Do
+
+The core problem is the **eager pairwise merging**. The solution implied by the tests is to defer the concatenation/deduplication so that spurious order constraints aren't introduced.
+
+The intended approach (based on the three-way test cases):
+- `Media.merge` should ideally accept the full list of media lists and merge them together at once, OR the merge algorithm should be reworked to only track *genuine* ordering constraints.
+- The `__add__` method should accumulate the component lists rather than eagerly merging two at a time. The `_js` and `_css` should be computed lazily by merging all accumulated lists together.
+
+The new merge algorithm should walk through each list, inserting elements while only flagging a conflict when two elements genuinely appear in a strictly opposite order relative to each other across lists that both contain them. Because `custom_widget.js` and `jquery.js` never co-occur in a way that forces a strict ordering (they only appear together in a single list that established an arbitrary order), merging multiple lists should resolve cleanly.
+
+Specifically:
+- Keep `_js_lists` and `_css_lists` (lists of lists) accumulated through `__add__`.
+- Make `_js` and `_css` properties that merge all the accumulated lists together.
+- Rewrite `merge` so it can combine a running result list with the next list, only warning on a *real* opposite-order conflict (where both elements already exist in the accumulated result in the opposite relative order).
+
+## Validation Against Tests
+
+- `test_merge` (2-list cases) must still pass, so `merge` must remain callable in a 2-argument form (or the tests may be updated to the new form — but as written here, `Media.merge(list1, list2)` is called, so backward compatibility of the 2-arg signature must be preserved).
+- `test_merge_warning` requires `Media.merge([1, 2], [2, 1])` to still warn and return `[1, 2]`.
+- `test_merge_js_three_way` and `test_merge_css_three_way` require the deferred/multi-list merge to avoid spurious warnings.
+- All the existing `str(...)` output-order assertions in tests like `test_combine_media`, `test_multi_widget`, and `test_form_media` must continue to produce the exact same ordered output, so the new algorithm must preserve those orderings for the cases where constraints are real.
+
+## Conclusion
+
+The fix centers on `django/forms/widgets.py`:
+1. Store component media lists separately (`_js_lists`, `_css_lists`) accumulated in `__add__` rather than eagerly merging.
+2. Expose `_js` / `_css` as properties that perform a combined merge of all accumulated lists.
+3. Rewrite `merge` to merge lists in a way that only reports genuine opposite-order conflicts, so three-way (and larger) merges don't raise false `MediaOrderConflictWarning`s.
+
+This preserves all existing ordering guarantees while eliminating the unnecessary warnings demonstrated in the problem statement and the new three-way merge tests.

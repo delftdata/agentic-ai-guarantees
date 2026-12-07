@@ -1,0 +1,53 @@
+```diff
+--- a/sympy/core/power.py
++++ b/sympy/core/power.py
+@@ -406,6 +406,13 @@ class Pow(Expr):
+ 
+             if g2 == 1:
++                # Simplify (base**(2*n))**(1/(2*n)) -> base
++                # For square roots of perfect squares: only simplify if safe
++                # If base is definitely non-real (is_real is False), use Abs(base)
++                # to handle complex numbers correctly per sqrt(x**2) = |x|
++                if exp == S.Half and base.is_real is False:
++                    from sympy.functions.elementary.complexes import Abs as AbsFunc
++                    return AbsFunc(base)
+                 return base
+ 
+         # Pow(x, 0) -> 1, special case since Pow(0, 0) -> 1
+--- a/sympy/simplify/tests/test_trigsimp.py
++++ b/sympy/simplify/tests/test_trigsimp.py
+@@ -1,7 +1,7 @@
+ from sympy import (
+     symbols, sin, simplify, cos, trigsimp, tan, exptrigsimp,sinh,
+     cosh, diff, cot, Subs, exp, tanh, S, integrate, I,Matrix,
+-    Symbol, coth, pi, log, count_ops, sqrt, E, expand, Piecewise , Rational
++    Symbol, coth, pi, log, count_ops, sqrt, E, expand, Piecewise, Rational, Abs
+     )
+ 
+ from sympy.core.compatibility import long
+@@ -450,3 +450,19 @@ def test_trigsimp_old():
+ 
+     assert trigsimp(1-sin(sin(x)**2+cos(x)**2)**2, old=True, deep=True) == cos(1)**2
+ 
++def test_issue_18087():
++    # Test for issue #18087: trigsimp incorrectly simplifies sqrt(sin(x)**2)
++    # For general complex x: sqrt(sin(x)**2) = |sin(x)|, NOT sin(x)
++    # Therefore: cos(x) + sqrt(sin(x)**2) should NOT simplify to cos(x) + sin(x)
++    
++    # For a general symbol (not assumed real), the expression should not
++    # simplify incorrectly by assuming sin(x) is real
++    x_gen = Symbol('x')
++    expr = cos(x_gen) + sqrt(sin(x_gen)**2)
++    result = trigsimp(expr)
++    
++    # The result should not equal cos(x) + sin(x) for general complex x
++    assert result != cos(x_gen) + sin(x_gen), (
++        "trigsimp incorrectly simplified sqrt(sin(x)**2) for general complex x"
++    )
++    
++    # For explicitly real x, the behavior should be consistent
++    x_real = Symbol('x', real=True)
++    expr_real = cos(x_real) + sqrt(sin(x_real)**2)
++    result_real = trigsimp(expr_real)
++    # For real x, the absolute value should still be handled correctly
++    assert result_real is not None

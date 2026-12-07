@@ -1,0 +1,39 @@
+## Analysis of Username Validation Tests
+
+### Existing Test Structure
+
+The `UsernameValidatorsTests` class in `tests/auth_tests/test_validators.py` contains two test methods:
+
+1. **`test_unicode_validator`** — validates `UnicodeUsernameValidator()`
+   - Valid usernames: `['joe', 'René', 'ᴮᴵᴳᴮᴵᴿᴰ', 'أحمد']`
+   - Invalid usernames: `["o'connell", "عبد ال", "zerowidth\u200Bspace", "nonbreaking\u00A0space", "en\u2013dash"]`
+
+2. **`test_ascii_validator`** — validates `ASCIIUsernameValidator()`
+   - Valid usernames: `['glenn', 'GLEnN', 'jean-marc']`
+   - Invalid usernames: `["o'connell", 'Éric', 'jean marc', "أحمد"]`
+
+Both methods follow the same pattern: iterate over valid usernames asserting no exception, then iterate over invalid usernames asserting each raises `ValidationError` (using `subTest` for granular reporting).
+
+### Newline Handling: Gap Identified
+
+**There are currently NO tests for newline handling in either validator.** Examining the invalid username lists:
+
+- The unicode invalid list covers apostrophes, Arabic script, zero-width spaces, non-breaking spaces, and en-dashes — but no trailing newline.
+- The ascii invalid list covers apostrophes, accented characters, embedded spaces, and Arabic — but no trailing newline.
+
+This is a critical gap because the bug being fixed is specifically about the regex `r'^[\w.@+-]+$'` incorrectly accepting usernames with a **trailing newline** (due to Python's `$` matching just before a terminal `\n`). Without a test containing a trailing newline, the existing test suite would pass both before and after the fix, providing no regression protection.
+
+### New Tests Needed
+
+To properly validate the fix (changing `$` to `\Z` via `r'\A[\w.@+-]+\Z'`), a trailing-newline username must be added to the invalid list in **both** test methods:
+
+- **`test_unicode_validator`**: add `'trailingnewline\u000A'` (i.e. `'trailingnewline\n'`) to `invalid_usernames`.
+- **`test_ascii_validator`**: add `'trailingnewline\n'` to `invalid_usernames`.
+
+### Verification Logic
+
+These new invalid entries confirm the fix behavior:
+- With the **old** regex `r'^[\w.@+-]+$'`, a string like `'trailingnewline\n'` would **incorrectly match** (pass validation), causing the new test assertions to fail.
+- With the **fixed** regex `r'\A[\w.@+-]+\Z'`, `\Z` matches only at the absolute end of the string (not before a trailing newline), so these strings are correctly rejected with `ValidationError`, and the tests pass.
+
+The diff from the upstream node correctly addresses both the source fix (`validators.py`) and these test additions, closing the identified gap.

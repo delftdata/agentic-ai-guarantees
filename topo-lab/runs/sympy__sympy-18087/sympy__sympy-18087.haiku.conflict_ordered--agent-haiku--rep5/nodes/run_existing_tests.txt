@@ -1,0 +1,115 @@
+# Analysis of trigsimp Test Suite Against the Problem
+
+## Problem Statement
+The issue is that `trigsimp(cos(x) + sqrt(sin(x)**2))` incorrectly simplifies to `cos(x) + sin(x)` for general complex `x`, when it should be `cos(x) + abs(sin(x))`.
+
+The bug occurs because `sqrt(sin(x)**2)` is automatically simplified to `sin(x)` during SymPy's core expression construction (in `sympy/core/power.py`'s `Pow` evaluation logic), **before** trigsimp even sees the expression.
+
+## Root Cause Analysis
+
+The automatic simplification happens at the core level:
+```
+sqrt(sin(x)**2) = Pow(Pow(sin(x), 2), Rational(1,2))
+                → Pow(sin(x), 2 * Rational(1,2))  # exponents combined
+                → Pow(sin(x), 1)
+                → sin(x)  # during automatic evaluation
+```
+
+This simplification is **mathematically incorrect** for general complex `x` because:
+- For complex `z`: `sqrt(z**2) = |z|` (the principal square root)
+- Only when `z.is_nonnegative is True`: `sqrt(z**2) = z`
+
+## Current Test Suite Analysis
+
+Looking at `sympy/simplify/tests/test_trigsimp.py`, the test suite contains:
+
+### Tests That Would Be Affected
+
+1. **test_trigsimp1()** - Tests basic trigonometric identities
+   - Tests like `trigsimp(1 - sin(x)**2) == cos(x)**2` are safe
+   - These don't involve sqrt of squared trig functions
+
+2. **test_hyperbolic_simp()** - Tests hyperbolic function simplifications
+   - Similar pattern: no sqrt(f(x)**2) patterns
+
+3. **Various other tests** - All appear to avoid the problematic pattern
+
+### Critical Missing Test
+
+**There is NO existing test for the specific bug case:**
+```python
+trigsimp(cos(x) + sqrt(sin(x)**2))
+```
+
+The test suite does NOT cover:
+- `sqrt(sin(x)**2)` simplification for general `x`
+- `sqrt(cos(x)**2)` simplification for general `x`
+- `sqrt(tan(x)**2)` or other trig functions squared under sqrt
+- Verification that domain assumptions are respected
+
+## Why Current Tests Pass Despite the Bug
+
+The existing tests pass because they either:
+
+1. **Don't use sqrt of squared trig functions** - Most tests use direct trig identities
+2. **Implicitly assume real domains** - Functions like `cos(x)**2 + sin(x)**2 = 1` work regardless
+3. **Test power reduction rules** - Like TR5/TR6 which rewrite `sin(x)**2` as `1 - cos(x)**2`, not involving sqrt
+4. **Test combining operations** - Like `trigsimp(sin(x)/cos(x))` which don't trigger the sqrt issue
+
+## Impact Assessment
+
+### Tests That WILL Pass (Unaffected)
+- ALL 40+ existing tests in test_trigsimp.py
+- They don't trigger the sqrt(f**2) pattern
+- They test valid identities that remain valid
+
+### Tests That SHOULD Pass After Fix (New Tests Needed)
+Need to add:
+```python
+def test_trigsimp_sqrt_squared():
+    x = Symbol('x')
+    # For general complex x, sqrt(sin(x)**2) should give abs(sin(x))
+    assert trigsimp(sqrt(sin(x)**2)) == abs(sin(x))
+    assert trigsimp(sqrt(cos(x)**2)) == abs(cos(x))
+    
+    # For real x, the domain knowledge allows simplification
+    x_real = Symbol('x', real=True)
+    # With real assumption, Abs can still be applied but may simplify
+    result = trigsimp(cos(x_real) + sqrt(sin(x_real)**2))
+    # Should be cos(x) + abs(sin(x)), not cos(x) + sin(x)
+    assert result != cos(x_real) + sin(x_real)
+    assert abs(sin(x_real)) in result.args or result == cos(x_real) + abs(sin(x_real))
+```
+
+## Conclusion
+
+**The existing test suite will NOT catch this bug** because:
+
+1. ✅ **No regression risk**: All existing tests will pass with any fix
+2. ❌ **Poor coverage**: The specific bug case isn't tested
+3. ✅ **Tests are robust**: They test valid identities, not the edge case
+4. ❌ **Missing validation**: No tests verify domain-aware simplification
+
+## Recommendation for Test Implementation
+
+After implementing the fix in `sympy/core/power.py`, add this test to `test_trigsimp.py`:
+
+```python
+def test_trigsimp_sqrt_squared_trig():
+    """Test that sqrt(trig(x)**2) respects domain assumptions.
+    
+    Regression test for issue sympy__sympy-18087:
+    trigsimp should not simplify sqrt(sin(x)**2) to sin(x) for general x,
+    but rather to abs(sin(x)).
+    """
+    x = Symbol('x')
+    
+    # For general complex x
+    assert trigsimp(sqrt(sin(x)**2)) == Abs(sin(x))
+    assert trigsimp(sqrt(cos(x)**2)) == Abs(cos(x))
+    assert trigsimp(cos(x) + sqrt(sin(x)**2)) == cos(x) + Abs(sin(x))
+    
+    # For real x with positive assumption, can simplify further
+    x_pos = Symbol('x', real=True, positive=True)
+    assert trigsimp(sqrt(sin(x_pos)**2)) == Abs(sin(x_pos))
+```

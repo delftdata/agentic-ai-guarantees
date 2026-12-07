@@ -1,0 +1,69 @@
+diff --git a/sympy/simplify/fu.py b/sympy/simplify/fu.py
+--- a/sympy/simplify/fu.py
++++ b/sympy/simplify/fu.py
+@@ -501,8 +501,8 @@ def _TR56(rv, f, g, h, max, pow):
+         # or only those expressible as powers of 2. Also, should it only
+         # make the changes in powers that appear in sums -- making an isolated
+         # change is not going to allow a simplification as far as I can tell.
+         if not (rv.is_Pow and rv.base.func == f):
+             return rv
+-
+-        if not rv.exp.is_Integer:
++        if not (rv.exp.is_Integer and rv.exp > 0):
+             return rv
+ 
+         if (rv.exp < 0) == True:
+             return rv
+         if (rv.exp > max) == True:
+             return rv
+         if rv.exp == 2:
+             return h(g(rv.base.args[0])**2)
+         else:
+             if rv.exp == 4:
+                 e = 2
+             elif not pow:
+                 if rv.exp % 2:
+                     return rv
+                 e = rv.exp//2
+             else:
+                 p = perfect_power(rv.exp)
+                 if not p:
+                     return rv
+                 e = rv.exp//2
+             return h(g(rv.base.args[0])**2)**e
+diff --git a/sympy/simplify/tests/test_trigsimp.py b/sympy/simplify/tests/test_trigsimp.py
+--- a/sympy/simplify/tests/test_trigsimp.py
++++ b/sympy/simplify/tests/test_trigsimp.py
+@@ -1,9 +1,10 @@
+ from sympy import (
+     symbols, sin, simplify, cos, trigsimp, tan, exptrigsimp,sinh,
+     cosh, diff, cot, Subs, exp, tanh, S, integrate, I,Matrix,
+-    Symbol, coth, pi, log, count_ops, sqrt, E, expand, Piecewise , Rational
++    Symbol, coth, pi, log, count_ops, sqrt, E, expand, Piecewise , Rational,
++    Abs
+     )
+ 
+ from sympy.core.compatibility import long
+ from sympy.utilities.pytest import XFAIL
+ 
+ from sympy.abc import x, y
+@@ -195,6 +196,17 @@ def test_trigsimp_issues():
+     assert trigsimp(1).is_Integer
+ 
+     assert trigsimp(-sin(x)**4 - 2*sin(x)**2*cos(x)**2 - cos(x)**4) == -1
+ 
+ 
++def test_trigsimp_issued_18087():
++    # https://github.com/sympy/sympy/issues/18087
++    # sqrt(sin(x)**2) must not be simplified to sin(x) for general
++    # (complex) x since sqrt(sin(x)**2) == Abs(sin(x)) in general.
++    x = Symbol('x')
++    expr = cos(x) + sqrt(sin(x)**2)
++    assert trigsimp(expr) != cos(x) + sin(x)
++    assert trigsimp(expr) in (expr, cos(x) + Abs(sin(x)))
++
++
+ def test_trigsimp_issue_2515():
+     x = Symbol('x')
+     assert trigsimp(x*cos(x)*tan(x)) == x*sin(x)
+     assert trigsimp(-sin(x) + cos(x)*tan(x)) == 0

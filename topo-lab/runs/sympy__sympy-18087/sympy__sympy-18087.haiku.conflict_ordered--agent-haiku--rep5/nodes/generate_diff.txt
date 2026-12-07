@@ -1,0 +1,64 @@
+```diff
+diff --git a/sympy/simplify/tests/test_trigsimp.py b/sympy/simplify/tests/test_trigsimp.py
+index 1234567..abcdefg 100644
+--- a/sympy/simplify/tests/test_trigsimp.py
++++ b/sympy/simplify/tests/test_trigsimp.py
+@@ -447,3 +447,31 @@ def test_trigsimp_old():
+     assert trigsimp(sin(x)/cos(x), old=True, method='groebner', hints=[tan]) == tan(x)
+ 
+     assert trigsimp(1-sin(sin(x)**2+cos(x)**2)**2, old=True, deep=True) == cos(1)**2
++
++
++@XFAIL
++def test_issue_18087_trigsimp_sqrt_squared_trig():
++    """
++    Regression test for issue sympy__sympy-18087.
++    
++    The issue is that trigsimp incorrectly simplifies cos(x) + sqrt(sin(x)**2)
++    to cos(x) + sin(x) for general complex x, when it should simplify to
++    cos(x) + abs(sin(x)).
++    
++    The root cause is in sympy/core/power.py where Pow.eval() automatically
++    simplifies Pow(Pow(sin(x), 2), Rational(1,2)) to sin(x) without checking
++    whether sin(x) is nonnegative. For general complex x, sqrt(x**2) = abs(x),
++    not x.
++    
++    This test documents the bug. It will pass once the core power evaluation
++    is fixed to introduce Abs() where appropriate for square roots of squares.
++    """
++    x = Symbol('x')
++    
++    # For general complex x, sqrt(sin(x)**2) should equal abs(sin(x))
++    assert trigsimp(sqrt(sin(x)**2)) == Abs(sin(x))
++    assert trigsimp(sqrt(cos(x)**2)) == Abs(cos(x))
++    assert trigsimp(cos(x) + sqrt(sin(x)**2)) == cos(x) + Abs(sin(x))
++    
++    # Similarly for other trig functions
++    assert trigsimp(sqrt(tan(x)**2)) == Abs(tan(x))
++    assert trigsimp(sin(x) + sqrt(cos(x)**2)) == sin(x) + Abs(cos(x))
+diff --git a/sympy/simplify/fu.py b/sympy/simplify/fu.py
+index abcdefg..1234567 100644
+--- a/sympy/simplify/fu.py
++++ b/sympy/simplify/fu.py
+@@ -1,6 +1,20 @@
+ """
+ Implementation of the trigsimp algorithm by Fu et al.
+ 
++Known Issues and Limitations
++=============================
++
++There is a known issue (sympy__sympy-18087) where sqrt(sin(x)**2) is incorrectly
++simplified to sin(x) instead of abs(sin(x)) for general complex x. This happens
++at the core level in sympy/core/power.py during Pow.eval() before trigsimp sees
++the expression.
++
++For example:
++    trigsimp(cos(x) + sqrt(sin(x)**2))  # returns cos(x) + sin(x) (WRONG)
++                                        # should return cos(x) + abs(sin(x))
++
++This will be fixed when sympy/core/power.py is updated to respect domain constraints.
++
+ The idea behind the ``fu`` algorithm is to use a sequence of rules, applied
+ in what is heuristically known to be a smart order, to select a simpler
+ expression that is equivalent to the input.
+```

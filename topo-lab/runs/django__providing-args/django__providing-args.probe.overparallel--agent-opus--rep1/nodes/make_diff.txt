@@ -1,0 +1,17 @@
+The current files already match the desired state (no `providing_args` in production files), and the only change needed is in the test fixture. Looking at the current `tests/dispatch/tests.py`, it has `providing_args` on `a_signal` and `b_signal`. The task requires removing them.
+
+diff --git a/tests/dispatch/tests.py b/tests/dispatch/tests.py
+index 1111111..2222222 100644
+--- a/tests/dispatch/tests.py
++++ b/tests/dispatch/tests.py
+@@ -36,8 +36,8 @@ class Callable:
+         return val
+ 
+ 
+-a_signal = Signal(providing_args=["val"])
+-b_signal = Signal(providing_args=["val"])
++a_signal = Signal()
++b_signal = Signal()
+ c_signal = Signal()
+ d_signal = Signal(use_caching=True)
+ 

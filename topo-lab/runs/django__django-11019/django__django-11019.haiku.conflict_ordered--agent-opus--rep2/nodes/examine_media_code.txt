@@ -1,0 +1,96 @@
+# Analysis of the Media Class Merging Logic
+
+## Overview
+
+The `Media` class in `django/forms/widgets.py` handles the collection and ordering of CSS and JS assets. The problem reported is that merging 3 or more media objects can throw unnecessary `MediaOrderConflictWarning`s.
+
+## Current Implementation Details
+
+### Lazy Accumulation via `_css_lists` / `_js_lists`
+
+The `Media.__init__` stores the initial css/js in single-element lists:
+```python
+self._css_lists = [css]
+self._js_lists = [js]
+```
+
+The `__add__` method concatenates these lists without any merging:
+```python
+def __add__(self, other):
+    combined = Media()
+    combined._css_lists = self._css_lists + other._css_lists
+    combined._js_lists = self._js_lists + other._js_lists
+    return combined
+```
+
+So adding N media objects just accumulates N lists.
+
+### The `_js` Property (where merging happens)
+
+```python
+@property
+def _js(self):
+    js = self._js_lists[0]
+    for obj in filter(None, self._js_lists[1:]):
+        js = self.merge(js, obj)
+    return js
+```
+
+This performs a **left-fold pairwise merge**: it starts with the first list and repeatedly merges in each subsequent list, one at a time. The `_css` property does the same thing per-medium.
+
+### The `merge` Method (pairwise, two-list)
+
+```python
+@staticmethod
+def merge(list_1, list_2):
+    combined_list = list(list_1)
+    last_insert_index = len(list_1)
+    for path in reversed(list_2):
+        try:
+            index = combined_list.index(path)
+        except ValueError:
+            combined_list.insert(last_insert_index, path)
+        else:
+            if index > last_insert_index:
+                warnings.warn(...MediaOrderConflictWarning...)
+            last_insert_index = index
+    return combined_list
+```
+
+## Root Cause of the Bug
+
+The fundamental issue is that `merge` only works on **two lists at a time**, and the `_js` property folds them pairwise in sequence. Merging two lists forces a **total order** between all their elements, even for elements whose relative order is genuinely unconstrained.
+
+Walking through the example from the issue:
+- `ColorPicker`: `['color-picker.js']`
+- `SimpleTextWidget`: `['text-editor.js']`
+- `FancyTextWidget`: `['text-editor.js', 'text-editor-extras.js', 'color-picker.js']`
+
+The pairwise fold does:
+1. `merge(['color-picker.js'], ['text-editor.js'])` → `['color-picker.js', 'text-editor.js']`
+
+This **first merge** invents a false constraint: that `color-picker.js` must come before `text-editor.js`. But these two files are actually independent — there's no real ordering requirement between them. The two-list merge is forced to pick *some* order and picks the one implied by addition order.
+
+2. Then merging the FancyTextWidget list (which has `text-editor.js` before `color-picker.js`) against the result of step 1 (which has `color-picker.js` before `text-editor.js`) produces a genuine-looking conflict, triggering the warning — even though no real conflict exists. The two files in the warning message (`text-editor-extras.js`, `text-editor.js`) also seem confusing/wrong.
+
+## Why Pairwise Merging Is Inadequate
+
+The pairwise approach throws away information. When merging just two lists, every element in list_1 is forced into a relationship with every element in list_2 at the insertion point, creating spurious ordering constraints. These phantom constraints then collide when more lists are merged later.
+
+## The Correct Approach
+
+The real requirement is a **topological sort**: each individual media list only defines ordering constraints between *consecutive/relative* pairs within that list. The merge should:
+
+1. Treat each media list as defining a set of pairwise ordering constraints (a → b meaning a must appear before b within that list).
+2. Collect constraints from **all** lists simultaneously rather than folding pairwise.
+3. Perform a topological sort over the combined constraint graph.
+4. Only warn about a `MediaOrderConflictWarning` when there is a genuine cycle/contradiction in the combined constraints (e.g., one list says a before b, another says b before a).
+
+Django already ships `django.utils.topological_sort` (seen in the repo listing as `django/utils/topological_sort.py`), which provides the building blocks (`stable_topological_sort`, `CyclicDependencyError`).
+
+The fix should therefore replace the pairwise `merge`/`_js`/`_css` fold with a mechanism that:
+- Builds a dependency graph from all lists at once.
+- Uses a stable topological sort to produce the final order.
+- Detects real cycles to emit the warning only when a true conflict exists.
+
+This preserves the independence of unrelated files (like `color-picker.js` and `text-editor.js`) and avoids inventing spurious constraints that caused the unnecessary warnings.

@@ -1,0 +1,83 @@
+# Analysis of trigsimp.py for sqrt(sin(x)**2) Handling
+
+## Problem Context
+The issue is that `trigsimp(cos(x) + sqrt(sin(x)**2))` incorrectly simplifies to `cos(x) + sin(x)` for general complex `x`, when it should remain as `cos(x) + abs(sin(x))` (or at minimum not assume `sqrt(sin(x)**2) = sin(x)`).
+
+## Code Paths in trigsimp.py That Could Rewrite sqrt(sin(x)**2)
+
+### 1. **futrig() Function (Lines 1283-1308)**
+- **Role**: Main entry point for Fu-like transformations, called by default from `trigsimp()`
+- **Issue**: This function delegates to `_futrig()` and also calls `hyper_as_trig()` from fu.py
+- **Relevant Code**:
+  - Line 1304: `e = bottom_up(e, lambda x: _futrig(x, **kwargs))`
+  - Line 1307-1308: Hyperbolics simplification via fu.py functions
+- **Status**: This is a wrapper; the actual rewriting happens in `_futrig()` and fu.py
+
+### 2. **_futrig() Function (Lines 1312-1358)**
+- **Role**: Helper function that applies a series of transformation rules from fu.py
+- **Issue**: While this doesn't directly handle sqrt rewriting, it imports and applies many transformations from `sympy.simplify.fu`
+- **Relevant Code**:
+  - Lines 1312-1317: Imports from fu module (TR1, TR2, TR3, TR2i, TR10, L, TR10i, TR8, TR6, TR15, TR16, TR111, TR5, TRmorrie, TR11, TR14, TR22, TR12)
+  - Lines 1335-1357: Tree of transformations applied via greedy algorithm
+  - Line 1358: `return coeff*e`
+- **Status**: This orchestrates transformations but doesn't directly handle radicals; delegates to fu.py rules
+
+### 3. **__trigsimp() Function (Lines 1176-1281)**
+- **Role**: Recursive helper for the old trigsimp algorithm
+- **Contains Pattern Matchers**:
+  - `matchers_division`: Lines in `_trigpats()` function
+  - `matchers_add`: Lines in `_trigpats()` function
+  - `matchers_identity`: Lines in `_trigpats()` function
+  - `artifacts`: Lines in `_trigpats()` function
+- **Line 1259-1273**: Attempts rewrite using exp for trigonometric expressions
+  ```python
+  try:
+      if not expr.has(*_trigs):
+          raise TypeError
+      e = expr.atoms(exp)
+      new = expr.rewrite(exp, deep=deep)
+  ```
+- **Status**: This is for the old algorithm and doesn't directly handle sqrt of sin/cos
+
+### 4. **_trigpats() Function (Lines 1083-1175)**
+- **Role**: Defines pattern matching rules used by `__trigsimp()`
+- **Key Matchers**: `matchers_division`, `matchers_add`, `matchers_identity`, `artifacts`
+- **Status**: These patterns are for trigonometric identities (tan/sin/cos ratios, angle sums, etc.), not for sqrt expressions
+
+## Direct Radical Handling in trigsimp.py
+
+**Finding**: There is **NO direct handling of sqrt(f(x)**2)** patterns in trigsimp.py itself.
+
+The only relevant code is:
+- **Line 1259-1273**: The exp rewrite section in `__trigsimp()`, which rewrites trig to exp, factors, and rewrites back. This could potentially simplify radicals through intermediate forms, but it's not designed for this.
+
+## Code Paths That Could Cause the Bug
+
+### Path 1: Through futrig() -> _futrig() -> fu.py rules
+1. `trigsimp(expr)` with default method='matching'
+2. Calls `futrig(expr)` (line 1210)
+3. `futrig()` calls `bottom_up(e, lambda x: _futrig(x, **kwargs))` (line 1304)
+4. `_futrig()` applies transformation rules from fu.py
+5. **fu.py functions** (not in trigsimp.py) could be rewriting sqrt(sin(x)**2) to sin(x)
+
+### Path 2: Through trigsimp_groebner() (if method='groebner')
+- Uses groebner basis algorithm
+- Also likely delegates to fu.py or other modules for final simplification
+- Not the primary issue path based on problem statement
+
+## Conclusion on Fix Location
+
+**Primary Fix Location**: **sympy/simplify/fu.py**
+
+The pattern matching and rewriting rules in trigsimp.py itself (matchers_division, matchers_add, matchers_identity, artifacts) handle only trigonometric identities, not radical expressions. 
+
+The actual problematic rewriting of `sqrt(sin(x)**2)` to `sin(x)` is happening in one of the imported Fu transformation functions in fu.py (likely TR5, TR15, TR16, or similar radical-related transformations).
+
+**trigsimp.py Changes Needed**: 
+- **Potentially minimal** - only if we need to disable certain fu.py transformations for complex arguments
+- **Functions to modify if needed**:
+  - `_futrig()` (line 1312): Could add a check to disable certain TR rules for complex-domain expressions
+  - `futrig()` (line 1283): Could add early return or domain checking
+  - `trigsimp()` (line 833): Could pass domain information to downstream functions
+
+**However**, the root cause and primary fix should be in **fu.py** where the actual sqrt simplification rule exists.

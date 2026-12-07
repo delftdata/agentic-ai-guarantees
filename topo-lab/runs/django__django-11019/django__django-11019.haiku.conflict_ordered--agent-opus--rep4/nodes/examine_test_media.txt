@@ -1,0 +1,49 @@
+Looking at the test file, I can understand the expected behavior of Django's Media class merging logic. Let me analyze the key tests.
+
+## Current Merge Behavior (test_merge)
+
+The existing `test_merge` tests `Media.merge` as a two-list operation:
+```python
+(([1, 2], [3, 4]), [1, 2, 3, 4]),   # no overlap: concatenate
+(([1, 2], [2, 3]), [1, 2, 3]),       # overlap at 2
+(([2, 3], [1, 2]), [1, 2, 3]),       # overlap at 2, reorder
+(([1, 3], [2, 3]), [1, 2, 3]),
+(([1, 2], [1, 3]), [1, 2, 3]),
+(([1, 2], [3, 2]), [1, 3, 2]),
+```
+
+So `Media.merge(list1, list2)` takes exactly two lists and produces a merged result preserving relative ordering constraints where possible.
+
+## The Core Problem
+
+The issue described is that merging 3+ media objects pairwise can produce spurious `MediaOrderConflictWarning`s. The problem arises because combining media incrementally (e.g. `w1 + w2 + w3`) applies pairwise merges that impose ordering constraints between files that were never actually related.
+
+In the ColorPicker example, merging `color-picker.js` + `text-editor.js` imposes an artificial constraint (color-picker before text-editor), which later conflicts with FancyTextWidget's actual constraint. The fix needs to defer merging / accumulate constraints across all lists together rather than greedily enforcing order on each pairwise merge.
+
+## Key Tests Revealing Expected New Behavior
+
+**test_merge_warning:** Confirms `Media.merge([1, 2], [2, 1])` still warns (a genuine conflict) and returns `[1, 2]`. So real conflicts should still produce `RuntimeWarning`.
+
+**test_merge_js_three_way:** This is the crucial new test. It demonstrates:
+- `widget1 = Media(js=['custom_widget.js'])`, `widget2 = Media(js=['jquery.js', 'uses_jquery.js'])`
+- `form_media = widget1 + widget2` → `['custom_widget.js', 'jquery.js', 'uses_jquery.js']`
+- Then `inline_media = Media(js=['jquery.js', 'also_jquery.js']) + Media(js=['custom_widget.js'])`
+- `merged = form_media + inline_media` → `['custom_widget.js', 'jquery.js', 'uses_jquery.js', 'also_jquery.js']`
+
+Here `custom_widget.js` appears before `jquery.js` in form_media, but after in inline_media. The comment explicitly notes the ordering "has been established (but without a real need to)". The merge must NOT warn here because there was never a *real* dependency requiring a particular order — the ordering is incidental. This shows the new algorithm must avoid imposing unnecessary constraints.
+
+**test_merge_css_three_way:** Similar for CSS:
+- `form1._css = {'screen': ['a.css', 'b.css']}`, `form2._css = {'screen': ['b.css', 'a.css']}`
+- `merged = widget3 + form1 + form2` succeeds with `{'screen': ['a.css', 'b.css'], 'all': ['c.css']}`
+- Comment: "merging succeeds as the relative ordering of a.css and b.css was never specified."
+
+## Implications for the Fix
+
+The tests indicate the merge algorithm should:
+1. Keep `Media.merge(list1, list2)` as a two-argument method producing correct pairwise results (the `test_merge` cases unchanged).
+2. Still warn on genuine opposite-order conflicts (`[1,2]` vs `[2,1]`).
+3. Avoid warning when the conflicting order was only "incidentally" established and never a real dependency.
+
+The likely implementation approach (based on these tests) is to change how media lists are accumulated — rather than storing merged `_js`/`_css` eagerly and re-merging, the Media object should keep lists of lists (the individual media definitions) and perform the merge lazily over all of them at once. The merge algorithm processes lists so that it only enforces ordering constraints that actually appear within a single source list, resolving them topologically across all lists. This way, incidental orderings from prior pairwise merges don't create false constraints.
+
+The `test_construction` and other DSL/inheritance tests show the public API (`str(media)`, `repr(media)`, `media['js']`, `media['css']`, `+` operator, property-based media) must remain unchanged — only the internal merging logic that produces `_js` and `_css` should change to be smarter about ordering.

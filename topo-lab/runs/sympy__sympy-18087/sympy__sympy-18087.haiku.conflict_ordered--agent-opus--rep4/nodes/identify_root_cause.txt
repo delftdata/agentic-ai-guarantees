@@ -1,0 +1,55 @@
+Based on the examination, the culprit is `_TR56` in `sympy/simplify/fu.py`, which is the common engine behind `TR5` and `TR6` (sin-power ↔ cos-power transformations) invoked via `_futrig`.
+
+The bug is in the `_f` helper inside `_TR56`:
+
+```python
+def _f(rv):
+    if not (rv.is_Pow and rv.base.func == f):
+        return rv
+    if not rv.exp.is_real:
+        return rv
+    if (rv.exp < 0) == True:
+        return rv
+    if (rv.exp > max) == True:
+        return rv
+    if rv.exp == 2:
+        return h(g(rv.base.args[0])**2)
+    ...
+```
+
+The guard only checks `rv.exp.is_real` and the sign of the exponent. It does **not** require the exponent to be an integer. This weak check is inconsistent with every other power-manipulating rule in `fu.py` (`TR8`, `TR2i`, `TR12i`, `TR14`, `TR111`), all of which guard with the `is_integer or base.is_positive` pattern.
+
+For `sqrt(sin(x)**2)` = `(sin(x)**2)**(1/2)`, the greedy Fu tree applies `TR5`, which converts the inner `sin(x)**2` → `1 - cos(x)**2`. This rewrite is itself mathematically valid, but it exposes/changes the base in a way that allows the outer `1/2` power to collapse, producing `sin(x)` instead of the correct `Abs(sin(x))` (which only equals `sin(x)` when `sin(x)` is real and nonnegative). It "gets it right if x is real" because then `sqrt(sin(x)**2)` auto-evaluates to `Abs(sin(x))` before the raw `sin(x)**2` is ever exposed to this path.
+
+The fix is to tighten the guard so only genuine integer powers are rewritten. Replace the `is_real` check with an `is_Number` requirement so fractional/symbolic exponents like the `1/2` are left untouched:
+
+```python
+def _f(rv):
+    # I'm not sure if this transformation should target all even powers
+    # or only those expressible as powers of 2. Also, should it only
+    # make the changes in powers that appear in sums -- making an isolated
+    # change is not going to allow a simplification as far as I can tell.
+    if not (rv.is_Pow and rv.base.func == f):
+        return rv
+    if not rv.exp.is_Integer:
+        return rv
+    ...
+```
+
+Here is the unified diff:
+
+```diff
+--- a/sympy/simplify/fu.py
++++ b/sympy/simplify/fu.py
+@@ -501,8 +501,8 @@ def _f(rv):
+         # change is not going to allow a simplification as far as I can tell.
+         if not (rv.is_Pow and rv.base.func == f):
+             return rv
+-        if not rv.exp.is_real:
+-            return rv
++        if not rv.exp.is_Integer:
++            return rv
+ 
+         if (rv.exp < 0) == True:
+             return rv
+```

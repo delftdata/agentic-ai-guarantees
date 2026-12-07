@@ -1,0 +1,41 @@
+# Analysis of radsimp.py and the sqrt(sin(x)**2) Issue
+
+## Problem Summary
+The issue is that `trigsimp(cos(x) + sqrt(sin(x)**2))` incorrectly simplifies to `cos(x) + sin(x)` for general complex `x`, when it should be `cos(x) + abs(sin(x))`. The function works correctly when `x` is assumed to be real.
+
+## Key Finding: The Issue is NOT in radsimp.py
+
+After reviewing `sympy/simplify/radsimp.py`, I can conclude that **radsimp is not the source of this problem**. Here's why:
+
+### What radsimp.py Does
+The `radsimp` function (lines 679-863) is specifically designed to:
+1. Rationalize denominators by removing square roots
+2. Handle expressions like `1/(2 + sqrt(2))` → `(2 - sqrt(2))/2`
+3. Work with fractions and radical terms in denominators
+
+### Why radsimp.py Doesn't Apply Here
+The problematic expression `cos(x) + sqrt(sin(x)**2)` has:
+- **No denominator** to rationalize
+- **No fraction structure** that radsimp is designed to handle
+- It's purely a numerator expression with radicals
+
+The `radsimp` function wouldn't be called on such an expression in the simplification pipeline, or if called, would return it unchanged since there's nothing to rationalize in the denominator.
+
+## Where the Real Issue Likely Is
+
+The problem must be in **trigsimp** (in `sympy/simplify/trigsimp.py`), which is called by the user. The issue is that:
+
+1. `sqrt(sin(x)**2)` should automatically simplify to `abs(sin(x))` **before** any trigonometric simplification
+2. This simplification should happen in a module that handles power/sqrt simplification, likely:
+   - `sympy/simplify/simplify.py` (main simplification entry point)
+   - `sympy/simplify/powsimp.py` (power simplification)
+   - `sympy/core/power.py` (core power evaluation)
+
+3. The issue is that for **general complex `x`**, we cannot assume `sqrt(x**2) = x`; we must have `sqrt(x**2) = abs(x)`
+4. Currently, the code is treating `sqrt(sin(x)**2)` as equivalent to `sin(x)` without checking whether `sin(x)` is real and non-negative
+
+## Recommendation
+
+The fix should be applied to the **sqrt simplification logic** (likely in `sympy/simplify/powsimp.py` or `sympy/core/power.py`) to ensure that:
+- `sqrt(expr**2)` → `abs(expr)` for general (complex) expressions
+- `sqrt(expr**2)` → `expr` only when `expr` is known to be real and non-negative

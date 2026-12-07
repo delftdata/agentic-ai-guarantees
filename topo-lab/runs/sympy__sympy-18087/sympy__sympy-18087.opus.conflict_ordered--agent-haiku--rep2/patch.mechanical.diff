@@ -1,0 +1,18 @@
+diff --git a/sympy/simplify/fu.py b/sympy/simplify/fu.py
+index 612bc0bb69..9ec053473e 100644
+--- a/sympy/simplify/fu.py
++++ b/sympy/simplify/fu.py
+@@ -507,6 +507,13 @@ def _f(rv):
+             return rv
+         if (rv.exp > max) == True:
+             return rv
++        
++        # Only apply the transformation if exponent is an even positive integer.
++        # This prevents sqrt(sin(x)**2) (which auto-simplifies to sin(x)**1)
++        # from being incorrectly transformed using the sin**2 identity.
++        if not rv.exp.is_integer or rv.exp % 2 != 0:
++            return rv
++        
+         if rv.exp == 2:
+             return h(g(rv.base.args[0])**2)
+         else:

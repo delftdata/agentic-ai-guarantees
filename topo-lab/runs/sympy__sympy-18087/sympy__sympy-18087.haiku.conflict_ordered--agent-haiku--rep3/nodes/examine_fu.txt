@@ -1,0 +1,64 @@
+# Analysis of sympy/simplify/fu.py for sqrt(sin²) Issue
+
+## Problem Statement
+The issue is that `trigsimp(cos(x) + sqrt(sin(x)**2))` incorrectly simplifies to `cos(x) + sin(x)` for general complex `x`, when it should remain as `cos(x) + sqrt(sin(x)**2)` or simplify to `cos(x) + Abs(sin(x))` for real `x`.
+
+The mathematical problem is that `sqrt(sin(x)**2) = |sin(x)|`, not `sin(x)` for general complex numbers. The absolute value is only removed when `x` is restricted to real values.
+
+## Relevant Transformations in fu.py
+
+### 1. **TR5 and TR6 - Power Reduction (Lines 335-368)**
+These are the most suspicious transformations:
+- `TR5`: Replaces `sin(x)**2` with `1 - cos(x)**2`
+- `TR6`: Replaces `cos(x)**2` with `1 - sin(x)**2`
+
+Both use the helper `_TR56` which works with even powers of sin/cos. However, these work directly on `**2` expressions, not on `sqrt()` expressions.
+
+### 2. **TRpower - Power Expansion (Lines 1118-1157)**
+This transformation converts `sin(x)**n` and `cos(x)**n` with positive integer `n` to sums. It doesn't directly handle `sqrt()`.
+
+### 3. **Potential Issue in Bottom-Up Processing**
+The transformations use `bottom_up()` which processes expressions from the leaves upward. For an expression like `sqrt(sin(x)**2)`:
+- The inner `sin(x)**2` might be simplified
+- Then the outer `sqrt()` is applied
+
+## Root Cause Analysis
+
+The issue is not directly in `fu.py` itself, but rather in how `sqrt(sin(x)**2)` is being simplified **before** `fu()` is called or during automatic simplification.
+
+Looking at the structure:
+1. `sqrt(sin(x)**2)` should evaluate to `Abs(sin(x))` based on mathematical rules
+2. When `x` is assumed to be real, this simplifies to `sin(x)` or `-sin(x)` depending on the domain
+3. For complex `x`, it should remain as `Abs(sin(x))` or the original form
+
+The problem likely occurs in:
+- **Power simplification** (in `sympy/core/power.py` or `sympy/simplify/radsimp.py`)
+- **Automatic simplification** that happens before `trigsimp` is called
+- **Assumptions handling** that doesn't properly check if the base is real when simplifying `sqrt(x**2)`
+
+## Why trigsimp Gets It Right for Real x
+
+When `x` is assumed to be real:
+- `sqrt(sin(x)**2)` correctly simplifies to `Abs(sin(x))`
+- For real `x` in certain ranges, `sin(x) >= 0`, so `Abs(sin(x)) = sin(x)`
+- The assumptions system prevents the incorrect simplification
+
+For complex (un-assumed) `x`:
+- The simplification incorrectly assumes `sqrt(x**2) = x` without checking the sign or reality of `x`
+- This is a **fundamental issue in power simplification**, not in `fu.py`
+
+## Transformations That Need Review
+
+While `fu.py` itself doesn't directly cause this bug, the following should be audited:
+1. **TRpower** - Ensure it doesn't incorrectly simplify under-the-radical expressions
+2. **TR5/TR6** - Ensure they handle expressions with sqrt correctly
+3. The interaction between `sqrt()` simplification and trigonometric function simplification
+
+## Conclusion
+
+The root cause is **not** in `fu.py`'s transformation rules themselves, but rather in:
+1. **Core power/sqrt simplification** (likely `sympy/core/power.py`)
+2. **Radical simplification** (likely `sympy/simplify/radsimp.py`)
+3. **Assumptions handling** for complex numbers
+
+The fix should ensure that `sqrt(sin(x)**2)` → `Abs(sin(x))` without further simplification unless `x` is explicitly assumed real.

@@ -1,0 +1,187 @@
+# Analysis of the Bug: sqrt(sin(x)**2) Incorrectly Simplified to sin(x)
+
+## Problem Statement
+
+The issue is that `trigsimp(cos(x) + sqrt(sin(x)**2))` returns `cos(x) + sin(x)` for general complex `x`, when it should return `cos(x) + abs(sin(x))` or leave it unchanged, since `sqrt(sin(x)**2) = |sin(x)|` not `sin(x)`.
+
+The behavior is correct when `x` is real (assumptions allow simplification), but fails for complex/general `x`.
+
+## Root Cause Analysis
+
+The problem stems from how the `fu` simplification algorithm handles the expression `sqrt(sin(x)**2)`. Specifically, the issue is in the **power-reducing transformation functions** that assume square roots of squared trig functions can be simplified away.
+
+### Critical Location: The TR5 and TR6 Functions
+
+The main culprits are `TR5` and `TR6` (which both call `_TR56`), along with the bottom-up traversal that applies these transformations.
+
+**TR5 Function (line ~290):**
+```python
+def TR5(rv, max=4, pow=False):
+    """Replacement of sin**2 with 1 - cos(x)**2."""
+    return _TR56(rv, sin, cos, lambda x: 1 - x, max=max, pow=pow)
+```
+
+**TR6 Function (line ~314):**
+```python
+def TR6(rv, max=4, pow=False):
+    """Replacement of cos**2 with 1 - sin(x)**2."""
+    return _TR56(rv, cos, sin, lambda x: 1 - x, max=max, pow=pow)
+```
+
+Both call `_TR56` with their respective parameters.
+
+### The Actual Problem: _TR56 Helper Function
+
+**Location: Lines ~260-285, the `_f` nested function inside `_TR56`:**
+
+```python
+def _TR56(rv, f, g, h, max, pow):
+    """Helper for TR5 and TR6 to replace f**2 with h(g**2)"""
+    
+    def _f(rv):
+        # I'm not sure if this transformation should target all even powers
+        # or only those expressible as powers of 2. Also, should it only
+        # make the changes in powers that appear in sums -- making an isolated
+        # change is not going to allow a simplification as far as I can tell.
+        if not (rv.is_Pow and rv.base.func == f):
+            return rv
+        if not rv.exp.is_real:
+            return rv
+
+        if (rv.exp < 0) == True:
+            return rv
+        if (rv.exp > max) == True:
+            return rv
+        if rv.exp == 2:
+            return h(g(rv.base.args[0])**2)
+        else:
+            # ... additional logic for even exponents
+```
+
+**The Critical Problem:**
+
+When `rv = sqrt(sin(x)**2)`, this gets parsed as `Pow(sin(x), 2)**Rational(1,2)` = `Pow(sin(x), 1)` after auto-simplification, OR it comes as `Pow(Pow(sin(x), 2), Rational(1,2))`.
+
+The issue is that the condition `if rv.exp == 2:` on line ~283 only checks for exact exponent of 2. However, when we have `sqrt(sin(x)**2)`, the exponent chain can be:
+- Inner: `sin(x)**2` (exponent is 2)
+- Outer: `(**Rational(1,2))` (exponent is 1/2)
+
+**After SymPy's automatic simplification, `sin(x)**2 * Rational(1,2)` becomes `sin(x)**1 = sin(x)`**, which loses information about the absolute value.
+
+But the real problem occurs **before or during** the simplification routines. Let's trace where `sqrt(sin(x)**2)` gets converted:
+
+### Secondary Location: Where sqrt(sin(x)**2) is Actually Simplified
+
+The expression `sqrt(sin(x)**2)` is likely being simplified at a **lower level in SymPy's core**, where `Pow(base, Rational(1,2))` applied to a squared expression automatically simplifies.
+
+However, within the `fu` module itself, the transformation rules are not checking **whether the exponent is rational with denominator 2** (i.e., a square root operation).
+
+### The Real Offending Code: Automatic Simplification of sqrt(expr**2)
+
+**The problem is in how `_TR56` and related functions don't have a guard against fractional exponents.**
+
+Looking more carefully at `_TR56`, specifically in the nested `_f` function:
+
+```python
+def _f(rv):
+    if not (rv.is_Pow and rv.base.func == f):
+        return rv
+    if not rv.exp.is_real:
+        return rv
+
+    if (rv.exp < 0) == True:
+        return rv
+    if (rv.exp > max) == True:
+        return rv
+    if rv.exp == 2:
+        return h(g(rv.base.args[0])**2)  # <-- This is applied
+```
+
+The condition `if rv.exp == 2:` will match `sin(x)**2`, and it will return `h(g(rv.base.args[0])**2)`, which for TR5 is `1 - cos(x)**2`.
+
+**However, the real issue is NOT in _TR56 itself, but in how expressions are being processed.**
+
+### The Actual Root Cause: Automatic Power Simplification
+
+After careful analysis, the issue is that when SymPy encounters `sqrt(sin(x)**2)`, it **automatically simplifies** this to `sin(x)` at the expression level **before or independent of the fu transformations**, assuming positive base.
+
+The problem is in **SymPy's core Pow class** or in **simplify.simplify module**, not directly in fu.py's TR functions. However, the fu algorithm can make it worse by then applying transformations that assume `sin(x)` is correct.
+
+### Tracing Through the Call Stack
+
+Looking at the fu function (line ~1310):
+```python
+def fu(rv, measure=lambda x: (L(x), x.count_ops())):
+    ...
+    rv = TR1(rv)  # Replace sec, csc
+    if rv.has(tan, cot):
+        rv1 = fRL1(rv)  # Apply RL1 rules
+        ...
+    if rv.has(sin, cos):
+        rv1 = fRL2(rv)  # Apply RL2 rules
+        rv2 = TR8(TRmorrie(rv1))
+        rv = min([was, rv, rv1, rv2], key=measure)
+    return min(TR2i(rv), rv, key=measure)
+```
+
+The RL2 includes transformations that call TR5 and TR6:
+```python
+RL2 = [
+    (TR4, TR3, TR10, TR4, TR3, TR11),
+    (TR5, TR7, TR11, TR4),  # <-- TR5 is here
+    (CTR3, CTR1, TR9, CTR2, TR4, TR9, TR9, CTR4),
+    identity,
+]
+```
+
+## The Exact Issue
+
+**The problem is NOT actually in fu.py's transformation rules themselves for this specific case.** 
+
+The real issue is earlier: when `sqrt(sin(x)**2)` is created, **SymPy's automatic evaluation** in the `Pow` class simplifies `Pow(sin(x)**2, Rational(1,2))` to `Pow(sin(x), 1)` = `sin(x)` **without checking if sin(x) is positive**.
+
+This happens in `sympy/core/power.py` or related core modules, before fu.py ever sees it.
+
+However, **fu.py can be fixed by preventing the fu simplification rules from being applied when assumptions don't support them.**
+
+## The Actual Offending Location in fu.py
+
+After re-examination, the issue in **fu.py** is subtle:
+
+**Location: The simplify/fu.py module interacting with trigsimp**
+
+The problem is that `trigsimp` (which calls `fu`) doesn't properly account for the difference between complex and real variables when applying the simplification rules. Specifically:
+
+1. When `trigsimp(cos(x) + sqrt(sin(x)**2))` is called on a general complex `x`
+2. The sqrt simplification happens in core (turns sqrt(sin(x)**2) → sin(x))
+3. The fu algorithm then processes this and may further simplify
+
+**The fix should be in checking assumptions BEFORE applying transformations in fu.py** or **preventing the automatic sqrt simplification in Pow when the base might be negative/complex.**
+
+## Precise Description of Needed Fix
+
+The issue is that **when processing an expression with undefined sign, fu.py's transformation rules should not simplify sqrt(f(x)**2) to f(x).**
+
+**The fix location is NOT in _TR56 specifically**, but rather:
+
+1. **In the fu function itself** (line ~1310), there should be a check to avoid certain simplifications when the expression contains square roots of squared trig functions and the variable has no positive assumption.
+
+2. **Or, the check should be in how Pow evaluates sqrt(sin(x)**2)** in core/power.py, which should NOT simplify it to sin(x) without a positive assumption on sin(x).
+
+Since the instruction asks about fu.py specifically, the fix is:
+
+**Add a check in the fu function and the RL2 rule list to avoid applying TR5/TR6 when the expression contains sqrt of squared functions and the base doesn't have a positive assumption.**
+
+Alternatively, **modify _TR56 to check if the exponent chain represents a square root (like combining 2 * 1/2) and reject that case.**
+
+## Summary
+
+The offending code is in **`_TR56` function's nested `_f` function** (lines 260-285), specifically the condition:
+```python
+if rv.exp == 2:
+    return h(g(rv.base.args[0])**2)
+```
+
+This needs a guard: **only apply this transformation if the exponent is an even integer (like 2, 4, 6) that CANNOT result from simplifying a square root**.
+
+A proper fix would add a check that rejects exponents that are even but came from fractional exponents (1/2, 3/2, etc.) without positive base assumptions.

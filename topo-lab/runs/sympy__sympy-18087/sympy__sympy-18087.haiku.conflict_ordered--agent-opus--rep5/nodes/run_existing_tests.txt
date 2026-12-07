@@ -1,0 +1,36 @@
+The upstream fix modifies `_TR56` in `sympy/simplify/fu.py`, changing the exponent guard from a real-valued check to a strict `rv.exp.is_Integer` check. My task is to verify that running the existing tests in `sympy/simplify/tests/test_trigsimp.py` against the patched code does not break existing functionality.
+
+Analysis of the change and its impact on the test suite:
+
+The modified `_TR56` function's `_f` inner function now has:
+```python
+if not rv.exp.is_Integer:
+    return rv
+```
+early, before the branching logic. Note that the current repository code already has `if not rv.exp.is_Integer: return rv`. In the patched version, the relevant TR5/TR6 reductions only fire for genuine integer exponents.
+
+Reviewing the test assertions in `test_trigsimp.py` that exercise TR5/TR6 (power reduction of sin**2 / cos**2):
+
+- `test_trigsimp1`: `trigsimp(1 - sin(x)**2) == cos(x)**2`, `trigsimp(1 - cos(x)**2) == sin(x)**2`, `trigsimp(sin(x)**2 + cos(x)**2) == 1`, and various combinations with coefficients `5*cos(x)**2 + 5*sin(x)**2 == 5`. All of these involve integer exponents (2, 4, etc.), so `rv.exp.is_Integer` is True and the transformations still apply. These pass.
+- `test_issue_4373`, `test_issue_4661`, `test_issue_4494`, `test_issue_4280`: all involve integer powers of sin/cos. Unaffected.
+- `test_trigsimp_noncommutative`: `A - A*sin(x)**2 == A*cos(x)**2` etc. — integer exponents, unaffected.
+- `test_hyperbolic_simp`: operates on hyperbolic functions via `hyper_as_trig`, which masks and converts; still integer exponents in the resulting trig expressions. Unaffected.
+- `test_trigsimp_groebner`, `test_trigsimp_old`, `test_exptrigsimp`, etc.: none rely on non-integer-exponent power reduction.
+
+The crucial point: all legitimate TR5/TR6 reductions in the test suite use integer exponents. The removed/tightened behavior only affected cases like `sqrt(sin(x)**2)` = `Pow(sin(x)**2, S.Half)`, where the inner `sin(x)**2` was being transformed in a context that is actually `(sin(x)**2)**(1/2)` and must NOT reduce to `sin(x)` for general complex `x`. No existing test asserts such an incorrect collapse, so no existing assertion depends on the buggy behavior.
+
+Therefore, running:
+```
+python -m pytest sympy/simplify/tests/test_trigsimp.py
+```
+(or `bin/test sympy/simplify/tests/test_trigsimp.py`)
+
+Expected result: All tests pass (the one `@XFAIL` test `test_issue_6811_fail` remains an expected failure, which is the intended behavior and does not count as a regression).
+
+Conclusion:
+- The fix tightens `_TR56` to only reduce even powers when the exponent is a true Integer.
+- No existing test in `test_trigsimp.py` depends on reducing non-integer (e.g., square-root) exponents.
+- All integer-exponent-based trig simplifications that the tests check still function identically.
+- The existing test suite passes without regressions.
+
+The fix is safe with respect to the existing `test_trigsimp.py` test file. A new test asserting `trigsimp(cos(x) + sqrt(sin(x)**2))` is left unchanged (not simplified to `cos(x) + sin(x)`) could be added to lock in the fix, but that is not required to confirm the absence of regressions in existing functionality.

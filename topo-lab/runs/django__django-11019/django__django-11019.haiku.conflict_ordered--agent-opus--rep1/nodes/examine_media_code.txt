@@ -1,0 +1,52 @@
+The current `Media` class merging logic works as follows:
+
+## Data Structure
+
+The `Media` class stores media as lists of lists, deferring the actual merge until accessed:
+- `self._css_lists` — a list of CSS dicts
+- `self._js_lists` — a list of JS lists
+
+When two `Media` objects are added via `__add__`, their lists are simply concatenated:
+```python
+def __add__(self, other):
+    combined = Media()
+    combined._css_lists = self._css_lists + other._css_lists
+    combined._js_lists = self._js_lists + other._js_lists
+    return combined
+```
+
+## Merging on Access
+
+The `_js` property performs the actual merge lazily, by repeatedly folding the lists together two at a time:
+```python
+@property
+def _js(self):
+    js = self._js_lists[0]
+    for obj in filter(None, self._js_lists[1:]):
+        js = self.merge(js, obj)
+    return js
+```
+
+The `_css` property does the same per medium.
+
+## The `merge` Method (Pairwise)
+
+The core `merge(list_1, list_2)` is a **pairwise** merge:
+- Start with a copy of `list_1` and set `last_insert_index = len(list_1)`.
+- Walk `list_2` in reverse. For each path:
+  - If it's not in `combined_list`, insert it at `last_insert_index`.
+  - If it already exists at some `index`, and `index > last_insert_index`, warn about a duplicate in opposite order. Then update `last_insert_index = index`.
+
+## The Problem
+
+The key issue is that merging is done **pairwise and sequentially**, folding lists two at a time. This imposes **false ordering constraints** from intermediate results.
+
+In the example:
+- `ColorPicker().media + SimpleTextWidget().media` first produces `['color-picker.js', 'text-editor.js']`. This intermediate merge *invents* a constraint that `color-picker.js` must come before `text-editor.js`, even though those two files are actually independent.
+- When later merged with `FancyTextWidget`'s list `['text-editor.js', 'text-editor-extras.js', 'color-picker.js']`, this artificial constraint conflicts with the real ordering, producing a spurious `MediaOrderConflictWarning` and a worse final ordering.
+
+The pairwise merge treats *adjacency/ordering in a merged list* as a hard constraint, but adjacency between two independent files carries no real dependency information. Only the within-each-original-list ordering is a genuine constraint.
+
+## Implication for a Fix
+
+A correct approach would treat each original media list as expressing ordering constraints (each file must come before the files listed after it *in the same list*), then perform a **topological sort** over the union of all lists. This avoids inventing false constraints from intermediate pairwise merges, and only warns when there is a genuine cycle (a true ordering conflict). The deferred-list structure (`_js_lists`/`_css_lists`) already supports merging all lists together at once rather than two at a time, which is what the topological approach needs.

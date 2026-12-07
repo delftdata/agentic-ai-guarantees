@@ -1,0 +1,45 @@
+The current `Media` class merging logic works as follows:
+
+## Data Storage
+
+The `Media.__init__` stores CSS and JS not as flat merged lists, but as lists-of-lists:
+- `self._css_lists = [css]` — a list containing dictionaries (medium → list of files)
+- `self._js_lists = [js]` — a list containing JS file lists
+
+When two `Media` objects are added via `__add__`, these lists are simply concatenated:
+```python
+combined._css_lists = self._css_lists + other._css_lists
+combined._js_lists = self._js_lists + other._js_lists
+```
+So addition is deferred/lazy — no merging happens at `+` time. The underlying lists just accumulate.
+
+## Merging Logic
+
+The actual merge happens lazily in the `_css` and `_js` properties, which are computed on access:
+
+- `_js` property: starts with `js = self._js_lists[0]`, then iterates through the remaining non-empty lists, calling `self.merge(js, obj)` to fold them together one at a time, left-to-right (a pairwise reduce).
+- `_css` property: similar, but merges per-medium dictionaries.
+
+## The `merge(list_1, list_2)` Method
+
+This is the core two-list merge:
+1. Starts with `combined_list = list(list_1)` and `last_insert_index = len(list_1)`.
+2. Walks `list_2` in **reverse**, inserting each path into `combined_list` if not already present.
+3. If a path already exists at `index`:
+   - If `index > last_insert_index`, it emits a `MediaOrderConflictWarning` (interpreting this as the two lists disagreeing on relative order).
+   - Updates `last_insert_index = index` so subsequent elements get inserted before this one.
+
+## Why the Bug Occurs
+
+The key problem: merging is done **pairwise, two lists at a time**, reducing left-to-right. When merging `list_1` and `list_2`, `merge` treats the order within `list_1` as a hard constraint — every element in `list_1` is assumed to impose an ordering requirement relative to the others, even when those elements came from unrelated sources.
+
+In the issue's example:
+- `ColorPicker.media` = `['color-picker.js']`
+- `SimpleTextWidget.media` = `['text-editor.js']`
+- Merging these first produces `['color-picker.js', 'text-editor.js']`.
+- This intermediate result now **falsely asserts** that `color-picker.js` must come before `text-editor.js` — a constraint that never actually existed; they're independent files that just happened to be merged in that order.
+- When later merging with `FancyTextWidget.media` = `['text-editor.js', 'text-editor-extras.js', 'color-picker.js']`, the spurious constraint conflicts with the real one, triggering the warning and producing a worse ordering.
+
+## Root Cause Summary
+
+The pairwise 2-list `merge` approach loses the distinction between "real" ordering constraints (consecutive files within a single `Media` declaration) and "accidental" constraints (orderings that only arose as a byproduct of an earlier merge). Treating the whole accumulated list as a totally-ordered constraint set is too strict. A correct fix would need to treat merging as a topological-sort / dependency-graph problem, where only adjacent pairs within each original list impose ordering constraints, and merge all lists together with that graph rather than reducing pairwise.

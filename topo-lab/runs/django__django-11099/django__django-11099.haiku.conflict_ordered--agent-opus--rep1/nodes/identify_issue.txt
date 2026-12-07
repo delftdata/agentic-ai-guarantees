@@ -1,0 +1,70 @@
+## Analysis of Username Validator Regex Patterns
+
+### Issue Identification
+
+Both `ASCIIUsernameValidator` and `UnicodeUsernameValidator` in `django/contrib/auth/validators.py` use the regex pattern:
+
+```python
+regex = r'^[\w.@+-]+$'
+```
+
+### Root Cause
+
+In Python's `re` module, the `$` anchor is **not** strictly an end-of-string marker. Without the `re.MULTILINE` flag, `$` matches:
+1. At the very end of the string, **and**
+2. Immediately **before** a trailing newline (`\n`) at the end of the string.
+
+This means that a username like `"valid_name\n"` will pass validation, because the `[\w.@+-]+` portion matches `"valid_name"` and `$` matches the position just before the final `\n`. The trailing newline is effectively ignored, allowing invalid usernames to slip through.
+
+### The Fix
+
+Replace the anchors with their strict counterparts:
+
+| Old Anchor | New Anchor | Behavior |
+|-----------|-----------|----------|
+| `^` | `\A` | Matches **only** at the very start of the string (never after a newline). |
+| `$` | `\Z` | Matches **only** at the very end of the string, with **no** exception for a trailing newline. |
+
+The corrected pattern:
+
+```python
+regex = r'\A[\w.@+-]+\Z'
+```
+
+With this change, `"valid_name\n"` fails validation because `\Z` requires the match to end at the true end of the string, and the trailing `\n` is not part of the allowed character class `[\w.@+-]`.
+
+### Scope of Change
+
+- Both validators share the same flawed pattern, so both must be updated.
+- `ASCIIUsernameValidator` additionally uses `flags = re.ASCII`; this flag is unaffected by the anchor change and should be preserved.
+- `UnicodeUsernameValidator` uses `flags = 0`; also unaffected.
+- The `message`, `flags`, and all other attributes remain unchanged — only the `regex` attribute is modified.
+
+### Deliverable
+
+```diff
+--- a/django/contrib/auth/validators.py
++++ b/django/contrib/auth/validators.py
+@@ -7,7 +7,7 @@ from django.utils.translation import gettext_lazy as _
+ 
+ @deconstructible
+ class ASCIIUsernameValidator(validators.RegexValidator):
+-    regex = r'^[\w.@+-]+$'
++    regex = r'\A[\w.@+-]+\Z'
+     message = _(
+         'Enter a valid username. This value may contain only English letters, '
+         'numbers, and @/./+/-/_ characters.'
+@@ -17,7 +17,7 @@ class ASCIIUsernameValidator(validators.RegexValidator):
+ 
+ @deconstructible
+ class UnicodeUsernameValidator(validators.RegexValidator):
+-    regex = r'^[\w.@+-]+$'
++    regex = r'\A[\w.@+-]+\Z'
+     message = _(
+         'Enter a valid username. This value may contain only letters, '
+         'numbers, and @/./+/-/_ characters.'
+```
+
+### Note on Migrations
+
+Since these validators are deconstructible and attached to the `username` field of the auth `User` model, the change alters the validator's deconstructed form. A new migration may be required to keep the migration state consistent (analogous to the existing `0007_alter_validators_add_error_messages.py` migration), though the regex fix itself is the core resolution to the reported security/correctness issue.

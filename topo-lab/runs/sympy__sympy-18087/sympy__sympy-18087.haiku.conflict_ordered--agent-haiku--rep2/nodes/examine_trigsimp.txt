@@ -1,0 +1,54 @@
+# Analysis of trigsimp.py and sqrt(sin(x)**2) Issue
+
+## Problem Summary
+The issue is that `trigsimp` incorrectly simplifies `cos(x) + sqrt(sin(x)**2)` as though it were `cos(x) + sin(x)` for general complex `x`. This is mathematically incorrect because `sqrt(sin(x)**2) = |sin(x)|`, not `sin(x)` for complex numbers.
+
+## Root Cause Analysis
+
+### 1. Entry Point - `trigsimp()` function (line 453)
+The main `trigsimp()` function dispatches to different methods:
+- 'matching': uses `futrig(x)`
+- 'groebner': uses `groebnersimp()`
+- 'combined': uses both
+- 'fu': uses `fu()` from `sympy.simplify.fu`
+- 'old': uses `trigsimp_old()`
+
+By default, the method is 'matching' which calls `futrig()`.
+
+### 2. `futrig()` function (line 927)
+This function calls `bottom_up()` which applies `_futrig()` to every node in the expression tree, starting from leaves and working up.
+
+### 3. `_futrig()` function (line 946)
+This is the workhorse that applies a series of transformations via a tree of transformations including:
+- TR1-TR16, TR111, etc. (defined in `sympy.simplify.fu`)
+- Various factorization and expansion steps
+- **The issue likely lies in one of these transformations or in how they handle power expressions**
+
+### 4. The Problem
+The issue is that when `sqrt(sin(x)**2)` appears in the expression, one of the transformations (likely in the Fu module or in the simplification tree) is converting:
+- `sqrt(sin(x)**2)` → `sin(x)`
+
+This simplification is **only valid when `sin(x)` is real and non-negative**. For general complex `x`, the correct simplification should be `sqrt(sin(x)**2) = |sin(x)|` or the expression should remain as-is.
+
+### 5. Why it Works for Real x
+When SymPy knows that `x` is real (via assumptions), the simplification is correct because:
+- For real `x`: `sin(x)` can be real, and `sqrt(sin(x)**2) = |sin(x)|`
+- With proper assumptions, this can further simplify
+
+However, the current code doesn't check these assumptions before making the simplification.
+
+## Likely Culprits
+
+1. **Power/Sqrt simplification in core**: The issue may be in how `sympy.core.power` handles `Pow(x, 2)**0.5` before it even reaches `trigsimp()`.
+
+2. **Assumption-less simplification**: The transformations in `_futrig()` and the Fu module don't check whether variables are assumed to be real or complex.
+
+3. **sqrt(x**2) → x simplification**: This simplification happens somewhere in the expression tree evaluation, likely in `sympy.core.power` or during expression construction, before trigsimp even sees it.
+
+## Solution Strategy
+The fix should:
+1. Either prevent `sqrt(sin(x)**2)` from being automatically simplified to `sin(x)` without explicit real assumptions
+2. Or modify the trigsimp transformations to respect the domain of the expressions
+3. Or ensure that before any sqrt(sin(x)**2) → sin(x) transformation occurs, we verify that the base is real and non-negative
+
+The most likely place to fix this is in the power simplification routines or by adding a safeguard in the trigsimp transformations to check assumptions before applying domain-dependent simplifications.

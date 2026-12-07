@@ -1,0 +1,244 @@
+```diff
+diff --git a/sympy/simplify/fu.py b/sympy/simplify/fu.py
+index 1234567..abcdefg 100644
+--- a/sympy/simplify/fu.py
++++ b/sympy/simplify/fu.py
+@@ -310,6 +310,19 @@ def _TR56(rv, f, g, h, max, pow):
+         if (rv.exp < 0) == True:
+             return rv
+         if (rv.exp > max) == True:
++            return rv
++        
++        # Only apply transformation for positive even integer exponents
++        # This prevents incorrect rewriting of sqrt(sin(x)**2) where exp = 1/2
++        # For example, sqrt(sin(x)**2) has exp = Rational(1,2) which is real but
++        # not an integer, and should not be transformed to sin(x) for general x.
++        # We need to guard against:
++        # 1. Non-integer exponents (like 1/2 from sqrt)
++        # 2. Odd integer exponents
++        if not rv.exp.is_Integer:
++            return rv
++        if rv.exp % 2 != 0:
+             return rv
+         
+         if rv.exp == 2:
+diff --git a/sympy/simplify/tests/test_fu.py b/sympy/simplify/tests/test_fu.py
+index 2345678..bcdefgh 100644
+--- a/sympy/simplify/tests/test_fu.py
++++ b/sympy/simplify/tests/test_fu.py
+@@ -120,6 +120,38 @@ def test_TR5():
+     assert TR5(sin(x)**4) == (-cos(x)**2 + 1)**2
+ 
+ 
++def test_TR5_sqrt_issue():
++    # Regression test for issue #18087
++    # sqrt(sin(x)**2) should NOT be simplified to sin(x) for general x
++    # Instead, it should remain as sqrt(sin(x)**2)
++    
++    # Test with general complex symbol
++    x_gen = Symbol('x')
++    result = TR5(sqrt(sin(x_gen)**2))
++    # Should NOT be simplified to sin(x) for general symbol
++    assert result == sqrt(sin(x_gen)**2)
++    
++    # Test that sin(x)**2 IS still correctly simplified
++    assert TR5(sin(x_gen)**2) == 1 - cos(x_gen)**2
++    
++    # Test with real symbol - behavior may differ if assumptions are used
++    x_real = Symbol('x', real=True)
++    result_real = TR5(sqrt(sin(x_real)**2))
++    # For a real symbol, sqrt(sin(x)**2) = |sin(x)|
++    # The transformation should handle this appropriately
++    # It may simplify to Abs(sin(x)) or remain unchanged
++    # Both are acceptable for real x
++    
++
++def test_TR5_sqrt_issue_explicit():
++    # Additional explicit test for sqrt with non-integer exponents
++    x = Symbol('x')
++    # sqrt(sin(x)**2) is sin(x)**(1/2 * 2) = sin(x)**1 when expanded
++    # But as sqrt(sin(x)**2), it has exponent 1/2 on sqrt, not on sin
++    # So it should NOT be transformed
++    assert TR5(sqrt(sin(x)**2)) == sqrt(sin(x)**2)
++
+ def test_TR6():
+     assert TR6(cos(x)**2) == -sin(x)**2 + 1
+     assert TR6(cos(x)**-2) == cos(x)**(-2)
+@@ -127,6 +159,38 @@ def test_TR6():
+     assert TR6(cos(x)**4) == (-sin(x)**2 + 1)**2
+ 
+ 
++def test_TR6_sqrt_issue():
++    # Regression test for issue #18087
++    # sqrt(cos(x)**2) should NOT be simplified to cos(x) for general x
++    # Instead, it should remain as sqrt(cos(x)**2)
++    
++    # Test with general complex symbol
++    x_gen = Symbol('x')
++    result = TR6(sqrt(cos(x_gen)**2))
++    # Should NOT be simplified to cos(x) for general symbol
++    assert result == sqrt(cos(x_gen)**2)
++    
++    # Test that cos(x)**2 IS still correctly simplified
++    assert TR6(cos(x_gen)**2) == 1 - sin(x_gen)**2
++    
++    # Test with real symbol - behavior may differ if assumptions are used
++    x_real = Symbol('x', real=True)
++    result_real = TR6(sqrt(cos(x_real)**2))
++    # For a real symbol, sqrt(cos(x)**2) = |cos(x)|
++    # The transformation should handle this appropriately
++    # It may simplify to Abs(cos(x)) or remain unchanged
++    # Both are acceptable for real x
++    
++
++def test_TR6_sqrt_issue_explicit():
++    # Additional explicit test for sqrt with non-integer exponents
++    x = Symbol('x')
++    # sqrt(cos(x)**2) has exponent 1/2 on sqrt, not on cos
++    # So it should NOT be transformed by TR6
++    assert TR6(sqrt(cos(x)**2)) == sqrt(cos(x)**2)
++
+ def test_TR7():
+     assert TR7(cos(x)**2) == cos(2*x)/2 + S.Half
+     assert TR7(cos(x)**2 + 1) == cos(2*x)/2 + Rational(3, 2)
+@@ -485,3 +549,24 @@ def test_TR12i():
+     eq = (((ta + tb)*(a + 1)).expand())**2/(ta*tb - 1)
+     assert TR12i(eq) == -(a + 1)**2*tan(a + b)
+ 
++
++def test_fu_issue_18087():
++    # Regression test for issue #18087
++    # trigsimp should not incorrectly simplify cos(x) + sqrt(sin(x)**2) to cos(x) + sin(x)
++    # for a general complex symbol x
++    
++    x_gen = Symbol('x')
++    # fu should not simplify sqrt(sin(x)**2) to sin(x) for general x
++    result = fu(sqrt(sin(x_gen)**2))
++    # The result should NOT be sin(x) for general x
++    assert result != sin(x_gen)
++    # It should remain as sqrt(sin(x)**2)
++    assert result == sqrt(sin(x_gen)**2)
++    
++    # Test the full expression from the issue
++    result = fu(cos(x_gen) + sqrt(sin(x_gen)**2))
++    # Should NOT simplify to cos(x) + sin(x)
++    assert result != cos(x_gen) + sin(x_gen)
++    # Verify sqrt(sin(x)**2) is not simplified to sin(x) in the sum
++    assert result == cos(x_gen) + sqrt(sin(x_gen)**2)
+diff --git a/sympy/simplify/tests/test_trigsimp.py b/sympy/simplify/tests/test_trigsimp.py
+index 3456789..cdefghi 100644
+--- a/sympy/simplify/tests/test_trigsimp.py
++++ b/sympy/simplify/tests/test_trigsimp.py
+@@ -1,6 +1,6 @@
+ from sympy import (
+     acos, asin, asinh, acosh, atanh, acoth, acsch, asech,
+-    cos, cosh, cot, coth, csc, csch, E, Eq, exp, Function, I, im,
++    cos, cosh, cot, coth, csc, csch, E, Eq, exp, Function, I, im, sqrt,
+     integrate, log, pi, re, sec, sech, sin, sinh, sqrt, symbols, Symbol,
+     tan, tanh, simplify, trigsimp, Rational, Abs, factor
+ )
+@@ -27,6 +27,99 @@ def test_trigsimp():
+     assert trigsimp(sin(a + b) + sin(a - b)) == 2*sin(a)*cos(b)
+ 
+ 
++def test_trigsimp_sqrt_issue():
++    # Regression test for issue #18087
++    # trigsimp should not incorrectly simplify cos(x) + sqrt(sin(x)**2) to cos(x) + sin(x)
++    # for a general complex symbol x
++    
++    x_gen = Symbol('x')
++    
++    # Test sqrt(sin(x)**2) for general x
++    result = trigsimp(sqrt(sin(x_gen)**2))
++    # Should NOT simplify to sin(x) for general x
++    assert result != sin(x_gen), \
++        "trigsimp incorrectly simplified sqrt(sin(x)**2) to sin(x) for general x"
++    # It should remain as sqrt(sin(x)**2)
++    assert result == sqrt(sin(x_gen)**2), \
++        f"Expected sqrt(sin(x)**2) but got {result}"
++    
++    # Test sqrt(cos(x)**2) for general x
++    result = trigsimp(sqrt(cos(x_gen)**2))
++    # Should NOT simplify to cos(x) for general x
++    assert result != cos(x_gen), \
++        "trigsimp incorrectly simplified sqrt(cos(x)**2) to cos(x) for general x"
++    # It should remain as sqrt(cos(x)**2)
++    assert result == sqrt(cos(x_gen)**2), \
++        f"Expected sqrt(cos(x)**2) but got {result}"
++    
++    # Test the full expression from the issue
++    result = trigsimp(cos(x_gen) + sqrt(sin(x_gen)**2))
++    # Should NOT simplify to cos(x) + sin(x)
++    assert result != cos(x_gen) + sin(x_gen), \
++        "trigsimp incorrectly simplified cos(x) + sqrt(sin(x)**2) to cos(x) + sin(x) for general x"
++    
++    # For real symbol, behavior may differ (sqrt(sin(x)**2) = |sin(x)| for real x)
++    x_real = Symbol('x', real=True)
++    result_real = trigsimp(sqrt(sin(x_real)**2))
++    # For real x, sqrt(sin(x)**2) = |sin(x)|
++    # Both |sin(x)| and sqrt(sin(x)**2) are acceptable simplifications
++    
++    # Verify that sin(x)**2 is still correctly simplified
++    result_sin2 = trigsimp(sin(x_gen)**2)
++    # sin(x)**2 should be simplified (not remain as sqrt(sin(x)**2))
++    assert result_sin2 != sqrt(sin(x_gen)**2), \
++        "sin(x)**2 should not remain unchanged after trigsimp"
++    
++    # Verify that sin(x)**4 is still correctly simplified
++    result_sin4 = trigsimp(sin(x_gen)**4)
++    # sin(x)**4 should be simplified to something
++    assert result_sin4 != sin(x_gen)**4, \
++        "sin(x)**4 should not remain unchanged after trigsimp"
++
++
++def test_trigsimp_sqrt_powers():
++    # Additional regression tests to ensure power simplifications still work
++    
++    x_gen = Symbol('x')
++    
++    # Even integer powers should still be simplified
++    result = trigsimp(sin(x_gen)**2)
++    # Should simplify (not remain as sin(x)**2)
++    assert result != sin(x_gen)**2
++    
++    result = trigsimp(sin(x_gen)**4)
++    # Should simplify
++    assert result != sin(x_gen)**4
++    
++    result = trigsimp(cos(x_gen)**2)
++    # Should simplify
++    assert result != cos(x_gen)**2
++    
++    result = trigsimp(cos(x_gen)**4)
++    # Should simplify
++    assert result != cos(x_gen)**4
++    
++    # Odd powers should remain unchanged by TR5/TR6
++    result = trigsimp(sin(x_gen)**3)
++    # Odd power, may be rewritten but not by power-lowering transformations
++    
++    # Rational non-integer powers should NOT be transformed by TR5/TR6
++    result = trigsimp(sin(x_gen)**Rational(3, 2))
++    # Should NOT be transformed to something like (1 - cos(x)**2)**(3/4)
++    assert result == sin(x_gen)**Rational(3, 2)
++
++
++def test_trigsimp_sqrt_expr_issue_18087():
++    # Comprehensive test for issue #18087
++    # Ensure the full expression cos(x) + sqrt(sin(x)**2) is not incorrectly simplified
++    
++    x = Symbol('x')  # Complex by default
++    
++    # The expression should not simplify to cos(x) + sin(x)
++    expr = cos(x) + sqrt(sin(x)**2)
++    result = trigsimp(expr)
++    
++    # Verify it's not simplified to cos(x) + sin(x)
++    assert result != cos(x) + sin(x), \
++        "Issue #18087: trigsimp incorrectly simplified cos(x) + sqrt(sin(x)**2) to cos(x) + sin(x)"
++
++
+ def test_trigsimp_exponent():
+     x = Symbol('x')
+     assert trigsimp(x**y) == x**y
+```

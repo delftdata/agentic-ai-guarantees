@@ -1,0 +1,72 @@
+Looking at the `fu.py` file, the issue is that `sqrt(sin(x)**2)` is being treated as `sin(x)` for general complex `x`, which is only valid when `sin(x)` is real and nonnegative (i.e., `sqrt(z**2) = |z|`, not `z`, in general).
+
+Let me identify the transformations most likely responsible for this incorrect simplification.
+
+## Analysis
+
+The expression `sqrt(sin(x)**2)` is `Pow(sin(x)**2, 1/2)`, which SymPy may represent as `Pow(sin(x), 2*(1/2))` depending on evaluation, but in general it is `(sin(x)**2)**Rational(1,2)`. The key risk is any TR rule that transforms `f(x)**2` without checking that the resulting outer power (or the power involved) is valid for non-real / non-positive bases.
+
+### Primary culprit: `_TR56` (used by `TR5`, `TR6`, `TR15`, `TR16`, `TR22`)
+
+In `_TR56`, the helper `_f` handles a `Pow` whose base is `f` (e.g. `sin`):
+
+```python
+def _f(rv):
+    if not (rv.is_Pow and rv.base.func == f):
+        return rv
+    if not rv.exp.is_real:
+        return rv
+    if (rv.exp < 0) == True:
+        return rv
+    if (rv.exp > max) == True:
+        return rv
+    if rv.exp == 2:
+        return h(g(rv.base.args[0])**2)
+    ...
+```
+
+The problem: when the input is `sqrt(sin(x)**2)`, SymPy's automatic simplification of nested powers can turn `(sin(x)**2)**(1/2)` into `sin(x)**1` ... that is actually an autosimplification issue in `Pow`, but within `fu` the relevant danger is `_TR56` transforming `sin(x)**2 -> 1 - cos(x)**2`. That transformation itself is mathematically valid (`sin^2 = 1 - cos^2` always holds). So `_TR56` is **not** the source of the "sqrt dropping" error by itself.
+
+### Real root cause: `(sin(x)**2)**(1/2)` collapsing to `sin(x)`
+
+The true bug is that something is converting `sqrt(sin(x)**2)` into `sin(x)`. In `fu.py` there is no explicit rule that reads `sqrt(f(x)**2)`, which means the collapse happens outside `fu` (in `Pow` autosimplification / `powsimp` / `powdenest`), OR it happens because a TR rule reduces `sin(x)**2` to a form whose outer `1/2` power is then simplified away.
+
+The suspicious spots within `fu.py` that could enable this, and should be scrutinized:
+
+1. **`TR8`** — its guard:
+   ```python
+   if not (
+       rv.is_Mul or
+       rv.is_Pow and
+       rv.base.func in (cos, sin) and
+       (rv.exp.is_integer or rv.base.is_positive)):
+       return rv
+   ```
+   This correctly requires `rv.exp.is_integer or rv.base.is_positive`, so it won't mishandle `sqrt(sin(x))`. This guard is a good model for the correct check.
+
+2. **`_TR56`** — only requires `rv.exp.is_real` and `rv.exp >= 0`, and does NOT require `rv.exp.is_integer or rv.base.is_positive`. If the input is `(sin(x)**2)**Rational(1,2)` presented such that the base recognized is `sin` with a half exponent, the chain of rewrites could produce an invalid result. The missing `is_integer or is_positive` check (present in `TR8`) is the kind of guard that is absent here.
+
+3. **`TR2i`, `TR12i`, `TR14`** — these already include checks like `(e.is_integer or k.is_positive)` / `(di.exp.is_integer or di.base.is_positive)` / `not (e.is_integer or b.is_positive)`, which is the correct pattern.
+
+### Conclusion
+
+The transformation whose guard is **too weak** relative to the others is `_TR56` (and the `TR5`/`TR6` built on it). It checks only `rv.exp.is_real` and sign of the exponent, but it does **not** verify `rv.exp.is_integer or rv.base.is_positive` before manipulating `f(x)**exp`. Every other power-manipulating rule in this file (`TR8`, `TR2i`, `TR12i`, `TR14`, `TR111`) guards powers with an `is_integer or base.is_positive` test precisely to avoid rewriting powers like `sqrt(...)` for non-real/non-positive bases, which is exactly the situation that makes `sqrt(sin(x)**2)` equal to `|sin(x)|` rather than `sin(x)`.
+
+The fix should add the same guard to `_TR56`:
+
+```python
+def _f(rv):
+    if not (rv.is_Pow and rv.base.func == f):
+        return rv
+    if not rv.exp.is_Number:
+        return rv
+    if (rv.exp < 0) == True:
+        return rv
+    if (rv.exp > max) == True:
+        return rv
+    ...
+```
+
+Replacing the weak `rv.exp.is_real` check with a requirement that the exponent be a `Number` (so that only literal even integer powers like `**2`, `**4`, ... are rewritten) prevents the rule from acting on fractional/symbolic exponents such as the `1/2` in `sqrt(...)`, which is what caused `cos(x) + sqrt(sin(x)**2)` to be mistakenly simplified as `cos(x) + sin(x)` for general complex `x`.
+
+Note the current `rv.exp.is_real` guard is additionally buggy because a symbolic even exponent (or the half-power case) slips through; tightening to `is_Number` is the safe correction consistent with the handling elsewhere in the module.

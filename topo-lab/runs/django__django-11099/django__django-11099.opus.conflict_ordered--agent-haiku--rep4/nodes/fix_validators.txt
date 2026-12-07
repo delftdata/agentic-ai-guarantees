@@ -1,0 +1,37 @@
+## Analysis
+
+The issue is that the regex patterns in both `ASCIIUsernameValidator` and `UnicodeUsernameValidator` use `^` and `$` anchors. In Python regex, `$` matches before a trailing newline in addition to the end of string. This allows usernames ending with `\n` to pass validation.
+
+The fix is to replace `^` and `$` with `\A` and `\Z` respectively:
+- `\A` - matches only at the beginning of the string
+- `\Z` - matches only at the end of the string (and does NOT match before a trailing newline)
+
+This prevents usernames with trailing newlines from being validated.
+
+===FILE: django/contrib/auth/validators.py===
+import re
+
+from django.core import validators
+from django.utils.deconstruct import deconstructible
+from django.utils.translation import gettext_lazy as _
+
+
+@deconstructible
+class ASCIIUsernameValidator(validators.RegexValidator):
+    regex = r'\A[\w.@+-]+\Z'
+    message = _(
+        'Enter a valid username. This value may contain only English letters, '
+        'numbers, and @/./+/-/_ characters.'
+    )
+    flags = re.ASCII
+
+
+@deconstructible
+class UnicodeUsernameValidator(validators.RegexValidator):
+    regex = r'\A[\w.@+-]+\Z'
+    message = _(
+        'Enter a valid username. This value may contain only letters, '
+        'numbers, and @/./+/-/_ characters.'
+    )
+    flags = 0
+===END===

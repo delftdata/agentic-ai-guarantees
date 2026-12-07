@@ -1,0 +1,66 @@
+## Analysis of UsernameValidator Regex Patterns
+
+### Problem Identification
+
+Both `ASCIIUsernameValidator` and `UnicodeUsernameValidator` in `django/contrib/auth/validators.py` use the regex pattern:
+
+```
+r'^[\w.@+-]+$'
+```
+
+### Root Cause
+
+In Python's `re` module, the `$` anchor does not strictly match only the absolute end of the string. By default (without `re.MULTILINE`), `$` matches:
+- At the very end of the string, **and**
+- Just before a trailing newline character (`\n`) at the end of the string.
+
+This means a username such as `"foo\n"` will incorrectly **pass** validation, because `$` matches the position before the final `\n`, treating the newline as if it were not there. The validator's intent is to permit only the characters in the set `[\w.@+-]` (alphanumerics/underscore plus `.`, `@`, `+`, `-`), yet it inadvertently permits a trailing newline.
+
+### Affected Validators
+
+1. **ASCIIUsernameValidator** — `RegexValidator` subclass with `flags = re.ASCII`; `\w` restricted to ASCII alphanumerics + underscore. Uses `r'^[\w.@+-]+$'`.
+2. **UnicodeUsernameValidator** — `RegexValidator` subclass with `flags = 0`; `\w` matches Unicode letters/digits. Uses the same `r'^[\w.@+-]+$'`.
+
+Both are decorated with `@deconstructible`.
+
+### Fix
+
+Replace the start anchor `^` with `\A` and the end anchor `$` with `\Z`:
+
+```
+r'\A[\w.@+-]+\Z'
+```
+
+- `\A` matches only at the absolute start of the string.
+- `\Z` matches only at the absolute end of the string, with **no** special-case exception for a trailing newline.
+
+With this change, `"foo\n"` is correctly rejected because `\Z` requires the match to extend to the true end of the string, and `\n` is not in the allowed character class.
+
+### Migration Consideration
+
+Although changing the `regex` attribute alters the validators' deconstructed form (due to `@deconstructible`), the `User.username` field references the validator **classes** rather than literal regex strings in migrations. Therefore, this change does not require a new migration for the default `User` model.
+
+### Resulting Diff
+
+```diff
+--- a/django/contrib/auth/validators.py
++++ b/django/contrib/auth/validators.py
+@@ -7,7 +7,7 @@ from django.utils.translation import gettext_lazy as _
+ 
+ @deconstructible
+ class ASCIIUsernameValidator(validators.RegexValidator):
+-    regex = r'^[\w.@+-]+$'
++    regex = r'\A[\w.@+-]+\Z'
+     message = _(
+         'Enter a valid username. This value may contain only English letters, '
+         'numbers, and @/./+/-/_ characters.'
+@@ -17,7 +17,7 @@ class ASCIIUsernameValidator(validators.RegexValidator):
+ 
+ @deconstructible
+ class UnicodeUsernameValidator(validators.RegexValidator):
+-    regex = r'^[\w.@+-]+$'
++    regex = r'\A[\w.@+-]+\Z'
+     message = _(
+         'Enter a valid username. This value may contain only letters, '
+         'numbers, and @/./+/-/_ characters.'
+```

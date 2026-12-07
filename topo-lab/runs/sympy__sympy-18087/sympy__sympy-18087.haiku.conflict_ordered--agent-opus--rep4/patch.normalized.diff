@@ -1,0 +1,35 @@
+diff --git a/sympy/simplify/fu.py b/sympy/simplify/fu.py
+--- a/sympy/simplify/fu.py
++++ b/sympy/simplify/fu.py
+@@ -501,7 +501,7 @@ def _TR56(rv, f, g, h, max, pow):
+         if not (rv.is_Pow and rv.base.func == f):
+             return rv
+ 
+-        if not rv.exp.is_Integer:
++        if not (rv.exp.is_integer and rv.exp.is_positive):
+             return rv
+ 
+         if (rv.exp < 0) == True:
+diff --git a/sympy/simplify/tests/test_trigsimp.py b/sympy/simplify/tests/test_trigsimp.py
+--- a/sympy/simplify/tests/test_trigsimp.py
++++ b/sympy/simplify/tests/test_trigsimp.py
+@@ -376,6 +376,19 @@ def test_Piecewise():
+         Piecewise((e1, e3 < s2), (e3, True))
+ 
+ 
++def test_issue_18087():
++    # trigsimp must not simplify sqrt(sin(x)**2) to sin(x) for general
++    # complex x. The correct simplification (if any) would involve Abs.
++    x = Symbol('x')
++    e = cos(x) + sqrt(sin(x)**2)
++    # The incorrect result would be cos(x) + sin(x); make sure that does
++    # not happen for a general (complex) symbol.
++    assert trigsimp(e) != cos(x) + sin(x)
++    # sanity check: for a real symbol, the result should still not be
++    # cos(x) + sin(x)
++    r = Symbol('r', real=True)
++    assert trigsimp(cos(r) + sqrt(sin(r)**2)) != cos(r) + sin(r)
++
++
+ def test_trigsimp_old():
+     x, y = symbols('x,y')

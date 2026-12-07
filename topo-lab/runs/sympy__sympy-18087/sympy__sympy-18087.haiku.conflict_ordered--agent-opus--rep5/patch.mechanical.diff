@@ -1,0 +1,44 @@
+diff --git a/sympy/simplify/fu.py b/sympy/simplify/fu.py
+index 612bc0bb69..b2b5f865f6 100644
+--- a/sympy/simplify/fu.py
++++ b/sympy/simplify/fu.py
+@@ -500,7 +500,7 @@ def _f(rv):
+         # change is not going to allow a simplification as far as I can tell.
+         if not (rv.is_Pow and rv.base.func == f):
+             return rv
+-        if not rv.exp.is_real:
++        if not rv.exp.is_Integer:
+             return rv
+ 
+         if (rv.exp < 0) == True:
+diff --git a/sympy/simplify/tests/test_trigsimp.py b/sympy/simplify/tests/test_trigsimp.py
+index bf15ee07a9..80a5494cc6 100644
+--- a/sympy/simplify/tests/test_trigsimp.py
++++ b/sympy/simplify/tests/test_trigsimp.py
+@@ -1,7 +1,8 @@
+ from sympy import (
+     symbols, sin, simplify, cos, trigsimp, tan, exptrigsimp,sinh,
+     cosh, diff, cot, Subs, exp, tanh, S, integrate, I,Matrix,
+-    Symbol, coth, pi, log, count_ops, sqrt, E, expand, Piecewise , Rational
++    Symbol, coth, pi, log, count_ops, sqrt, E, expand, Piecewise , Rational,
++    Abs
+     )
+ 
+ from sympy.core.compatibility import long
+@@ -199,6 +200,16 @@ def test_trigsimp_issues():
+     assert trigsimp(-sin(x)**4 - 2*sin(x)**2*cos(x)**2 - cos(x)**4) == -1
+ 
+ 
++def test_trigsimp_issued_18087():
++    # https://github.com/sympy/sympy/issues/18087
++    # sqrt(sin(x)**2) must not be simplified to sin(x) for general
++    # (complex) x since sqrt(sin(x)**2) == Abs(sin(x)) in general.
++    x = Symbol('x')
++    expr = cos(x) + sqrt(sin(x)**2)
++    assert trigsimp(expr) != cos(x) + sin(x)
++    assert trigsimp(expr) in (expr, cos(x) + Abs(sin(x)))
++
++
+ def test_trigsimp_issue_2515():
+     x = Symbol('x')
+     assert trigsimp(x*cos(x)*tan(x)) == x*sin(x)

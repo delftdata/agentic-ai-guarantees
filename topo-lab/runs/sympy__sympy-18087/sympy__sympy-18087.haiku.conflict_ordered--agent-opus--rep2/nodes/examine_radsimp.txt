@@ -1,0 +1,23 @@
+The issue is `cos(x) + sqrt(sin(x)**2)` being simplified to `cos(x) + sin(x)`, which is only valid for real `x`, not general complex `x`.
+
+## Analysis of radsimp.py
+
+Reading through `radsimp.py`, I don't believe the root cause of this bug lives here. Here's my reasoning:
+
+### What `radsimp.py` does with radicals
+
+The functions in this file (`radsimp`, `rad_rationalize`, `split_surds`, `collect_sqrt`, etc.) are concerned with *rationalizing denominators* and *collecting* radical terms. The critical observation is:
+
+- `radsimp`, `rad_rationalize`, and `split_surds` all operate under the explicit assumption that they are dealing with *numeric* surds whose squares are *positive rationals*. For example, `rad_rationalize`'s docstring says "num and den are sum of terms whose squares are positive rationals," and `split_surds` says "terms whose squares are positive rationals."
+- `collect_sqrt` only gathers terms that are `is_number` (see the `m.is_number and (m.is_Pow and m.exp.is_Rational and m.exp.q == 2 ...)` check). `sqrt(sin(x)**2)` is not a number, so it won't even be touched by `collect_sqrt`.
+- None of these functions perform the transformation `sqrt(y**2) -> y`. That reduction is a property of `Pow` auto-evaluation / `Abs` handling / `powdenest`, not of radical rationalization.
+
+### Where the real reduction `sqrt(sin(x)**2) -> sin(x)` happens
+
+The incorrect simplification `sqrt(sin(x)**2) == sin(x)` is a `Pow`/power-simplification issue. For general complex `z`, `sqrt(z**2) = Abs(z)` only when `z` is real; in general it cannot be reduced to `z`. The place that does `sqrt(x**2) -> x` style rewriting is in `powsimp`/`powdenest` (`sympy/simplify/powsimp.py`), specifically the `_denest_pow` / `powdenest` logic that handles `(b**e)**(1/2)` and flattens exponents without properly guarding on whether the base is non-negative/real.
+
+In `radsimp.py`, `powdenest` is only invoked inside `handle(...)` with `force=symbolic`, which is in the denominator-rationalization path. That path is not reached for a plain sum like `cos(x) + sqrt(sin(x)**2)` (there is no denominator to rationalize), so `radsimp` returns the input essentially unchanged for this expression.
+
+### Conclusion
+
+**`radsimp.py` is NOT the source of this bug.** The functions here assume numeric surds with positive-rational squares and never perform the unguarded `sqrt(y**2) -> y` reduction for a symbolic `y`. The faulty reduction originates in the power-denesting logic (`powdenest`/`_denest_pow` in `sympy/simplify/powsimp.py`), which fails to restrict `(x**2)**(1/2) -> x` to cases where `x` is known real/non-negative. The fix should be made there (guarding the exponent-flattening so it only applies when the base is non-negative or the result is expressed via `Abs`), not in `radsimp.py`.

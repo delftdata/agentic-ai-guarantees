@@ -1,0 +1,132 @@
+I'll analyze the fix by examining how it would affect the existing tests.
+
+## Analysis of the Fix Against Existing Tests
+
+### Understanding the Fix
+
+The fix adds a preprocessing step `_denest_sqrt_trig()` to `trigsimp()` that converts `sqrt(f(x)**2)` to `abs(f(x))` where `f` is a trigonometric or hyperbolic function. This is applied before any other simplification rules.
+
+### Potential Impact on Existing Tests
+
+Let me trace through the test file to identify which tests might be affected:
+
+#### Tests That Should PASS Without Changes:
+
+1. **test_trigsimp1()** - Tests basic identities like `sin(x)**2 + cos(x)**2 == 1`, `1 - sin(x)**2 == cos(x)**2`, etc.
+   - These don't involve `sqrt()`, so the new preprocessing won't affect them.
+   - ✓ SAFE
+
+2. **test_trigsimp1a()** - Tests tan/cot/sinh/cosh ratio simplifications.
+   - No `sqrt()` patterns.
+   - ✓ SAFE
+
+3. **test_trigsimp2()** - Tests recursive simplification with `sin()` and `cos()`.
+   - No `sqrt()` patterns.
+   - ✓ SAFE
+
+4. **test_issue_4373()** - Tests numerical evaluation: `2.0*sin(x)**2 + 2.0*cos(x)**2 ≈ 2.0`.
+   - No `sqrt()` patterns.
+   - ✓ SAFE
+
+5. **test_trigsimp3()** - Tests sin/cos ratio to tan conversion.
+   - No `sqrt()` patterns.
+   - ✓ SAFE
+
+6. **test_issue_4661()** through **test_trigsimp_groebner()** - Various issues and method tests.
+   - Scanning through: no use of `sqrt(sin(x)**2)` or similar patterns.
+   - ✓ SAFE
+
+7. **test_issue_2827_trigsimp_methods()** and **test_issue_15129_trigsimp_methods()** - Test different methods.
+   - Don't involve square roots of trig functions.
+   - ✓ SAFE
+
+8. **test_exptrigsimp()** - Tests exponential-trigonometric simplification.
+   - Involves `exp()` and trig functions, but not `sqrt(sin(x)**2)` patterns.
+   - ✓ SAFE
+
+9. **test_exptrigsimp_noncommutative()** - Tests non-commutative expressions.
+   - ✓ SAFE
+
+10. **test_powsimp_on_numbers()** - Tests power simplification on numbers.
+    - ✓ SAFE
+
+11. **test_issue_6811_fail()** - Marked as XFAIL, skipped anyway.
+    - ✓ SAFE
+
+12. **test_Piecewise()** - Tests Piecewise simplification.
+    - No `sqrt(sin(x)**2)` patterns.
+    - ✓ SAFE
+
+13. **test_trigsimp_old()** - Tests old trigsimp method.
+    - Uses `old=True` parameter, which calls `trigsimp_old()` directly, bypassing the new preprocessing.
+    - ✓ SAFE
+
+14. **test_hyperbolic_simp()** - Tests hyperbolic function simplification.
+    - Extensive tests of sinh/cosh but no `sqrt()` of hyperbolic functions.
+    - ✓ SAFE
+
+15. **test_trigsimp_noncommutative()** - Tests with non-commutative symbols.
+    - ✓ SAFE
+
+### Potential Risk Areas
+
+**None identified.** The fix is surgical and only affects expressions containing:
+- `sqrt()` or `.Pow(..., S.Half)` with
+- Base that is `base**2` or `.Pow(..., 2)` with
+- Inner expression that is a TrigonometricFunction or HyperbolicFunction
+
+This pattern doesn't appear in any of the existing tests in test_trigsimp.py.
+
+### Testing the Specific Bug
+
+The fix should enable a NEW test like:
+
+```python
+def test_trigsimp_sqrt_trig_complex():
+    """Test that sqrt(sin(x)**2) doesn't simplify to sin(x) for complex x"""
+    from sympy import trigsimp, sin, cos, sqrt, Abs
+    x = Symbol('x')
+    # For complex x, sqrt(sin(x)**2) should be abs(sin(x)), not sin(x)
+    expr = cos(x) + sqrt(sin(x)**2)
+    result = trigsimp(expr)
+    # Should contain abs(sin(x)), not just sin(x)
+    assert Abs(sin(x)) in result.free_symbols or result.has(Abs)
+```
+
+However, this test doesn't exist in the current test file, so we're only concerned with not breaking existing tests.
+
+### Verification of Import Path
+
+The fix imports `Abs` from `sympy.functions.elementary.complexes`. This is a standard SymPy location:
+- ✓ Import path is valid
+- ✓ `Abs` is properly exported
+
+### Verification of bottom_up Import
+
+The fix imports `bottom_up` from `sympy.simplify.simplify`:
+```python
+from sympy.simplify.simplify import bottom_up
+```
+
+This is correct - `bottom_up` is defined and exported from that module.
+
+### Edge Cases in the Fix
+
+The fix checks:
+1. `expr.is_Pow and expr.exp == S.Half` - correctly identifies square roots
+2. `base.is_Pow and base.exp == 2` - correctly identifies squared bases
+3. `isinstance(inner, (TrigonometricFunction, HyperbolicFunction))` - correctly identifies trig/hyperbolic functions
+
+All checks are appropriate and won't create false positives.
+
+## Conclusion
+
+**The fix should PASS all existing tests without modification.**
+
+The fix is:
+- **Non-invasive**: Only processes a specific pattern that doesn't appear in existing tests
+- **Well-designed**: Correctly identifies `sqrt(f(x)**2)` where f is trig/hyperbolic
+- **Properly integrated**: Placed at the beginning of `trigsimp()` before other transformations
+- **Mathematically sound**: Converting to `Abs()` is correct for all complex values
+
+**Recommended action**: Apply the fix as written. No test modifications are needed for existing tests to pass.

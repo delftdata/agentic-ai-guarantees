@@ -1,0 +1,64 @@
+The bug is that `trigsimp(cos(x) + sqrt(sin(x)**2))` incorrectly simplifies to `cos(x) + sin(x)` for general complex `x`, because `sqrt(sin(x)**2)` is not equal to `sin(x)` (it equals `|sin(x)|` for real arguments, but for complex it's not simply `sin(x)`).
+
+===FILE: sympy/simplify/tests/test_trigsimp_sqrt_bug.py===
+from sympy import (cos, sin, sqrt, trigsimp, symbols, Abs)
+
+
+def test_trigsimp_sqrt_sin_squared_complex():
+    """
+    trigsimp(cos(x) + sqrt(sin(x)**2)) should NOT simplify to
+    cos(x) + sin(x) for general complex x, since
+    sqrt(sin(x)**2) != sin(x) for general complex x.
+    """
+    x = symbols('x')  # general (complex) symbol
+    expr = cos(x) + sqrt(sin(x)**2)
+    result = trigsimp(expr)
+
+    # It must not become cos(x) + sin(x) for general complex x
+    assert result != cos(x) + sin(x)
+
+    # The sqrt(sin(x)**2) part must be preserved (not rewritten to sin(x))
+    assert sqrt(sin(x)**2) in result.atoms() or \
+        result == cos(x) + sqrt(sin(x)**2)
+
+    # Specifically the simplified expression should still contain the
+    # square-root structure, not a bare sin(x) term.
+    assert result == cos(x) + sqrt(sin(x)**2)
+
+
+def test_trigsimp_sqrt_sin_squared_real():
+    """
+    For real x, sqrt(sin(x)**2) == Abs(sin(x)), and trigsimp should handle
+    the expression correctly (it may simplify sqrt(sin(x)**2) to
+    Abs(sin(x))), but it must still NOT incorrectly turn it into sin(x)
+    unless sin(x) is known nonnegative.
+    """
+    xr = symbols('xr', real=True)
+    expr = cos(xr) + sqrt(sin(xr)**2)
+    result = trigsimp(expr)
+
+    # For real x, sqrt(sin(x)**2) is Abs(sin(x)), not sin(x) in general.
+    assert result != cos(xr) + sin(xr)
+
+    # The result should be equivalent to cos(xr) + Abs(sin(xr)).
+    assert result == cos(xr) + Abs(sin(xr))
+
+
+def test_trigsimp_sqrt_sin_squared_nonnegative():
+    """
+    When sin(x) is known to be nonnegative, sqrt(sin(x)**2) == sin(x),
+    so the simplification to cos(x) + sin(x) is valid.
+    """
+    xp = symbols('xp', positive=True)
+    # sin of a positive symbol is not necessarily nonnegative, so construct
+    # a symbol whose sin is nonnegative explicitly.
+    s = symbols('s', nonnegative=True)
+    expr = cos(xp) + sqrt(s**2)
+    result = trigsimp(expr)
+    assert result == cos(xp) + s
+===END===
+
+This test file verifies:
+1. For general complex `x`, `trigsimp(cos(x) + sqrt(sin(x)**2))` must not become `cos(x) + sin(x)` and should keep the `sqrt(sin(x)**2)` structure.
+2. For real `x`, it should correctly give `cos(x) + Abs(sin(x))`.
+3. When the base is known nonnegative, simplifying `sqrt(s**2)` to `s` is valid.

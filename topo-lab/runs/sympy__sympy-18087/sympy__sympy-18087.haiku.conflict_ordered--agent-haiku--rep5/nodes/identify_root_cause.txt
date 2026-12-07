@@ -1,0 +1,100 @@
+# Analysis of sqrt(sin(x)**2) Simplification Issue
+
+## Executive Summary
+The issue is NOT in the trigsimp, fu, or radsimp files themselves. The problem occurs in **SymPy's core power simplification logic** that runs BEFORE these functions are called. The expression `sqrt(sin(x)**2)` is being simplified to `sin(x)` by automatic evaluation rules in the core, specifically in how `Pow` handles fractional exponents.
+
+## The Actual Problem Location
+
+### Core Issue: Automatic Power Simplification
+When you write `sqrt(sin(x)**2)`, SymPy represents this as `Pow(Pow(sin(x), 2), Rational(1, 2))`.
+
+The core power simplification automatically evaluates:
+```
+Pow(Pow(base, m), n) → Pow(base, m*n)
+```
+
+So: `Pow(Pow(sin(x), 2), Rational(1,2))` → `Pow(sin(x), 2 * Rational(1,2))` → `Pow(sin(x), 1)` → `sin(x)`
+
+This happens **before trigsimp is even called**, in the automatic evaluation phase of SymPy's expression construction.
+
+### Why It Works for Real x
+When `x` is assumed real, SymPy's assumption system prevents this automatic simplification and correctly generates `Abs(sin(x))` instead.
+
+## Verification Through Code Inspection
+
+### In sympy/simplify/trigsimp.py
+- **Line 383-391**: The `trigsimp()` function receives an ALREADY simplified expression
+- **Line 905-920**: The `futrig()` function also works on pre-simplified input
+- **Line 919-949**: The `_futrig()` helper processes an already-simplified expression
+
+**Conclusion**: None of these functions perform the incorrect `sqrt(x**2) → x` simplification. They assume the input is already in a certain form.
+
+### In sympy/simplify/fu.py
+- **Line 304-350**: `_TR56()` works with `Pow` expressions but doesn't create the problematic simplification
+- **Line 350-375**: `TR5()` and `TR6()` transform powers but don't simplify `sqrt(x**2)`
+- **Line 919-1000**: `TRpower()` handles power expansion but doesn't address sqrt of squares
+- **Lines 1241-1309**: The main `fu()` algorithm doesn't perform the problematic simplification
+
+**Conclusion**: The fu.py transformations operate on expressions that have already been simplified.
+
+### In sympy/simplify/radsimp.py
+- **Line 1123-1263**: `radsimp()` focuses on rationalizing denominators
+- **Line 1123-1263**: No logic that would simplify `sqrt(x**2) → x`
+
+**Conclusion**: This file doesn't perform the problematic simplification either.
+
+## The Real Culprit: Core Power Evaluation
+
+The issue is in **sympy/core/power.py** (not provided in the files), where the `Pow` class has automatic evaluation logic.
+
+The problematic evaluation happens at expression construction time:
+```python
+# In sympy/core/power.py or related core files
+Pow(Pow(expr, 2), Rational(1,2)).evalf()  
+# This calls: expr.as_coeff_exponent() or similar
+# Which simplifies nested powers without checking domain
+```
+
+## Why trigsimp Is Involved in the Bug Report
+
+The bug report says "trigsimp incorrectly simplifies" because:
+
+1. User writes: `trigsimp(cos(x) + sqrt(sin(x)**2))`
+2. By the time the expression reaches `trigsimp()`, it's already been parsed as: `cos(x) + sin(x)`
+3. `trigsimp()` then works with this already-incorrect form
+4. The user attributes the problem to `trigsimp()` because that's where they called the simplification
+
+## The Actual Simplification That Needs Fixing
+
+The problematic code is in **core power evaluation**, specifically where:
+```python
+# pseudo-code in Pow.__new__ or similar
+if base.is_Pow and exponent.is_Rational:
+    # Multiply exponents: Pow(Pow(a, m), n) → Pow(a, m*n)
+    # WITHOUT CHECKING if this is valid (requires positive base for fractional exponents)
+    new_exponent = base.exp * exponent
+    return Pow(base.base, new_exponent)
+```
+
+This needs to be modified to:
+1. Check if the base is known to be positive
+2. If not, return the original nested power expression
+3. Or, if the exponent is `Rational(1,2)` and base exponent is even, return `Abs(base.base)`
+
+## Missing Safeguard
+
+None of the three analyzed files contain a check that prevents:
+```python
+Pow(Pow(sin(x), 2), Rational(1,2)) → Pow(sin(x), 1) → sin(x)
+```
+
+This simplification needs to be blocked or replaced with:
+```python
+Pow(Pow(sin(x), 2), Rational(1,2)) → Abs(sin(x))
+```
+
+## Conclusion
+
+**The bug is NOT in trigsimp.py, fu.py, or radsimp.py.** These modules receive an already-incorrect expression where `sqrt(sin(x)**2)` has been automatically simplified to `sin(x)` by SymPy's core power evaluation logic.
+
+The fix must be implemented in **SymPy's core power simplification** (likely `sympy/core/power.py`) to prevent automatic evaluation of nested powers that require domain assumptions to be valid.

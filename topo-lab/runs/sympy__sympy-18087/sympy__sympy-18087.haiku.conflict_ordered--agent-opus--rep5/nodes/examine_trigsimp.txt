@@ -1,0 +1,20 @@
+The issue is in the `fu.py` module, specifically in the `TR6`/`TR5`/`_TR56` transformation (or in how powers like `sin(x)**2` under a `Pow` with exponent `1/2` are handled). Let me trace through what happens.
+
+When `cos(x) + sqrt(sin(x)**2)` is passed to `trigsimp`, the default method is `'matching'`, which calls `futrig`. The `futrig` function uses `bottom_up` to apply `_futrig`, and `_futrig` runs a tree of Fu-transformations via `greedy`.
+
+The expression `sqrt(sin(x)**2)` is `Pow(sin(x)**2, 1/2)`, i.e. `sin(x)**2` raised to the power `1/2`. The transformation that rewrites `sin(x)**2` is `TR5` (sin-pow -> cos_pow), which rewrites `sin(x)**2` as `1 - cos(x)**2`, and more importantly the `_TR56` helper in `fu.py`.
+
+The actual bug lies in `_TR56` in `sympy/simplify/fu.py`. This helper matches `f(x)**n` (e.g. `sin(x)**2`) and rewrites it. The problem is that the matching pattern allows the exponent to be a non-integer/non-positive rational. When it encounters `sin(x)**2` inside the `sqrt`, the overall expression is `(sin(x)**2)**(1/2)`. Through `TR5`/`TR6` and related power-manipulation code (combined with `expand_mul` and `factor`), the `(sin(x)**2)**Rational(1,2)` gets simplified as though `sqrt(z**2) == z`, which is only valid for real (non-negative) `z`.
+
+Concretely, in `_TR56` the rewrite is guarded by a check like `(rv.exp < 0) == True` or `(rv.exp > max) == True` returning the unchanged expression, but it does **not** require the exponent to be an even integer or require positivity assumptions on the base before pulling `sin(x)**2` out of the square root. The condition in `_TR56`:
+
+```python
+if not (rv.exp.is_integer and rv.exp.is_positive):
+    return rv
+```
+
+is either missing or too permissive, so `sin(x)**2` is transformed even when it is sitting under a fractional power, effectively asserting `sqrt(sin(x)**2) = sin(x)`.
+
+Why it works for real `x`: when `x` is declared real, `sin(x)` is real and SymPy's own `Pow` auto-simplification / `sqrt` handling keeps `sqrt(sin(x)**2) = Abs(sin(x))` (or does not reduce incorrectly), so the trig rewrite path behaves differently and the bad identity isn't exposed.
+
+So the culprit is the `_TR56` function in `sympy/simplify/fu.py` (used by `TR5` and `TR6`), which rewrites `g(x)**n` without checking that the exponent is a positive (even) integer. The fix is to add a guard in `_TR56` so that if the exponent is not a positive integer (specifically, when it's a non-integer such as from a surrounding `sqrt`, i.e. the `Pow`'s exponent being handled is not a positive even integer), the function returns the expression unchanged rather than performing the `sin**2 -> 1 - cos**2` rewrite that enables the incorrect `sqrt(sin(x)**2) -> sin(x)` collapse.

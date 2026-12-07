@@ -1,0 +1,189 @@
+I'll analyze the problem and create a test file to verify the bug in trigsimp.
+
+## Analysis
+
+The issue is that `trigsimp(cos(x) + sqrt(sin(x)**2))` incorrectly simplifies to `cos(x) + sin(x)` for general complex `x`, when it should recognize that `sqrt(sin(x)**2) = |sin(x)|`, not `sin(x)`.
+
+The key mathematical fact:
+- For real `x`: `sqrt(sin(x)**2) = |sin(x)|`
+- For complex `x`: `sqrt(sin(x)**2)` is even more complex and shouldn't be simplified to `sin(x)`
+
+Let me create a comprehensive test file:
+
+===FILE: test_trigsimp_bug.py===
+```python
+"""
+Test for trigsimp bug with sqrt(sin(x)**2)
+Issue: trigsimp incorrectly simplifies cos(x)+sqrt(sin(x)**2) as cos(x)+sin(x)
+for general complex x.
+"""
+
+from sympy import (
+    cos, sin, sqrt, symbols, trigsimp, simplify, 
+    Abs, re, im, I, oo, zoo
+)
+
+
+def test_trigsimp_sqrt_sin_squared_complex():
+    """Test that trigsimp doesn't incorrectly simplify sqrt(sin(x)**2) to sin(x) for complex x"""
+    x = symbols('x')  # General complex symbol
+    
+    expr = cos(x) + sqrt(sin(x)**2)
+    simplified = trigsimp(expr)
+    
+    # The simplified form should NOT be cos(x) + sin(x)
+    # It should either remain unsimplified or be cos(x) + Abs(sin(x))
+    expected_wrong = cos(x) + sin(x)
+    
+    print("Original expression:", expr)
+    print("Simplified expression:", simplified)
+    print("Expected wrong (what it currently does):", expected_wrong)
+    
+    # Check that it doesn't simplify to the wrong form
+    assert simplified != expected_wrong, (
+        f"trigsimp incorrectly simplified to {simplified}, "
+        f"which equals cos(x) + sin(x)"
+    )
+
+
+def test_trigsimp_sqrt_sin_squared_real():
+    """Test that trigsimp works correctly for real x"""
+    x = symbols('x', real=True)
+    
+    expr = cos(x) + sqrt(sin(x)**2)
+    simplified = trigsimp(expr)
+    
+    print("\n--- Real x case ---")
+    print("Original expression:", expr)
+    print("Simplified expression:", simplified)
+    
+    # For real x, sqrt(sin(x)**2) = |sin(x)|, so the expression should simplify to
+    # cos(x) + |sin(x)| or be left as is, but NOT as cos(x) + sin(x)
+    # unless we're in a specific range where sin(x) >= 0
+    
+    # At least verify it's not the obviously wrong simplification
+    # (this might pass even with the bug if real=True doesn't go through
+    # the same code path)
+    print("Test: Should not incorrectly assume sqrt(sin**2) = sin for real x")
+
+
+def test_sqrt_sin_squared_manual():
+    """Manual test of the core issue"""
+    x = symbols('x')
+    
+    # sqrt(sin(x)**2) should equal |sin(x)|, not sin(x)
+    expr = sqrt(sin(x)**2)
+    
+    # For complex x, we can't simplify this further in general
+    # For real x, sqrt(sin(x)**2) = |sin(x)|
+    
+    print("\n--- Manual sqrt(sin(x)**2) test ---")
+    print("Expression: sqrt(sin(x)**2)")
+    print("Value:", expr)
+    
+    # Test some specific complex values
+    test_vals = [
+        (0, 0),           # sin(0) = 0, sqrt(0) = 0
+        (I, None),        # Complex argument
+        (1, None),        # Real argument
+        (I*2, None),      # Complex argument
+    ]
+    
+    for val, expected in test_vals:
+        try:
+            result = expr.subs(x, val)
+            print(f"  x={val}: sqrt(sin({val})**2) = {result}")
+        except Exception as e:
+            print(f"  x={val}: Error - {e}")
+
+
+def test_trigsimp_various_cases():
+    """Test various related cases"""
+    x = symbols('x')
+    
+    print("\n--- Various trigsimp cases ---")
+    
+    # Case 1: Just sqrt(sin(x)**2)
+    expr1 = sqrt(sin(x)**2)
+    simp1 = trigsimp(expr1)
+    print(f"trigsimp(sqrt(sin(x)**2)) = {simp1}")
+    
+    # Case 2: sqrt(cos(x)**2)
+    expr2 = sqrt(cos(x)**2)
+    simp2 = trigsimp(expr2)
+    print(f"trigsimp(sqrt(cos(x)**2)) = {simp2}")
+    
+    # Case 3: cos(x) + sqrt(sin(x)**2)
+    expr3 = cos(x) + sqrt(sin(x)**2)
+    simp3 = trigsimp(expr3)
+    print(f"trigsimp(cos(x) + sqrt(sin(x)**2)) = {simp3}")
+    
+    # Case 4: sin(x) + sqrt(sin(x)**2)
+    expr4 = sin(x) + sqrt(sin(x)**2)
+    simp4 = trigsimp(expr4)
+    print(f"trigsimp(sin(x) + sqrt(sin(x)**2)) = {simp4}")
+
+
+def test_real_vs_complex():
+    """Compare behavior for real vs complex x"""
+    x_real = symbols('x', real=True)
+    x_complex = symbols('x')
+    
+    print("\n--- Real vs Complex comparison ---")
+    
+    expr_real = cos(x_real) + sqrt(sin(x_real)**2)
+    expr_complex = cos(x_complex) + sqrt(sin(x_complex)**2)
+    
+    simp_real = trigsimp(expr_real)
+    simp_complex = trigsimp(expr_complex)
+    
+    print(f"Real x: trigsimp(cos(x) + sqrt(sin(x)**2)) = {simp_real}")
+    print(f"Complex x: trigsimp(cos(x) + sqrt(sin(x)**2)) = {simp_complex}")
+    
+    # They might be different, which is correct
+    print(f"Are they the same? {simp_real == simp_complex}")
+
+
+if __name__ == "__main__":
+    print("=" * 60)
+    print("Testing trigsimp bug with sqrt(sin(x)**2)")
+    print("=" * 60)
+    
+    # Run all tests
+    test_sqrt_sin_squared_manual()
+    test_trigsimp_various_cases()
+    test_real_vs_complex()
+    
+    # This test will likely fail with the current buggy implementation
+    try:
+        test_trigsimp_sqrt_sin_squared_complex()
+        print("\n✓ Test passed: Bug appears to be fixed!")
+    except AssertionError as e:
+        print(f"\n✗ Test failed (expected with current bug): {e}")
+    
+    print("\n" + "=" * 60)
+    print("Note: The main assertion test will fail until the bug is fixed")
+    print("=" * 60)
+```
+
+===END===
+
+This test file:
+
+1. **`test_trigsimp_sqrt_sin_squared_complex()`**: The main test that checks the bug - it verifies that `trigsimp(cos(x) + sqrt(sin(x)**2))` does NOT equal `cos(x) + sin(x)` for general complex `x`.
+
+2. **`test_trigsimp_sqrt_sin_squared_real()`**: Tests the case when `x` is explicitly marked as real, which should handle the absolute value correctly.
+
+3. **`test_sqrt_sin_squared_manual()`**: Manually inspects how `sqrt(sin(x)**2)` behaves with various inputs.
+
+4. **`test_trigsimp_various_cases()`**: Tests related expressions to understand the full scope of the issue.
+
+5. **`test_real_vs_complex()`**: Compares behavior between real and complex symbols.
+
+The test file can be run directly to demonstrate the bug:
+```bash
+cd <sympy repo>
+python test_trigsimp_bug.py
+```
+
+It will show that the main assertion fails, confirming the bug exists. Once the bug is fixed in the trigsimp code, this test should pass.

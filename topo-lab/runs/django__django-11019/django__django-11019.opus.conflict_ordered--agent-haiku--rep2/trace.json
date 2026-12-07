@@ -1,0 +1,128 @@
+{
+  "graph": "django__django-11019.opus.conflict_ordered.json",
+  "topology": "parallel",
+  "agent": "haiku",
+  "mock": false,
+  "schedule": [
+    [
+      "analyze_media",
+      "study_tests"
+    ],
+    [
+      "implement_merge"
+    ],
+    [
+      "update_tests"
+    ],
+    [
+      "assemble_diff"
+    ]
+  ],
+  "wall_s": 230.32,
+  "total_cost_usd": 0.2614,
+  "overwrite_events": [],
+  "nodes": [
+    {
+      "node": "analyze_media",
+      "wall_s": 34.55,
+      "reads": [
+        {
+          "path": "django/forms/widgets.py",
+          "bytes": 37371,
+          "writer": "__seed__"
+        }
+      ],
+      "missing_deps": [],
+      "input_tokens": 10557,
+      "cache_read_tokens": 32333,
+      "output_tokens": 3692,
+      "cost_usd": 0.03225,
+      "status": "success",
+      "error": null,
+      "files_written": []
+    },
+    {
+      "node": "study_tests",
+      "wall_s": 22.94,
+      "reads": [
+        {
+          "path": "tests/forms_tests/tests/test_media.py",
+          "bytes": 26171,
+          "writer": "__seed__"
+        }
+      ],
+      "missing_deps": [],
+      "input_tokens": 8193,
+      "cache_read_tokens": 32333,
+      "output_tokens": 2552,
+      "cost_usd": 0.02419,
+      "status": "success",
+      "error": null,
+      "files_written": []
+    },
+    {
+      "node": "implement_merge",
+      "wall_s": 98.37,
+      "reads": [
+        {
+          "path": "django/forms/widgets.py",
+          "bytes": 37371,
+          "writer": "__seed__"
+        }
+      ],
+      "missing_deps": [],
+      "input_tokens": 16969,
+      "cache_read_tokens": 32333,
+      "output_tokens": 11150,
+      "cost_usd": 0.07595,
+      "status": "success",
+      "error": null,
+      "files_written": [
+        "django/forms/widgets.py"
+      ]
+    },
+    {
+      "node": "update_tests",
+      "wall_s": 70.21,
+      "reads": [
+        {
+          "path": "tests/forms_tests/tests/test_media.py",
+          "bytes": 26171,
+          "writer": "__seed__"
+        }
+      ],
+      "missing_deps": [],
+      "input_tokens": 22004,
+      "cache_read_tokens": 32333,
+      "output_tokens": 8958,
+      "cost_usd": 0.07003,
+      "status": "failure",
+      "error": "declared writes but no parseable FILE blocks in output",
+      "files_written": []
+    },
+    {
+      "node": "assemble_diff",
+      "wall_s": 27.19,
+      "reads": [
+        {
+          "path": "django/forms/widgets.py",
+          "bytes": 39334,
+          "writer": "implement_merge"
+        },
+        {
+          "path": "tests/forms_tests/tests/test_media.py",
+          "bytes": 26171,
+          "writer": "__seed__"
+        }
+      ],
+      "missing_deps": [],
+      "input_tokens": 39145,
+      "cache_read_tokens": 32333,
+      "output_tokens": 3311,
+      "cost_usd": 0.05893,
+      "status": "success",
+      "error": null,
+      "files_written": []
+    }
+  ]
+}

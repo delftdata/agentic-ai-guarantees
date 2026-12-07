@@ -1,0 +1,139 @@
+{
+  "graph": "sympy__sympy-18087.opus.conflict_ordered.json",
+  "topology": "parallel",
+  "agent": "haiku",
+  "mock": false,
+  "schedule": [
+    [
+      "inspect_trigsimp_paths",
+      "investigate_root_cause"
+    ],
+    [
+      "design_fix"
+    ],
+    [
+      "add_tests",
+      "apply_fix"
+    ],
+    [
+      "assemble_diff"
+    ]
+  ],
+  "wall_s": 304.26,
+  "total_cost_usd": 0.3815,
+  "overwrite_events": [],
+  "nodes": [
+    {
+      "node": "inspect_trigsimp_paths",
+      "wall_s": 16.91,
+      "reads": [
+        {
+          "path": "sympy/simplify/trigsimp.py",
+          "bytes": 44857,
+          "writer": "__seed__"
+        }
+      ],
+      "missing_deps": [],
+      "input_tokens": 14903,
+      "cache_read_tokens": 17633,
+      "output_tokens": 1377,
+      "cost_usd": 0.02355,
+      "status": "success",
+      "error": null,
+      "files_written": []
+    },
+    {
+      "node": "investigate_root_cause",
+      "wall_s": 22.57,
+      "reads": [
+        {
+          "path": "sympy/simplify/fu.py",
+          "bytes": 66787,
+          "writer": "__seed__"
+        }
+      ],
+      "missing_deps": [],
+      "input_tokens": 23391,
+      "cache_read_tokens": 17633,
+      "output_tokens": 2136,
+      "cost_usd": 0.03583,
+      "status": "success",
+      "error": null,
+      "files_written": []
+    },
+    {
+      "node": "design_fix",
+      "wall_s": 24.18,
+      "reads": [
+        {
+          "path": "sympy/simplify/fu.py",
+          "bytes": 66787,
+          "writer": "__seed__"
+        }
+      ],
+      "missing_deps": [],
+      "input_tokens": 26878,
+      "cache_read_tokens": 17633,
+      "output_tokens": 2644,
+      "cost_usd": 0.04186,
+      "status": "success",
+      "error": null,
+      "files_written": []
+    },
+    {
+      "node": "add_tests",
+      "wall_s": 112.11,
+      "reads": [
+        {
+          "path": "sympy/simplify/tests/test_fu.py",
+          "bytes": 17497,
+          "writer": "__seed__"
+        }
+      ],
+      "missing_deps": [],
+      "input_tokens": 11393,
+      "cache_read_tokens": 17633,
+      "output_tokens": 12966,
+      "cost_usd": 0.07799,
+      "status": "success",
+      "error": null,
+      "files_written": [
+        "sympy/simplify/tests/test_fu.py"
+      ]
+    },
+    {
+      "node": "apply_fix",
+      "wall_s": 227.5,
+      "reads": [
+        {
+          "path": "sympy/simplify/fu.py",
+          "bytes": 66787,
+          "writer": "__seed__"
+        }
+      ],
+      "missing_deps": [],
+      "input_tokens": 25946,
+      "cache_read_tokens": 17633,
+      "output_tokens": 23585,
+      "cost_usd": 0.14563,
+      "status": "success",
+      "error": null,
+      "files_written": [
+        "sympy/simplify/fu.py"
+      ]
+    },
+    {
+      "node": "assemble_diff",
+      "wall_s": 30.0,
+      "reads": [],
+      "missing_deps": [],
+      "input_tokens": 36727,
+      "cache_read_tokens": 17633,
+      "output_tokens": 3622,
+      "cost_usd": 0.0566,
+      "status": "success",
+      "error": null,
+      "files_written": []
+    }
+  ]
+}

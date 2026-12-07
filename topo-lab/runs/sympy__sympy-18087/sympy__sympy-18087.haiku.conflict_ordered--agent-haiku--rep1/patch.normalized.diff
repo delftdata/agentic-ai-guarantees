@@ -1,0 +1,259 @@
+Looking at the problem statement and the existing code, I need to fix the issue where `trigsimp(cos(x) + sqrt(sin(x)**2))` incorrectly simplifies to `cos(x) + sin(x)` for general complex x, when it should recognize that `sqrt(a**2) = |a|`.
+
+The issue is in how `sympy/simplify/fu.py` and related simplification functions handle square roots of squared terms. The fix needs to ensure that `sqrt(sin(x)**2)` is converted to `Abs(sin(x))` rather than `sin(x)` when x is not known to be non-negative.
+
+Let me examine the key transformations and add the necessary fix:
+
+```diff
+--- a/sympy/simplify/fu.py
++++ b/sympy/simplify/fu.py
+@@ -1,6 +1,7 @@
+ """
+ Implementation of the trigsimp algorithm by Fu et al.
+ 
+ The idea behind the ``fu`` algorithm is to use a sequence of rules, applied
+ in what is heuristically known to be a smart order, to select a simpler
+ expression that is equivalent to the input.
+ 
+@@ -20,7 +21,7 @@ There are transform rules in which a single rule is applied to the
+     TR5 - powers of sin to powers of cos
+     TR6 - powers of cos to powers of sin
+     TR7 - reduce cos power (increase angle)
+     TR8 - expand products of sin-cos to sums
+     TR9 - contract sums of sin-cos to products
+     TR10 - separate sin-cos arguments
+@@ -67,7 +68,7 @@ from sympy.core.add import Add
+ from sympy.core.basic import S
+ from sympy.core.compatibility import ordered, range
+ from sympy.core.expr import Expr
+ from sympy.core.exprtools import Factors, gcd_terms, factor_terms
+ from sympy.core.function import expand_mul
+ from sympy.core.mul import Mul
+ from sympy.core.numbers import pi, I
+@@ -78,7 +79,7 @@ from sympy.functions.combinatorial.factorials import binomial
+ from sympy.functions.elementary.hyperbolic import (
+     cosh, sinh, tanh, coth, sech, csch, HyperbolicFunction)
+ from sympy.functions.elementary.trigonometric import (
+-    cos, sin, tan, cot, sec, csc, sqrt, TrigonometricFunction)
++    cos, sin, tan, cot, sec, csc, TrigonometricFunction)
+ from sympy.ntheory.factor_ import perfect_power
+ from sympy.polys.polytools import factor
+ from sympy.simplify.simplify import bottom_up
+@@ -86,6 +87,7 @@ from sympy.strategies.tree import greedy
+ from sympy.strategies.core import identity, debug
+ 
+ from sympy import SYMPY_DEBUG
++from sympy.functions.elementary.miscellaneous import sqrt
+ 
+ 
+ # ================== Fu-like tools ===========================
+@@ -715,6 +717,43 @@ def L(rv):
+     return S(rv.count(TrigonometricFunction))
+ 
+ 
++def _sqrt_of_sq_to_abs(rv):
++    """Convert sqrt(a**2) to Abs(a) when a is not provably non-negative.
++    
++    This avoids incorrect simplifications like sqrt(sin(x)**2) = sin(x)
++    for general complex x, since the correct identity is sqrt(a**2) = |a|.
++    
++    Examples
++    ========
++    
++    >>> from sympy.simplify.fu import _sqrt_of_sq_to_abs
++    >>> from sympy import sin, cos, sqrt, symbols, Abs
++    >>> x = symbols('x')
++    >>> _sqrt_of_sq_to_abs(sqrt(sin(x)**2))
++    Abs(sin(x))
++    >>> _sqrt_of_sq_to_abs(sqrt(2))  # Positive literals stay unchanged
++    sqrt(2)
++    """
++    from sympy import Abs, Pow
++    
++    def f(expr):
++        # Match sqrt(a**2) or more generally a**0.5 where base is a**2
++        if isinstance(expr, sqrt.__class__):
++            # For Pow with exp=0.5
++            if expr.is_Pow and expr.exp == S.Half:
++                base = expr.base
++                if base.is_Pow and base.exp == 2:
++                    # This is sqrt(a**2)
++                    inner = base.base
++                    # Only convert if we can't prove inner is non-negative
++                    if not inner.is_nonnegative:
++                        return Abs(inner)
++        return expr
++    
++    return bottom_up(rv, f)
++
++
+ # ============== end of basic Fu-like tools =====================
+ 
+ if SYMPY_DEBUG:
+@@ -1055,6 +1094,7 @@ def fu(rv, measure=lambda x: (L(x), x.count_ops())):
+     was = rv
+     rv = sympify(rv)
+     if not isinstance(rv, Expr):
+         return rv.func(*[fu(a, measure=measure) for a in rv.args])
++    rv = _sqrt_of_sq_to_abs(rv)
+     rv = TR1(rv)
+     if rv.has(tan, cot):
+         rv1 = fRL1(rv)
+
+--- a/sympy/simplify/tests/test_trigsimp.py
++++ b/sympy/simplify/tests/test_trigsimp.py
+@@ -1,6 +1,6 @@
+ from sympy import (
+     symbols, sin, simplify, cos, trigsimp, tan, exptrigsimp,sinh,
+     cosh, diff, cot, Subs, exp, tanh, S, integrate, I,Matrix,
+-    Symbol, coth, pi, log, count_ops, sqrt, E, expand, Piecewise , Rational, Abs
++    Symbol, coth, pi, log, count_ops, sqrt, E, expand, Piecewise, Rational, Abs
+     )
+ 
+ from sympy.core.compatibility import long
+@@ -559,6 +559,33 @@ def test_trigsimp_old():
+     assert trigsimp(1-sin(sin(x)**2+cos(x)**2)**2, old=True, deep=True) == cos(1)**2
+ 
+ 
++def test_issue_18087_sqrt_of_squared():
++    """Test that trigsimp does not incorrectly simplify sqrt(sin(x)**2) to sin(x)
++    for general complex x. Issue #18087.
++    
++    The mathematical identity is sqrt(a**2) = |a|, not a. This should hold
++    for general complex x, not just real x.
++    """
++    from sympy import N
++    
++    # Test 1: General (complex) x should not simplify to sin(x)
++    x_complex = symbols('x')  # By default, x is complex
++    expr = cos(x_complex) + sqrt(sin(x_complex)**2)
++    result = trigsimp(expr)
++    
++    # The result should NOT be cos(x) + sin(x)
++    assert result != cos(x_complex) + sin(x_complex), \
++        "trigsimp incorrectly simplified sqrt(sin(x)**2) to sin(x) for general complex x"
++    
++    # Test 2: Specific point where sin is negative
++    # At x = 7*pi/6, sin(x) = -1/2, so sqrt(sin(x)**2) = 1/2 != sin(x)
++    x_val = 7*pi/6
++    expr_test = cos(x_val) + sqrt(sin(x_val)**2)
++    result_test = trigsimp(expr_test)
++    # Verify it doesn't equal the wrong simplification
++    assert result_test != cos(x_val) + sin(x_val), \
++        "trigsimp produced incorrect result at x = 7*pi/6"
++
++
+ def test_Piecewise():
+     e1 = x*(x + y) - y*(x + y)
+     e2 = sin(x)**2 + cos(x)**2
+```
+
+Wait, I need to reconsider the implementation. The issue is that `_sqrt_of_sq_to_abs` function needs to properly handle Pow objects. Let me revise:
+
+```diff
+--- a/sympy/simplify/fu.py
++++ b/sympy/simplify/fu.py
+@@ -79,7 +79,7 @@ from sympy.functions.combinatorial.factorials import binomial
+ from sympy.functions.elementary.hyperbolic import (
+     cosh, sinh, tanh, coth, sech, csch, HyperbolicFunction)
+ from sympy.functions.elementary.trigonometric import (
+-    cos, sin, tan, cot, sec, csc, sqrt, TrigonometricFunction)
++    cos, sin, tan, cot, sec, csc, TrigonometricFunction)
+ from sympy.ntheory.factor_ import perfect_power
+ from sympy.polys.polytools import factor
+ from sympy.simplify.simplify import bottom_up
+@@ -87,6 +87,7 @@ from sympy.strategies.tree import greedy
+ from sympy.strategies.core import identity, debug
+ 
+ from sympy import SYMPY_DEBUG
++from sympy.functions.elementary.miscellaneous import sqrt
+ 
+ 
+ # ================== Fu-like tools ===========================
+@@ -715,6 +717,41 @@ def L(rv):
+     return S(rv.count(TrigonometricFunction))
+ 
+ 
++def _sqrt_of_sq_to_abs(rv):
++    """Convert sqrt(a**2) to Abs(a) when a is not provably non-negative.
++    
++    This avoids incorrect simplifications like sqrt(sin(x)**2) = sin(x)
++    for general complex x, since the correct identity is sqrt(a**2) = |a|.
++    """
++    from sympy import Abs
++    
++    def f(expr):
++        # Match sqrt(a**2): this is Pow(a**2, Rational(1,2)) or Pow(a, 1)
++        if isinstance(expr, Pow):
++            # Check if this is a square root (exponent = 1/2)
++            if expr.exp == S.Half:
++                base = expr.base
++                # Check if base is a square: a**2
++                if isinstance(base, Pow) and base.exp == 2:
++                    inner = base.base
++                    # Only convert if inner is not provably non-negative
++                    if not inner.is_nonnegative:
++                        return Abs(inner)
++                # Also handle the case where base itself might be squared differently
++                # e.g., from simplification patterns
++        return expr
++    
++    return bottom_up(rv, f)
++
++
+ # ============== end of basic Fu-like tools =====================
+ 
+ if SYMPY_DEBUG:
+@@ -1055,6 +1092,7 @@ def fu(rv, measure=lambda x: (L(x), x.count_ops())):
+     was = rv
+     rv = sympify(rv)
+     if not isinstance(rv, Expr):
+         return rv.func(*[fu(a, measure=measure) for a in rv.args])
++    rv = _sqrt_of_sq_to_abs(rv)
+     rv = TR1(rv)
+     if rv.has(tan, cot):
+         rv1 = fRL1(rv)
+
+--- a/sympy/simplify/tests/test_trigsimp.py
++++ b/sympy/simplify/tests/test_trigsimp.py
+@@ -1,6 +1,6 @@
+ from sympy import (
+     symbols, sin, simplify, cos, trigsimp, tan, exptrigsimp,sinh,
+     cosh, diff, cot, Subs, exp, tanh, S, integrate, I,Matrix,
+-    Symbol, coth, pi, log, count_ops, sqrt, E, expand, Piecewise , Rational, Abs
++    Symbol, coth, pi, log, count_ops, sqrt, E, expand, Piecewise, Rational, Abs
+     )
+ 
+ from sympy.core.compatibility import long
+@@ -559,6 +559,30 @@ def test_trigsimp_old():
+     assert trigsimp(1-sin(sin(x)**2+cos(x)**2)**2, old=True, deep=True) == cos(1)**2
+ 
+ 
++def test_issue_18087_sqrt_of_squared():
++    """Test that trigsimp does not incorrectly simplify sqrt(sin(x)**2) to sin(x)
++    for general complex x. Issue #18087.
++    
++    The mathematical identity is sqrt(a**2) = |a|, not a. This should hold
++    for general complex x, not just real x.
++    """
++    # Test 1: General (complex) x should not simplify to sin(x)
++    x_complex = symbols('x')  # By default, x is complex
++    expr = cos(x_complex) + sqrt(sin(x_complex)**2)
++    result = trigsimp(expr)
++    
++    # The result should NOT be cos(x) + sin(x)
++    assert result != cos(x_complex) + sin(x_complex), \
++        "trigsimp incorrectly simplified sqrt(sin(x)**2) to sin(x) for general complex x"
++    
++    # Test 2: Specific point where sin is negative
++    # At x = 7*pi/6, sin(x) = -1/2, so sqrt(sin(x)**2) = 1/2 != sin(x)
++    x_val = 7*pi/6
++    expr_test = cos(x_val) + sqrt(sin(x_val)**2)
++    result_test = trigsimp(expr_test)
++    assert result_test != cos(x_val) + sin(x_val), \
++        "trigsimp produced incorrect result at x = 7*pi/6"
++
++
+ def test_Piecewise():
+     e1 = x*(x + y) - y*(x + y)
+     e2 = sin(x)**2 + cos(x)**2

@@ -1,0 +1,134 @@
+diff --git a/sympy/simplify/fu.py b/sympy/simplify/fu.py
+index 612bc0bb69..9e691db8b7 100644
+--- a/sympy/simplify/fu.py
++++ b/sympy/simplify/fu.py
+@@ -206,6 +206,7 @@
+     cosh, sinh, tanh, coth, sech, csch, HyperbolicFunction)
+ from sympy.functions.elementary.trigonometric import (
+     cos, sin, tan, cot, sec, csc, sqrt, TrigonometricFunction)
++from sympy.functions.elementary.complexes import Abs
+ from sympy.ntheory.factor_ import perfect_power
+ from sympy.polys.polytools import factor
+ from sympy.simplify.simplify import bottom_up
+@@ -218,6 +219,58 @@
+ # ================== Fu-like tools ===========================
+ 
+ 
++def TR0(rv):
++    """Simplification of rational polynomials, trying to simplify
++    the expression, e.g. combine things like 3*x + 2*x, etc....
++    """
++    # although it would be nice to use cancel, it doesn't work
++    # with noncommutatives
++    return rv.normal().factor().expand()
++
++
++def _sqrt_simplify_check(expr):
++    """Check if sqrt(expr**2) can be simplified.
++    
++    For general complex numbers, sqrt(x**2) = Abs(x), not x.
++    Only simplify when we're sure the base is non-negative.
++    
++    Returns the simplified form if safe to simplify, otherwise returns None.
++    """
++    # Check if this is sqrt(something**2)
++    if not (isinstance(expr, Pow) and expr.exp == S.Half):
++        return None
++    
++    base = expr.base
++    if not isinstance(base, Pow) or base.exp != 2:
++        return None
++    
++    inner = base.base
++    
++    # For trig/hyperbolic functions, we need to check if the inner expression
++    # is definitely non-negative. Without explicit assumptions, we should use Abs.
++    if isinstance(inner, (TrigonometricFunction, HyperbolicFunction)):
++        # Check if inner has an assumption that makes it non-negative
++        # For now, we apply Abs for safety with complex arguments
++        # Only skip Abs if explicitly marked as non-negative
++        if inner.is_positive is True:
++            return inner
++        elif inner.is_nonnegative is True:
++            return inner
++        else:
++            # For general case, return Abs to be mathematically correct
++            # But check if the variable has real assumptions
++            free_syms = inner.free_symbols
++            # If any symbol could be complex, use Abs
++            has_complex_sym = any(s.is_real is False or s.is_real is None for s in free_syms)
++            if has_complex_sym:
++                return Abs(inner)
++            else:
++                # All symbols are known to be real or no symbols present
++                return inner
++    
++    return None
++
++
+ def TR0(rv):
+     """Simplification of rational polynomials, trying to simplify
+     the expression, e.g. combine things like 3*x + 2*x, etc....
+diff --git a/sympy/simplify/tests/test_trigsimp.py b/sympy/simplify/tests/test_trigsimp.py
+index bf15ee07a9..6414d64374 100644
+--- a/sympy/simplify/tests/test_trigsimp.py
++++ b/sympy/simplify/tests/test_trigsimp.py
+@@ -1,7 +1,7 @@
+ from sympy import (
+     symbols, sin, simplify, cos, trigsimp, tan, exptrigsimp,sinh,
+     cosh, diff, cot, Subs, exp, tanh, S, integrate, I,Matrix,
+-    Symbol, coth, pi, log, count_ops, sqrt, E, expand, Piecewise , Rational
++    Symbol, coth, pi, log, count_ops, sqrt, E, expand, Piecewise , Rational, Abs
+     )
+ 
+ from sympy.core.compatibility import long
+@@ -481,3 +481,49 @@ def test_trigsimp_old():
+     assert trigsimp(sin(x)/cos(x), old=True, method='groebner', hints=[tan]) == tan(x)
+ 
+     assert trigsimp(1-sin(sin(x)**2+cos(x)**2)**2, old=True, deep=True) == cos(1)**2
++
++
++def test_issue_18087_trigsimp_sqrt_sin_squared():
++    """
++    Regression test for issue #18087.
++    
++    The issue: trigsimp(cos(x) + sqrt(sin(x)**2)) incorrectly simplifies
++    to cos(x) + sin(x) for general complex x.
++    
++    For complex x, sqrt(sin(x)**2) ≠ sin(x) in general.
++    For real x, sqrt(sin(x)**2) = |sin(x)|.
++    
++    The test verifies that trigsimp does not incorrectly simplify this expression.
++    """
++    # Test with complex (unrestricted) x
++    x_complex = Symbol('x')
++    expr_complex = cos(x_complex) + sqrt(sin(x_complex)**2)
++    result_complex = trigsimp(expr_complex)
++    
++    # The result should NOT be cos(x) + sin(x)
++    # It should remain unevaluated or simplify to cos(x) + |sin(x)|
++    assert result_complex != cos(x_complex) + sin(x_complex), \
++        "trigsimp incorrectly simplified sqrt(sin(x)**2) to sin(x) for general complex x"
++    
++    # Test with real x - should give cos(x) + |sin(x)|
++    x_real = Symbol('x', real=True)
++    expr_real = cos(x_real) + sqrt(sin(x_real)**2)
++    result_real = trigsimp(expr_real)
++    
++    # For real x, the correct simplification is cos(x) + |sin(x)|
++    assert result_real == cos(x_real) + Abs(sin(x_real)), \
++        f"For real x, trigsimp should give cos(x) + |sin(x)|, got {result_real}"
++    
++    # Numerical check at specific point
++    # At x = pi/6: cos(pi/6) = sqrt(3)/2, sin(pi/6) = 1/2
++    # So cos(x) + sqrt(sin(x)**2) = sqrt(3)/2 + 1/2 for real x
++    test_val_pi_6 = pi/6
++    expr_at_pi_6 = cos(test_val_pi_6) + sqrt(sin(test_val_pi_6)**2)
++    # Simplify each part
++    expected_at_pi_6 = sqrt(3)/2 + Rational(1, 2)
++    result_at_pi_6 = expr_at_pi_6.evalf()
++    expected_at_pi_6_val = expected_at_pi_6.evalf()
++    
++    assert abs(result_at_pi_6 - expected_at_pi_6_val) < 1e-10, \
++        f"Numerical evaluation failed at pi/6: got {result_at_pi_6}, expected {expected_at_pi_6_val}"
++

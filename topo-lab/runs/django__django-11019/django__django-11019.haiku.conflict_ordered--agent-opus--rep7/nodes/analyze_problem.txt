@@ -1,0 +1,65 @@
+## Root Cause Analysis: Media Merging Order Conflicts
+
+### Summary
+
+The `MediaOrderConflictWarning` is incorrectly raised when merging 3+ media objects because the merging algorithm uses a **lossy, pairwise, sequential two-way merge** (`merge(list_1, list_2)`) that manufactures spurious ordering constraints from lists whose elements have no actual dependency relationship.
+
+### The Mechanism of Failure
+
+**1. Deferred, concatenated storage**
+
+`Media.__add__` concatenates the raw lists without merging:
+
+```python
+combined._js_lists = self._js_lists + other._js_lists
+```
+
+The actual merge happens lazily in the `_js`/`_css` properties via a left-fold:
+
+```python
+js = self._js_lists[0]
+for obj in filter(None, self._js_lists[1:]):
+    js = self.merge(js, obj)
+```
+
+This produces `merge(merge(list0, list1), list2)...`.
+
+**2. The invented-constraint problem in `merge`**
+
+`merge(list_1, list_2)` returns a single flattened, totally-ordered list. The crucial flaw: **the output list no longer distinguishes between "these two elements were adjacent because of a real dependency within a source list" and "these two elements ended up adjacent as an artifact of the merge."**
+
+Walking through the issue's example:
+- `ColorPicker` JS: `['color-picker.js']`
+- `SimpleTextWidget` JS: `['text-editor.js']`
+- `FancyTextWidget` JS: `['text-editor.js', 'text-editor-extras.js', 'color-picker.js']`
+
+Step 1: `merge(['color-picker.js'], ['text-editor.js'])` → `['color-picker.js', 'text-editor.js']`
+
+Here, two files from two *independent* widgets — files with **no real ordering relationship** — are forced into a definite order. The merge output cannot record "this order is arbitrary." The next fold step treats this arbitrary adjacency as a binding constraint.
+
+Step 2: merging the above with `['text-editor.js', 'text-editor-extras.js', 'color-picker.js']` finds that `color-picker.js` must come after `text-editor.js` (a real constraint from Fancy), which contradicts the *invented* constraint from step 1 (`color-picker.js` before `text-editor.js`). The `index > last_insert_index` check fires, producing the warning.
+
+**3. Why the warning message is also misleading**
+
+The warning reports `text-editor-extras.js` / `text-editor.js` rather than the actually-conflicting `color-picker.js`/`text-editor.js`, because by the time the conflict is detected, the invented constraints have propagated and shifted which indices are compared. The reported pair is an artifact of the fold's intermediate state, not the true source of conflict.
+
+### The Fundamental Limitation
+
+Only the **adjacency/ordering *within a single original list*** encodes a genuine constraint. The pairwise two-way `merge`:
+
+1. Reduces N lists via repeated 2-way merges.
+2. Each 2-way merge collapses its inputs into a **total order**, losing the information about which orderings were real vs. incidental.
+3. Subsequent merges then enforce those incidental orderings as if they were real, yielding false conflicts.
+
+The result is worse than naïve concatenation: the pre-order-checking Django 1.11 behavior produced a usable (if unverified) order, whereas this approach both warns spuriously *and* can produce a worse final ordering, because the output depends on the (essentially arbitrary) order in which widgets' media happen to be combined.
+
+### Direction Toward a Correct Solution
+
+The merge must be reframed as a **topological sort / dependency-graph** problem:
+
+- Treat each original media list as a source of **pairwise "must come before" constraints** between *consecutive* elements only (the real constraints).
+- Aggregate all such constraints across all lists into a single dependency graph.
+- Compute one consistent global ordering via topological sort.
+- Only emit a `MediaOrderConflictWarning` when there is a genuine **cycle** among the real constraints (i.e., list A requires X before Y and list B requires Y before X).
+
+This eliminates the manufacturing of constraints from incidental adjacencies and makes the result order-independent with respect to how `Media` objects are combined. The `__add__` method's deferred-concatenation approach is actually well-suited to this: because it accumulates all the original lists intact (rather than eagerly merging), the complete set of real constraints is still available at the time `_js`/`_css` is computed — the fix is to replace the lossy fold in those properties with a graph-based merge over all the accumulated lists.

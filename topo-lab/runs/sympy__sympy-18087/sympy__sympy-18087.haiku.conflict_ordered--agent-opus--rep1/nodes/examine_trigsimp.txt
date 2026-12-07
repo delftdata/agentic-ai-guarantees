@@ -1,0 +1,37 @@
+The incorrect simplification comes from the `_match_div_rewrite` / `_replace_mul_fpowxgpow` machinery in the "matching" method path (the default). Let me trace through it.
+
+## Analysis
+
+The expression `cos(x) + sqrt(sin(x)**2)` is `cos(x) + (sin(x)**2)**(1/2)`, i.e. a term with `sin(x)` raised to a non-integer power (1/2).
+
+The culprit is the `fu` module's `TR` transformations, specifically **TR5** (`sin-pow -> cos_pow`) and related power-handling transforms invoked by `_futrig`, which rewrite `sin(x)**2` using the identity `sin(x)**2 = 1 - cos(x)**2`, and the subsequent `TR6`/factoring steps that can turn `(sin(x)**2)**(1/2)` into `sin(x)`.
+
+More precisely, within this file, the relevant mechanism is in `_replace_mul_fpowxgpow` (used by `_match_div_rewrite`). Look at its guard condition:
+
+```python
+for x in expr.args:
+    if x.is_Pow or x.func in (f, g):
+        b, e = x.as_base_exp()
+        if b.is_positive or e.is_integer:
+            ...
+```
+
+The intent of the `b.is_positive or e.is_integer` check is exactly to avoid pulling roots out of squares for general complex arguments (since `sqrt(z**2) != z` in general). This is a correct guard here.
+
+The actual bug lies in the identity-matching patterns in `_trigpats`, specifically:
+
+```python
+matchers_identity = (
+    (a*sin(b)**2, a - a*cos(b)**2),
+    ...
+```
+
+and the `artifacts` rewrites, combined with how `fu`'s transforms treat `(sin(x)**2)**Rational(1,2)`. When `sqrt(sin(x)**2)` reaches `TR5`/`TR6` in `_futrig`, the power simplification treats `sqrt(sin(x)**2)` as `sin(x)` without requiring that `sin(x)` be nonnegative/real.
+
+The key observation: when `x` is declared real, SymPy's own `sqrt(sin(x)**2)` handling knows `sin(x)` is real and uses `Abs(sin(x))`, so trigsimp behaves correctly. For a general (complex) symbol, the fu-transform incorrectly drops the square root, equating `sqrt(sin(x)**2)` with `sin(x)`.
+
+## Root cause and fix location
+
+The faulty simplification `sqrt(sin(x)**2) -> sin(x)` happens inside the `fu` module transformations (`TR5`, `TR6`, and the power-expansion lambdas) called from `_futrig` in this file, or in the identity/artifact matchers in `__trigsimp`. The real fix belongs in `sympy/functions/elementary/trigonometric.py` / the power/`fu` logic, where `(sin(x)**2)**(1/2)` must only simplify to `sin(x)` when `sin(x)` is known nonnegative (e.g. `x` real giving `Abs(sin(x))`), not for general complex `x`.
+
+In summary, the offending transformation is the power-simplification path in `_futrig` (`TR5`/`TR6` and the `expand_mul`/`factor` steps), which rewrites `(sin(x)**2)**(1/2)` to `sin(x)` without the required positivity/real assumption on `sin(x)`.

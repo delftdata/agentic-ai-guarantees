@@ -1,0 +1,65 @@
+# Analysis of Media Merging Behavior
+
+## The Core Problem
+
+The current `Media.merge` method only works on two lists at a time, and merges them pairwise in sequence. When combining 3+ media objects, this pairwise approach creates artificial ordering constraints that don't actually exist in any single source, leading to spurious `MediaOrderConflictWarning`s.
+
+## Current Behavior (from the tests)
+
+Looking at `test_merge`, the current `merge` operates on exactly two lists:
+
+```python
+(([1, 2], [3, 4]), [1, 2, 3, 4]),
+(([1, 2], [2, 3]), [1, 2, 3]),
+(([2, 3], [1, 2]), [1, 2, 3]),
+(([1, 3], [2, 3]), [1, 2, 3]),
+(([1, 2], [1, 3]), [1, 2, 3]),
+(([1, 2], [3, 2]), [1, 3, 2]),
+```
+
+The `test_merge_warning` confirms that when two lists impose contradictory orderings (`[1, 2]` and `[2, 1]`), a `RuntimeWarning` is raised with message `'Detected duplicate Media files in an opposite order:\n1\n2'`.
+
+## Expected New Behavior (from the key tests)
+
+### `test_merge_js_three_way`
+
+This test demonstrates the desired fix:
+- `widget1 = Media(js=['custom_widget.js'])`
+- `widget2 = Media(js=['jquery.js', 'uses_jquery.js'])`
+- `form_media = widget1 + widget2` → `['custom_widget.js', 'jquery.js', 'uses_jquery.js']`
+
+Crucially, the comment notes the relative ordering of `custom_widget.js` and `jquery.js` was established *"without a real need to"*. The fix must track that this constraint is not a genuine dependency.
+
+- `inline_media = Media(js=['jquery.js', 'also_jquery.js']) + Media(js=['custom_widget.js'])`
+- `merged = form_media + inline_media` → `['custom_widget.js', 'jquery.js', 'uses_jquery.js', 'also_jquery.js']`
+
+Here `custom_widget.js` appears *after* `jquery.js` in `inline_media`, which under the old pairwise approach would conflict with `form_media`'s ordering and trigger a warning. The new behavior produces a clean merge **with no warning**, because neither source genuinely required that ordering.
+
+### `test_merge_css_three_way`
+
+- `form1 = widget1 + widget2` → `{'screen': ['a.css', 'b.css']}`
+- `form2 = widget2 + widget1` → `{'screen': ['b.css', 'a.css']}`
+- `merged = widget3 + form1 + form2` → `{'screen': ['a.css', 'b.css'], 'all': ['c.css']}`
+
+Even though `form1` and `form2` have `a.css`/`b.css` in opposite orders, merging all three succeeds **without warning** because the relative ordering of `a.css` and `b.css` "was never specified" in any single widget.
+
+## Implication for the Implementation
+
+The fix requires rethinking how media lists are combined:
+
+1. **Defer merging**: Rather than eagerly merging two lists at every `+` operation (which "bakes in" artificial constraints), the implementation should accumulate the list of all source media lists and perform a single merge over all of them. This is why `Media.merge` likely needs to accept a variable number of lists (`*lists`) rather than exactly two.
+
+2. **Preserve genuine constraints only**: A merge over multiple lists should only treat an ordering as a conflict if two *individual* source lists genuinely disagree about the relative order of two files that each contain both. Orderings that are merely byproducts of previous pairwise merges should not be treated as hard constraints.
+
+3. **Backward compatibility of the warning**: `test_merge_warning` must still pass — a genuine opposite-order conflict (`[1, 2]` vs `[2, 1]`) should still produce the `RuntimeWarning` and still resolve to `[1, 2]` (keeping the order of the first list).
+
+4. **`test_merge` with two lists must still work** with the same expected results, so the two-argument merge semantics are preserved as a special case of the general multi-list merge.
+
+## Where the Change Lives
+
+The `Media` class is in `django/forms/widgets.py`. The relevant pieces to modify:
+- `Media._js` / `Media._css` properties (currently built up by repeatedly calling `merge` as media are combined).
+- `Media.__add__` — currently combines two Media objects by merging their lists; should instead concatenate the lists of source media and defer merging.
+- `Media.merge` — should be generalized to merge an arbitrary number of lists in a single topological-sort-style pass, only warning on genuine conflicts.
+
+The tests `test_merge_js_three_way` and `test_merge_css_three_way` are the new acceptance criteria, while all the existing output-string tests (`test_combine_media`, `test_multi_widget`, `test_form_media`, etc.) and `test_merge`/`test_merge_warning` must continue to pass unchanged.

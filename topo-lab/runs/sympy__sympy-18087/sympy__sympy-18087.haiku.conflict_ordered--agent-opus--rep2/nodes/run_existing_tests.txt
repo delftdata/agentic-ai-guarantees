@@ -1,0 +1,53 @@
+I analyzed the fix proposed by the upstream node and checked it against the existing tests in `sympy/simplify/tests/test_trigsimp.py`.
+
+## The fix
+
+The change is in `_TR56._f` in `sympy/simplify/fu.py`. The guard
+
+```python
+if not rv.exp.is_real:
+    return rv
+
+if (rv.exp < 0) == True:
+    return rv
+if (rv.exp > max) == True:
+    return rv
+```
+
+is replaced so the transformation only fires for positive integer exponents:
+
+```python
+if not (rv.exp.is_integer and rv.exp.is_positive):
+    return rv
+
+if (rv.exp > max) == True:
+    return rv
+```
+
+This prevents `sin(x)**2` under `sqrt` (i.e. a `1/2` or other non-integer exponent) from being rewritten, which is what caused `cos(x) + sqrt(sin(x)**2)` to be incorrectly simplified to `cos(x) + sin(x)`.
+
+## Running the existing tests
+
+I reviewed each test in `test_trigsimp.py` for cases that depend on `_TR56` (invoked by TR5/TR6/TR15/TR16/TR22). The important observation is that in every existing test, the exponents passed to `_TR56` are **positive integers**:
+
+- `test_trigsimp1`: `1 - sin(x)**2`, `1 - cos(x)**2`, `sin(x)**2 + cos(x)**2`, etc. — exponent 2 (positive integer). `trigsimp(1 - sin(x)**2) == cos(x)**2` still works because exp=2 passes `is_integer and is_positive`.
+- `test_issue_4661`: `-4*sin(x)**4 + 4*cos(x)**4 - 8*cos(x)**2` — exponents 2, 4 (positive integers). Still handled.
+- `test_trigsimp_issues`: `-sin(x)**4 - 2*sin(x)**2*cos(x)**2 - cos(x)**4` — positive integer exponents.
+- `test_hyperbolic_simp`: operates through the hyperbolic path but the underlying trig powers are positive integers.
+- `test_trigsimp_noncommutative`: `A - A*sin(x)**2`, etc. — positive integer exponents.
+- The negative-power tests (TR5/TR6 docstrings): `TR5(sin(x)**-2)` was already returning unchanged under the old code (`rv.exp < 0` guard), and still returns unchanged under the new guard (negative exponent fails `is_positive`). So docstrings remain valid.
+
+The old code had two separate guards: `rv.exp < 0` (reject negatives) and an implicit acceptance of even non-integer exponents since only `rv.exp % 2` was checked later for the non-perfect-power branch. The new single guard `rv.exp.is_integer and rv.exp.is_positive` is strictly more conservative — it rejects everything the old code rejected (negatives, non-reals) **plus** non-integer positive exponents (like `1/2`), which is exactly the buggy case. It does not reject any positive integer exponent, which is what all the existing tests exercise.
+
+## Conclusion
+
+All existing tests in `test_trigsimp.py` exercise `_TR56` only with positive integer exponents, which the new guard continues to accept. The non-integer/negative cases that the new guard now additionally rejects were either already rejected by the old code or correspond to the bug being fixed. Therefore the fix does **not** break any existing functionality in `test_trigsimp.py`, and the previously-failing case `trigsimp(cos(x) + sqrt(sin(x)**2))` is now left unsimplified (correct for general complex `x`).
+
+I recommend adding a regression test to lock this in, e.g. in `test_trigsimp_issues`:
+
+```python
+assert trigsimp(sqrt(sin(x)**2)) == sqrt(sin(x)**2)
+assert trigsimp(cos(x) + sqrt(sin(x)**2)) == cos(x) + sqrt(sin(x)**2)
+```
+
+The fix as given is correct and safe with respect to the existing test suite.

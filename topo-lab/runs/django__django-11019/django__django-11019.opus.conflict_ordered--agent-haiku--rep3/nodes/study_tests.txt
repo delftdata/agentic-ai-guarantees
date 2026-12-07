@@ -1,0 +1,224 @@
+# Analysis of Media Test Cases and Expected Changes
+
+## (A) TESTS THAT MUST STILL PASS UNCHANGED
+
+1. **test_construction** - Basic Media object construction and string representation
+   - No merge/ordering involved; constructs explicit Media objects
+
+2. **test_media_dsl** - DSL class-based media definitions
+   - Tests individual widget media, not merging multiple widgets
+
+3. **test_media_property** - Property-based media definitions
+   - Tests single widget property definitions, not merging
+
+4. **test_media_property_parent_references** - Parent media references
+   - Tests inheritance chains, not multi-widget merging
+
+5. **test_media_inheritance** - Media inheritance patterns
+   - Tests class inheritance, not combining independent widgets
+
+6. **test_media_inheritance_from_property** - Property and class inheritance
+   - Tests inheritance chains, not combining unrelated widgets
+
+7. **test_media_inheritance_extends** - Explicit extend=True behavior
+   - Tests explicit inheritance with extend flag
+
+8. **test_media_inheritance_single_type** - Selective type inheritance
+   - Tests extend as tuple for selective inheritance
+
+9. **test_multi_media** - Multi-output media types (screen, print, etc.)
+   - Tests CSS media types, not JS merging order
+
+10. **test_multi_widget** - MultiWidget media aggregation
+    - Tests combining related widgets; expected output is deterministic
+
+11. **test_form_media** - Form media processing
+    - Tests form field media aggregation; uses MyWidget1, MyWidget2, MyWidget3
+    - Expected output is deterministic based on field order
+
+12. **test_html_safe** - Media HTML safety check
+    - No merge operations involved
+
+---
+
+## (B) TESTS WHOSE EXPECTED VALUES MAY NEED UPDATING
+
+### test_merge
+```python
+def test_merge(self):
+    test_values = (
+        (([1, 2], [3, 4]), [1, 2, 3, 4]),
+        (([1, 2], [2, 3]), [1, 2, 3]),
+        (([2, 3], [1, 2]), [1, 2, 3]),
+        (([1, 3], [2, 3]), [1, 2, 3]),
+        (([1, 2], [1, 3]), [1, 2, 3]),
+        (([1, 2], [3, 2]), [1, 3, 2]),
+    )
+```
+
+**Status**: May need updating if topological sort produces different outputs for some test cases. The case `(([1, 2], [3, 2]), [1, 3, 2])` is particularly interesting—it expects `[1, 3, 2]` which suggests a constraint that `2` depends on something before it. Current merge algorithm handles this, but topological sort may validate differently.
+
+### test_merge_warning
+```python
+def test_merge_warning(self):
+    msg = 'Detected duplicate Media files in an opposite order:\n1\n2'
+    with self.assertWarnsMessage(RuntimeWarning, msg):
+        self.assertEqual(Media.merge([1, 2], [2, 1]), [1, 2])
+```
+
+**Status**: LIKELY NEEDS UPDATING. This test validates the **warning** behavior. With topological sort, this merge might:
+- Succeed without a warning (if sort resolves the conflict gracefully)
+- Produce a different expected output (if sort chooses a valid ordering)
+- Produce a different warning message (if warning is based on detected dependencies)
+
+The core issue from the bug report: false positive warnings will likely be eliminated, so this test's warning expectation is questionable.
+
+### test_merge_js_three_way
+```python
+def test_merge_js_three_way(self):
+    """
+    The relative order of scripts is preserved in a three-way merge.
+    """
+    widget1 = Media(js=['custom_widget.js'])
+    widget2 = Media(js=['jquery.js', 'uses_jquery.js'])
+    form_media = widget1 + widget2
+    self.assertEqual(form_media._js, ['custom_widget.js', 'jquery.js', 'uses_jquery.js'])
+    
+    inline_media = Media(js=['jquery.js', 'also_jquery.js']) + Media(js=['custom_widget.js'])
+    merged = form_media + inline_media
+    self.assertEqual(merged._js, ['custom_widget.js', 'jquery.js', 'uses_jquery.js', 'also_jquery.js'])
+```
+
+**Status**: LIKELY NEEDS UPDATING. Expected orderings may change with topological sort:
+- First merge: `custom_widget.js` + `jquery.js, uses_jquery.js` → expects `['custom_widget.js', 'jquery.js', 'uses_jquery.js']`
+- Second merge: adds `jquery.js, also_jquery.js` + `custom_widget.js` → expects `['custom_widget.js', 'jquery.js', 'uses_jquery.js', 'also_jquery.js']`
+
+Topological sort may rearrange these if no actual dependencies exist between `custom_widget.js` and `jquery.js`.
+
+### test_merge_css_three_way
+```python
+def test_merge_css_three_way(self):
+    widget1 = Media(css={'screen': ['a.css']})
+    widget2 = Media(css={'screen': ['b.css']})
+    widget3 = Media(css={'all': ['c.css']})
+    form1 = widget1 + widget2
+    form2 = widget2 + widget1
+    self.assertEqual(form1._css, {'screen': ['a.css', 'b.css']})
+    self.assertEqual(form2._css, {'screen': ['b.css', 'a.css']})
+    
+    merged = widget3 + form1 + form2
+    self.assertEqual(merged._css, {'screen': ['a.css', 'b.css'], 'all': ['c.css']})
+```
+
+**Status**: LIKELY NEEDS UPDATING. This test explicitly validates that:
+- `form1` has `['a.css', 'b.css']`
+- `form2` has `['b.css', 'a.css']` (reverse order)
+- When merged together, the result normalizes to `['a.css', 'b.css']`
+
+With topological sort and proper dependency tracking, this normalization behavior may change. The test validates that "relative ordering is never specified" and thus can be normalized; topological sort should preserve this property but may produce different intermediate states.
+
+---
+
+## (C) NEW TEST SCENARIO FROM BUG REPORT
+
+**Test case needed**: Three independent widgets with one having a dependency chain
+
+```python
+def test_merge_js_three_way_no_conflict_warning(self):
+    """
+    Merging 3+ media objects where one defines dependencies should not
+    throw unnecessary MediaOrderConflictWarnings.
+    
+    Reproduces issue from #11019: ColorPicker, SimpleTextWidget, and
+    FancyTextWidget should merge without warning, with text-editor.js
+    before text-editor-extras.js (dependency order).
+    """
+    class ColorPicker(TextInput):
+        class Media:
+            js = ['color-picker.js']
+    
+    class SimpleTextWidget(TextInput):
+        class Media:
+            js = ['text-editor.js']
+    
+    class FancyTextWidget(TextInput):
+        class Media:
+            js = ['text-editor.js', 'text-editor-extras.js', 'color-picker.js']
+    
+    # Merge in this specific order (as would happen in form construction)
+    color_picker_media = ColorPicker().media
+    simple_text_media = SimpleTextWidget().media
+    fancy_text_media = FancyTextWidget().media
+    
+    # This should NOT raise MediaOrderConflictWarning
+    merged = color_picker_media + simple_text_media + fancy_text_media
+    
+    # Expected order: text-editor.js must come before text-editor-extras.js
+    # (because that's the order in FancyTextWidget), color-picker.js can be
+    # anywhere but logically at the end
+    self.assertEqual(
+        merged._js,
+        ['text-editor.js', 'text-editor-extras.js', 'color-picker.js']
+    )
+```
+
+**Key expectations**:
+1. **No warning raised** during merge (this is the bug fix)
+2. **Correct output order**: `text-editor.js`, `text-editor-extras.js`, `color-picker.js`
+3. Respects the dependency constraint from FancyTextWidget that text-editor-extras.js depends on text-editor.js
+4. Does not produce the incorrect output from bug report: `['text-editor-extras.js', 'color-picker.js', 'text-editor.js']`
+
+---
+
+## HELPER PATTERNS FOR WARNING ASSERTIONS
+
+The existing test uses:
+```python
+def test_merge_warning(self):
+    with self.assertWarnsMessage(RuntimeWarning, msg):
+```
+
+**Django's `assertWarnsMessage` helper** from `SimpleTestCase`:
+- Captures warnings matching a specific message pattern
+- Validates both that warning type (RuntimeWarning) and message text occur
+- Used to test expected warning behavior
+
+For the new test, use:
+```python
+with self.assertRaisesRegex(RuntimeWarning, r'Detected duplicate'):
+    # This should NOT happen, so test should NOT use this pattern
+```
+
+Or use `warnings` module assertion:
+```python
+import warnings
+with self.assertWarns(RuntimeWarning):  # Expects warning
+with warnings.catch_warnings(record=True) as w:
+    warnings.simplefilter("always")
+    # perform merge
+    self.assertEqual(len(w), 0)  # No warnings
+```
+
+---
+
+## SUMMARY TABLE
+
+| Test Name | Status | Reason |
+|-----------|--------|--------|
+| test_construction | PASS | No merge operations |
+| test_media_dsl | PASS | Single widget only |
+| test_media_property | PASS | Single widget only |
+| test_media_property_parent_references | PASS | Inheritance only |
+| test_media_inheritance | PASS | Inheritance only |
+| test_media_inheritance_from_property | PASS | Inheritance only |
+| test_media_inheritance_extends | PASS | Inheritance only |
+| test_media_inheritance_single_type | PASS | Inheritance only |
+| test_multi_media | PASS | CSS media types only |
+| test_multi_widget | PASS | Deterministic field order |
+| test_form_media | PASS | Deterministic field order |
+| test_html_safe | PASS | No merge operations |
+| test_merge | REVIEW | Expected outputs may change with topological sort |
+| test_merge_warning | NEEDS UPDATE | False positive warnings should be eliminated |
+| test_merge_js_three_way | REVIEW | Expected orderings may change |
+| test_merge_css_three_way | REVIEW | Normalization behavior may change |
+| *(new)* test_merge_js_three_way_no_conflict_warning | ADD NEW | Validates bug fix for #11019 |

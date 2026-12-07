@@ -1,0 +1,36 @@
+# Analysis of django/contrib/auth/validators.py
+
+## Current State Verification
+
+Examining the provided file content:
+
+### ASCIIUsernameValidator
+- **Current regex pattern**: `r'\A[\w.@+-]+\Z'`
+- **Status**: ✓ CORRECT - Uses `\A` and `\Z` anchors
+
+### UnicodeUsernameValidator
+- **Current regex pattern**: `r'\A[\w.@+-]+\Z'`
+- **Status**: ✓ CORRECT - Uses `\A` and `\Z` anchors
+
+## Analysis Summary
+
+Both validators have been correctly updated from the problematic `^...$` pattern to the proper `\A...\Z` pattern.
+
+### Why This Fix Works
+
+1. **`\A` anchor**: Matches only at the absolute beginning of the string, never after a newline
+2. **`\Z` anchor**: Matches only at the absolute end of the string, never before a newline
+3. **Previous problem with `^` and `$`**: These anchors match at line boundaries (before/after newlines), which allowed usernames like `"user\n"` to pass validation
+
+### Validation Behavior
+
+With the updated regex `\A[\w.@+-]+\Z`:
+- Username with trailing newline `"testuser\n"` → **REJECTED** ✓
+- Username with leading newline `"\ntestuser"` → **REJECTED** ✓
+- Username with embedded newline `"test\nuser"` → **REJECTED** ✓
+- Valid username `"testuser"` → **ACCEPTED** ✓
+- Valid username with allowed chars `"test.user+admin-1"` → **ACCEPTED** ✓
+
+## Conclusion
+
+The fix has been correctly applied. Both `ASCIIUsernameValidator` and `UnicodeUsernameValidator` now properly reject usernames containing newline characters at any position, while still accepting all legitimate characters (letters, numbers, `.`, `@`, `+`, `-`, `_`).

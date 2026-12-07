@@ -1,0 +1,51 @@
+The `Media` class uses a lazy-merging approach combined with a pairwise `merge` method. Here's my understanding of the current logic:
+
+## Storage of Media Lists
+
+When a `Media` object is created, the CSS and JS definitions are stored as single-element lists of lists:
+```python
+self._css_lists = [css]
+self._js_lists = [js]
+```
+
+When two `Media` objects are combined with `__add__`, their lists are simply concatenated (not merged immediately):
+```python
+def __add__(self, other):
+    combined = Media()
+    combined._css_lists = self._css_lists + other._css_lists
+    combined._js_lists = self._js_lists + other._js_lists
+    return combined
+```
+
+This means merging is deferred until the `_css` or `_js` properties are accessed.
+
+## Lazy Merging in Properties
+
+The `_js` property merges the accumulated lists pairwise, left-to-right, using `reduce`-like iteration:
+```python
+js = self._js_lists[0]
+for obj in filter(None, self._js_lists[1:]):
+    js = self.merge(js, obj)
+return js
+```
+
+So for three widgets A + B + C, it computes `merge(merge(A, B), C)`.
+
+## The `merge` Method
+
+The `merge(list_1, list_2)` method keeps list_1's order and inserts list_2's elements, warning on conflicts:
+- It starts with a copy of `list_1` and sets `last_insert_index = len(list_1)`.
+- It walks `list_2` in **reverse**, inserting each not-yet-present element at `last_insert_index`.
+- When an element already exists, if its index is **greater** than `last_insert_index`, it warns about a conflicting order. Then it updates `last_insert_index` to that existing index.
+
+## The Root Cause of the Bug
+
+The problem is that `merge` operates on only two lists at a time and treats **every** element's relative position as a hard ordering constraint, even when that constraint was only an accidental artifact of an earlier pairwise merge.
+
+In the issue's example, merging `ColorPicker` (`['color-picker.js']`) with `SimpleTextWidget` (`['text-editor.js']`) produces `['color-picker.js', 'text-editor.js']`. This now *falsely* asserts that `color-picker.js` must precede `text-editor.js` — but that constraint was never actually required; it was just the incidental concatenation order.
+
+When this intermediate result is later merged with `FancyTextWidget`'s `['text-editor.js', 'text-editor-extras.js', 'color-picker.js']`, the two lists have `color-picker.js` and `text-editor.js` in opposite relative orders, triggering the spurious `MediaOrderConflictWarning`.
+
+## Key Insight for a Fix
+
+The pairwise, two-list `merge` approach loses information: it can't distinguish genuine ordering requirements (text-editor.js before text-editor-extras.js, which appear together in one widget) from accidental ones (order between files that never co-occur in any single widget's definition). A correct solution would collect ordering constraints only from lists where elements genuinely co-occur, and perform a topological sort over all the lists at once rather than reducing them pairwise. This is essentially a graph/topological-sort problem rather than repeated two-list merges.

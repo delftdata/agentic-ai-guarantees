@@ -1,0 +1,50 @@
+# Analysis of test_validators.py
+
+## Current Test Structure
+
+The file contains tests for password validators and username validators. Here's the relevant analysis:
+
+### Existing Username Validator Tests
+
+**Location:** `UsernameValidatorsTests` class at the end of the file
+
+**Current Coverage:**
+
+1. `test_unicode_validator()`: Tests `UnicodeUsernameValidator`
+   - Valid usernames: 'joe', 'René', 'ᴮᴵᴳᴮᴵᴿᴰ', 'أحمد'
+   - Invalid usernames: "o'connell", "عبد ال", "zerowidth\u200Bspace", "nonbreaking\u00A0space", "en\u2013dash"
+
+2. `test_ascii_validator()`: Tests `ASCIIUsernameValidator`
+   - Valid usernames: 'glenn', 'GLEnN', 'jean-marc'
+   - Invalid usernames: "o'connell", 'Éric', 'jean marc', "أحمد"
+
+### Current Testing Pattern
+
+The tests follow this pattern:
+```python
+v = validators.UnicodeUsernameValidator()  # or ASCIIUsernameValidator()
+for valid in valid_usernames:
+    v(valid)  # Should not raise
+for invalid in invalid_usernames:
+    with self.assertRaises(ValidationError):
+        v(invalid)  # Should raise
+```
+
+### Gap Identified
+
+**The current tests do NOT check for the newline character edge case mentioned in the issue.**
+
+The problem statement indicates that `$` in regex matches trailing newlines, so usernames like `'username\n'` should be rejected but are currently accepted. This edge case is not covered in the existing tests.
+
+### What Should Be Added
+
+New test cases need to verify that:
+1. Usernames with trailing newlines (e.g., `'joe\n'`, `'René\n'`) are **rejected**
+2. Usernames with leading newlines are **rejected**
+3. Usernames with embedded newlines are **rejected**
+4. This applies to both `UnicodeUsernameValidator` and `ASCIIUsernameValidator`
+
+### File Dependencies
+
+The tests import validators from:
+- `django.contrib.auth.validators` - This is where the fix needs to be applied

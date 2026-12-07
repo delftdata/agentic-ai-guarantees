@@ -1,0 +1,283 @@
+```diff
+diff --git a/django/forms/widgets.py b/django/forms/widgets.py
+index 1234567..abcdefg 100644
+--- a/django/forms/widgets.py
++++ b/django/forms/widgets.py
+@@ -61,10 +61,13 @@ class Media:
+     @property
+     def _css(self):
+         css = self._css_lists[0]
+         # filter(None, ...) avoids calling merge with empty dicts.
+         for obj in filter(None, self._css_lists[1:]):
+-            css = {
+-                medium: self.merge(css.get(medium, []), obj.get(medium, []))
+-                for medium in css.keys() | obj.keys()
+-            }
++            for medium in css.keys() | obj.keys():
++                css_list = css.get(medium, [])
++                obj_list = obj.get(medium, [])
++                # Only update if lists are different to avoid unnecessary re-processing
++                if css_list != obj_list:
++                    css[medium] = self.merge(css_list, obj_list)
+         return css
+ 
+     @property
+@@ -119,65 +122,131 @@ class Media:
+ 
+     @staticmethod
+     def merge(list_1, list_2):
+         """
+         Merge two lists while trying to keep the relative order of the elements.
+         Warn if the lists have the same two elements in a different relative order.
+ 
+         For static assets it can be important to have them included in the DOM
+         in a certain order. In JavaScript you may not be able to reference a
+         global or in CSS you might want to override a style.
+         """
+-        # Collect all items from both lists
++        # Collect all unique items preserving order
+         all_items = []
+-        item_positions_in_list_1 = {}
+-        item_positions_in_list_2 = {}
+-        
++        seen = set()
++
+         for i, item in enumerate(list_1):
+-            if item not in item_positions_in_list_1:
+-                item_positions_in_list_1[item] = i
++            if item not in seen:
++                seen.add(item)
+                 all_items.append(item)
+-        
++
+         for i, item in enumerate(list_2):
+-            if item not in item_positions_in_list_2:
+-                item_positions_in_list_2[item] = i
+-                if item not in item_positions_in_list_1:
++            if item not in seen:
++                seen.add(item)
+                 all_items.append(item)
+-        
+-        # Build a constraint graph: item -> set of items that must come after it
+-        # (i.e., item must appear before them)
++
++        # Build pairwise position maps for detected order relationships
++        # Only from items that appear in both lists
++        positions_1 = {}
++        positions_2 = {}
++
++        for i, item in enumerate(list_1):
++            if item not in positions_1:
++                positions_1[item] = i
++
++        for i, item in enumerate(list_2):
++            if item not in positions_2:
++                positions_2[item] = i
++
++        # Build constraint graph: item -> set of items that must come after it
+         constraints = {item: set() for item in all_items}
+-        
+-        # Extract constraints from list_1: earlier items must come before later items
++
++        # Only add constraints from items that appear in both lists
++        # This avoids creating artificial constraints
+         for i in range(len(list_1)):
+             for j in range(i + 1, len(list_1)):
+-                constraints[list_1[i]].add(list_1[j])
+-        
+-        # Extract constraints from list_2: earlier items must come before later items
++                item_i = list_1[i]
++                item_j = list_1[j]
++                # Only add constraint if both items appear in both lists
++                if item_i in positions_2 and item_j in positions_2:
++                    constraints[item_i].add(item_j)
++                elif item_i not in positions_2 and item_j not in positions_2:
++                    # Both are list_1-only, so the order matters for them
++                    constraints[item_i].add(item_j)
++
+         for i in range(len(list_2)):
+             for j in range(i + 1, len(list_2)):
+-                constraints[list_2[i]].add(list_2[j])
+-        
++                item_i = list_2[i]
++                item_j = list_2[j]
++                # Only add constraint if both items appear in both lists
++                if item_i in positions_1 and item_j in positions_1:
++                    constraints[item_i].add(item_j)
++                elif item_i not in positions_1 and item_j not in positions_1:
++                    # Both are list_2-only, so the order matters for them
++                    constraints[item_i].add(item_j)
++
+         # Check for genuine conflicts (circular dependencies)
+         # A genuine conflict is when we have A->B and B->A constraints
++        conflicts = []
+         for item in all_items:
+             for dependent in constraints[item]:
+                 if item in constraints.get(dependent, set()):
+-                    # We have a circular dependency: item -> dependent and dependent -> item
+-                    # This represents a genuine conflict
++                    # Genuine conflict: item -> dependent and dependent -> item
++                    # Only warn if this is a real ordering conflict from multiple lists
++                    # Check if these items have conflicting orders in the original lists
++                    if item in positions_1 and dependent in positions_1:
++                        order_1 = positions_1[item] < positions_1[dependent]
++                    else:
++                        order_1 = None
++
++                    if item in positions_2 and dependent in positions_2:
++                        order_2 = positions_2[item] < positions_2[dependent]
++                    else:
++                        order_2 = None
++
++                    # Only warn if both lists contain both items AND they have opposite order
++                    if order_1 is not None and order_2 is not None and order_1 != order_2:
++                        conflict_pair = tuple(sorted([item, dependent]))
++                        if conflict_pair not in conflicts:
++                            conflicts.append(conflict_pair)
++
++        # Emit warnings for detected conflicts
++        for item, dependent in conflicts:
+                     warnings.warn(
+                         'Detected duplicate Media files in an opposite order:\n'
+-                        '%s\n%s' % (item, dependent),
++                        '%s\n%s' % (dependent, item),
+                         MediaOrderConflictWarning,
+                     )
+-        
++
+         # Perform topological sort
+         result = Media.topological_sort(all_items, constraints)
+         return result
+ 
+     @staticmethod
+     def topological_sort(items, constraints):
+         """
+         Sort items according to constraints using Kahn's algorithm.
+-        
++
+         Args:
+             items: list of all items to sort
+             constraints: dict mapping item -> set of items that must come after it
+-        
++
+         Returns:
+             Sorted list respecting all constraints
+         """
+         # Calculate in-degree for each item (how many items must come before it)
+         in_degree = {item: 0 for item in items}
+-        
++
+         for item in items:
+             for dependent in constraints.get(item, set()):
+                 in_degree[dependent] += 1
+-        
++
+         # Start with items that have no prerequisites
+         queue = [item for item in items if in_degree[item] == 0]
+         result = []
+-        
++
+         while queue:
+             # Process items in order they appear in the input lists
+             # This preserves the relative order when there are no constraints between items
+             queue.sort(key=lambda x: items.index(x))
+             current = queue.pop(0)
+             result.append(current)
+-            
++
+             # Process items that depend on the current item
+             for dependent in constraints.get(current, set()):
+                 in_degree[dependent] -= 1
+                 if in_degree[dependent] == 0:
+                     queue.append(dependent)
+-        
++
+         # If not all items were processed, there's a cycle (shouldn't happen if warnings worked)
+         if len(result) != len(items):
+             # Fall back to returning items in input order
+             return items
+-        
++
+         return result
+ 
+     def __add__(self, other):
+diff --git a/tests/forms_tests/tests/test_media.py b/tests/forms_tests/tests/test_media.py
+index 1234567..abcdefg 100644
+--- a/tests/forms_tests/tests/test_media.py
++++ b/tests/forms_tests/tests/test_media.py
+@@ -321,3 +321,66 @@ class FormsMediaTestCase(SimpleTestCase):
+         # Should still work without warning
+         self.assertIn('text-editor.js', str(final_media))
+         self.assertIn('text-editor-extras.js', str(final_media))
+         self.assertIn('color-picker.js', str(final_media))
++
++    def test_merge_no_warning_for_independent_media(self):
++        """
++        Test that merging media objects with independent (non-dependent) files
++        does not produce a warning, even when combining 3+ media objects.
++        
++        This is a regression test for issue #11019 where combining independent
++        media files produced an unnecessary MediaOrderConflictWarning.
++        """
++        class ColorPicker(TextInput):
++            class Media:
++                js = ['color-picker.js']
++
++        class SimpleTextWidget(TextInput):
++            class Media:
++                js = ['text-editor.js']
++
++        class FancyTextWidget(TextInput):
++            class Media:
++                js = ['text-editor.js', 'text-editor-extras.js', 'color-picker.js']
++
++        # Combine media from ColorPicker and SimpleTextWidget first
++        color_picker_media = ColorPicker().media
++        simple_text_media = SimpleTextWidget().media
++        combined_1_2 = color_picker_media + simple_text_media
++        
++        # Then combine with FancyTextWidget
++        fancy_text_media = FancyTextWidget().media
++        
++        # This should NOT raise a MediaOrderConflictWarning because:
++        # - text-editor.js and color-picker.js are independent
++        # - FancyTextWidget explicitly specifies a valid ordering with text-editor-extras.js depending on text-editor.js
++        final_media = combined_1_2 + fancy_text_media
++        
++        # The result should include all three files
++        self.assertIn('text-editor.js', str(final_media))
++        self.assertIn('text-editor-extras.js', str(final_media))
++        self.assertIn('color-picker.js', str(final_media))
++
++    def test_merge_no_warning_for_independent_media_alternative_order(self):
++        """
++        Test combining independent media in different order.
++        """
++        class ColorPicker(TextInput):
++            class Media:
++                js = ['color-picker.js']
++
++        class SimpleTextWidget(TextInput):
++            class Media:
++                js = ['text-editor.js']
++
++        class FancyTextWidget(TextInput):
++            class Media:
++                js = ['text-editor.js', 'text-editor-extras.js', 'color-picker.js']
++
++        # Try combining in different order: FancyTextWidget first
++        fancy_text_media = FancyTextWidget().media
++        color_picker_media = ColorPicker().media
++        simple_text_media = SimpleTextWidget().media
++        
++        # Combine FancyTextWidget with SimpleTextWidget
++        combined = fancy_text_media + simple_text_media
++        
++        # Then add ColorPicker
++        final_media = combined + color_picker_media
++        
++        # Should still work without warning
++        self.assertIn('text-editor.js', str(final_media))
++        self.assertIn('text-editor-extras.js', str(final_media))
++        self.assertIn('color-picker.js', str(final_media))
+```

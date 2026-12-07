@@ -1,0 +1,60 @@
+The test file contains a `UsernameValidatorsTests` class that tests both `UnicodeUsernameValidator` and `ASCIIUsernameValidator`. 
+
+Looking at the current tests:
+- `test_unicode_validator` has lists of `valid_usernames` and `invalid_usernames`, iterates over them using `subTest`, calling the validator and expecting no error for valid ones and a `ValidationError` for invalid ones.
+- `test_ascii_validator` follows the same pattern.
+
+The bug being fixed is that the regex `r'^[\w.@+-]+$'` allows a trailing newline because `$` matches before a trailing newline in Python regex. The fix changes it to `r'\A[\w.@+-]+\Z'`.
+
+To test this properly, the invalid usernames lists should include usernames with trailing newlines, such as `'joe\n'`, `'René\n'`, `'glenn\n'`, `'jean-marc\n'`, etc. These should now be rejected by the fixed validators.
+
+Required changes to the source: In `django/contrib/auth/validators.py`, both `ASCIIUsernameValidator` and `UnicodeUsernameValidator` need their `regex` attribute changed from `r'^[\w.@+-]+$'` to `r'\A[\w.@+-]+\Z'`.
+
+Below is the diff resolving the problem, including updating the tests to cover the trailing newline case.
+
+```diff
+diff --git a/django/contrib/auth/validators.py b/django/contrib/auth/validators.py
+index 0000000..0000000 100644
+--- a/django/contrib/auth/validators.py
++++ b/django/contrib/auth/validators.py
+@@ -7,7 +7,7 @@ from django.utils.translation import gettext_lazy as _
+ 
+ @deconstructible
+ class ASCIIUsernameValidator(validators.RegexValidator):
+-    regex = r'^[\w.@+-]+$'
++    regex = r'\A[\w.@+-]+\Z'
+     message = _(
+         'Enter a valid username. This value may contain only English letters, '
+         'numbers, and @/./+/-/_ characters.'
+@@ -17,7 +17,7 @@ class ASCIIUsernameValidator(validators.RegexValidator):
+ 
+ @deconstructible
+ class UnicodeUsernameValidator(validators.RegexValidator):
+-    regex = r'^[\w.@+-]+$'
++    regex = r'\A[\w.@+-]+\Z'
+     message = _(
+         'Enter a valid username. This value may contain only letters, '
+         'numbers, and @/./+/-/_ characters.'
+diff --git a/tests/auth_tests/test_validators.py b/tests/auth_tests/test_validators.py
+index 0000000..0000000 100644
+--- a/tests/auth_tests/test_validators.py
++++ b/tests/auth_tests/test_validators.py
+@@ -248,7 +248,7 @@ class UsernameValidatorsTests(SimpleTestCase):
+         invalid_usernames = [
+             "o'connell", "عبد ال",
+             "zerowidth\u200Bspace", "nonbreaking\u00A0space",
+-            "en\u2013dash",
++            "en\u2013dash", 'trailingnewline\u000A',
+         ]
+         v = validators.UnicodeUsernameValidator()
+         for valid in valid_usernames:
+@@ -262,7 +262,7 @@ class UsernameValidatorsTests(SimpleTestCase):
+ 
+     def test_ascii_validator(self):
+         valid_usernames = ['glenn', 'GLEnN', 'jean-marc']
+-        invalid_usernames = ["o'connell", 'Éric', 'jean marc', "أحمد"]
++        invalid_usernames = ["o'connell", 'Éric', 'jean marc', "أحمد", 'trailingnewline\n']
+         v = validators.ASCIIUsernameValidator()
+         for valid in valid_usernames:
+             with self.subTest(valid=valid):
+```

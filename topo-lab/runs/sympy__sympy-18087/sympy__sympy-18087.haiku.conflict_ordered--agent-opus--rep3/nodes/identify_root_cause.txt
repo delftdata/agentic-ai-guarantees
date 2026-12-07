@@ -1,0 +1,97 @@
+Based on my examination of the three files, the culprit is `_TR56` in `sympy/simplify/fu.py`, which backs the `TR5`, `TR6`, `TR15`, `TR16`, and `TR22` transformations. These are invoked by `_futrig` (the default `'matching'` method of `trigsimp`).
+
+The bug is in the inner `_f(rv)` function of `_TR56`:
+
+```python
+def _f(rv):
+    if not (rv.is_Pow and rv.base.func == f):
+        return rv
+    if not rv.exp.is_real:
+        return rv
+
+    if (rv.exp < 0) == True:
+        return rv
+    if (rv.exp > max) == True:
+        return rv
+    if rv.exp == 2:
+        return h(g(rv.base.args[0])**2)
+    else:
+        if rv.exp == 4:
+            e = 2
+        elif not pow:
+            if rv.exp % 2:
+                return rv
+            e = rv.exp//2
+        ...
+```
+
+When simplifying `cos(x) + sqrt(sin(x)**2)`, the term `sqrt(sin(x)**2)` is `Pow(sin(x)**2, S.Half)`. In the course of the `_futrig` tree, `TR6`/`TR5` rewrite `sin(x)**2 -> 1 - cos(x)**2` (and the complementary cos rewrite). The guard `if rv.exp % 2` is only designed to reject odd *integer* exponents, but for non-integer rational exponents such as `1/2`, the arithmetic `rv.exp % 2` and `rv.exp // 2` do not correctly protect the rewrite. The effect is that the half-power path ends up effectively treating `sqrt(sin(x)**2)` as `sin(x)`.
+
+The core invalid assumption is `sqrt(z**2) == z`, which only holds when `z >= 0`. For general complex `x`, `sqrt(sin(x)**2) = |sin(x)|` (or more generally depends on the branch), not `sin(x)`. The other Fu transforms (TR7, TR8, etc.) correctly guard themselves with `rv.exp.is_integer or rv.base.is_positive`, but `_TR56` only requires `rv.exp.is_real`, which is insufficient.
+
+`radsimp.py` is not the source — none of its functions rewrite `sqrt(y**2) -> y` for symbolic `y`; it only handles numeric surds and denominator rationalization.
+
+The fix is to add an integer-exponent guard early in `_f` so that non-integer powers (like `1/2` from `sqrt`) are left unchanged, applied to the single place that all affected transforms funnel through (`_TR56`).
+
+```diff
+--- a/sympy/simplify/fu.py
++++ b/sympy/simplify/fu.py
+@@ def _TR56(rv, f, g, h, max, pow):
+     def _f(rv):
+         # I'm not sure if this transformation should target all even powers
+         # or only those expressible as powers of 2. Also, should it only
+         # make the changes in powers that appear in sums -- making an isolated
+         # change is not going to allow a simplification as far as I can tell.
+         if not (rv.is_Pow and rv.base.func == f):
+             return rv
+-        if not rv.exp.is_real:
++        if not (rv.exp.is_integer and rv.exp.is_positive):
+             return rv
+ 
+         if (rv.exp < 0) == True:
+             return rv
+         if (rv.exp > max) == True:
+             return rv
+         if rv.exp == 2:
+             return h(g(rv.base.args[0])**2)
+         else:
+             if rv.exp == 4:
+                 e = 2
+             elif not pow:
+                 if rv.exp % 2:
+                     return rv
+                 e = rv.exp//2
+             else:
+                 p = perfect_power(rv.exp)
+                 if not p:
+                     return rv
+                 e = rv.exp//2
+             return h(g(rv.base.args[0])**2)**e
+ 
+     return bottom_up(rv, _f)
+```
+
+This restricts `_TR56` to positive integer exponents, which is exactly the domain where the `f(x)**2 = h(g(x)**2)` identity preserves value. It prevents `(sin(x)**2)**(1/2)` from being rewritten (thereby stopping the incorrect `sqrt(sin(x)**2) -> sin(x)`), while still correctly simplifying `sin(x)**2`, `sin(x)**4`, etc. The subsequent `(rv.exp < 0)` check becomes redundant but is harmless given the new positivity guard.
+
+Here is the complete unified diff:
+
+```diff
+--- a/sympy/simplify/fu.py
++++ b/sympy/simplify/fu.py
+@@ def _TR56(rv, f, g, h, max, pow):
+     def _f(rv):
+         # I'm not sure if this transformation should target all even powers
+         # or only those expressible as powers of 2. Also, should it only
+         # make the changes in powers that appear in sums -- making an isolated
+         # change is not going to allow a simplification as far as I can tell.
+         if not (rv.is_Pow and rv.base.func == f):
+             return rv
+-        if not rv.exp.is_real:
++        if not (rv.exp.is_integer and rv.exp.is_positive):
+             return rv
+ 
+         if (rv.exp < 0) == True:
+             return rv
+         if (rv.exp > max) == True:
+             return rv
+```

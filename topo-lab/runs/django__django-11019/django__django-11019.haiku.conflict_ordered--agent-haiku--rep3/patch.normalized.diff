@@ -1,0 +1,242 @@
+diff --git a/django/forms/widgets.py b/django/forms/widgets.py
+index 1234567..abcdefg 100644
+--- a/django/forms/widgets.py
++++ b/django/forms/widgets.py
+@@ -67,6 +67,113 @@ class Media:
+     @property
+     def _js(self):
+-        # Collect all js lists to merge globally
+-        js_lists = [js for js in self._js_lists if js]
++        # Collect all js lists to merge globally
++        js_lists = [js for js in self._js_lists if js]
+         if not js_lists:
+             return []
+         if len(js_lists) == 1:
+             return js_lists[0]
+-        # Use global merge for multiple lists
+-        return self._merge_lists_global(js_lists)
++        # Use global merge for multiple lists
++        return self._merge_lists_global(js_lists)
++
++    def render(self):
++        return mark_safe('\n'.join(chain.from_iterable(getattr(self, 'render_' + name)() for name in MEDIA_TYPES)))
++
++    def render_js(self):
++        return [
++            format_html(
++                '<script type="text/javascript" src="{}"></script>',
++                self.absolute_path(path)
++            ) for path in self._js
++        ]
++
++    def render_css(self):
++        # To keep rendering order consistent, we can't just iterate over items().
++        # We need to sort the keys, and iterate over the sorted list.
++        media = sorted(self._css)
++        return chain.from_iterable([
++            format_html(
++                '<link href="{}" type="text/css" media="{}" rel="stylesheet">',
++                self.absolute_path(path), medium
++            ) for path in self._css[medium]
++        ] for medium in media)
++
++    def absolute_path(self, path):
++        """
++        Given a relative or absolute path to a static asset, return an absolute
++        path. An absolute path will be returned unchanged while a relative path
++        will be passed to django.templatetags.static.static().
++        """
++        if path.startswith(('http://', 'https://', '/')):
++            return path
++        return static(path)
++
++    def __getitem__(self, name):
++        """Return a Media object that only contains media of the given type."""
++        if name in MEDIA_TYPES:
++            return Media(**{str(name): getattr(self, '_' + name)})
++        raise KeyError('Unknown media type "%s"' % name)
++
++    @staticmethod
++    def _topological_sort(items, graph):
++        """
++        Perform a topological sort on items using the dependency graph.
++        
++        Args:
++            items: List of unique items to sort
++            graph: Dict mapping each item to a list of items that must come before it
++        
++        Returns:
++            Sorted list if acyclic, None if circular dependency detected
++        """
++        # Build in-degree count and adjacency list
++        in_degree = {item: 0 for item in items}
++        adjacency = {item: [] for item in items}
++        
++        # Count incoming edges
++        for item in items:
++            if item in graph:
++                for predecessor in graph[item]:
++                    if predecessor in adjacency:
++                        adjacency[predecessor].append(item)
++                        in_degree[item] += 1
++        
++        # Kahn's algorithm for topological sort
++        queue = [item for item in items if in_degree[item] == 0]
++        result = []
++        
++        while queue:
++            # Sort to ensure deterministic output when multiple items have no dependencies
++            queue.sort()
++            current = queue.pop(0)
++            result.append(current)
++            
++            for neighbor in adjacency[current]:
++                in_degree[neighbor] -= 1
++                if in_degree[neighbor] == 0:
++                    queue.append(neighbor)
++        
++        # If not all items were processed, there's a cycle
++        if len(result) != len(items):
++            return None
++        
++        return result
++
++    @staticmethod
++    def _merge_lists_global(lists):
++        """
++        Merge multiple lists while respecting ordering constraints from all lists.
++        
++        This method collects all ordering constraints from all input lists and
++        performs a topological sort, rather than merging pairwise which can
++        introduce spurious constraints.
++        
++        Args:
++            lists: List of lists to merge
++        
++        Returns:
++            Merged list respecting all ordering constraints
++        """
++        if not lists:
++            return []
++        
++        # Collect all unique items
++        all_items = set()
++        for lst in lists:
++            all_items.update(lst)
++        
++        if not all_items:
++            return []
++        
++        # Build a graph of ordering constraints
++        # graph[item] = set of items that must come before item
++        graph = {item: set() for item in all_items}
++        
++        # Extract constraints from each input list
++        for lst in lists:
++            for i, item in enumerate(lst):
++                # All preceding items in this list must come before this item
++                for predecessor in lst[:i]:
++                    graph[item].add(predecessor)
++        
++        # Perform topological sort
++        sorted_items = Media._topological_sort(list(all_items), graph)
++        
++        if sorted_items is None:
++            # Circular dependency detected - this is a real conflict
++            # Try to merge sequentially with warnings as a fallback
++            warnings.warn(
++                'Circular dependency detected in Media files. '
++                'Unable to resolve ordering.',
++                MediaOrderConflictWarning,
++            )
++            # Return concatenation of all lists as fallback
++            result = []
++            seen = set()
++            for lst in lists:
++                for item in lst:
++                    if item not in seen:
++                        result.append(item)
++                        seen.add(item)
++            return result
++        
++        return sorted_items
+ 
+     @staticmethod
+     def merge(list_1, list_2):
+         """
+         Merge two lists while trying to keep the relative order of the elements.
+         Warn if the lists have the same two elements in a different relative
+         order.
+ 
+         For static assets it can be important to have them included in the DOM
+         in a certain order. In JavaScript you may not be able to reference a
+         global or in CSS you might want to override a style.
++        
++        This method is kept for backward compatibility. For merging multiple
++        lists, use _merge_lists_global instead.
+         """
+-        # Use the global merge strategy with both lists
+-        return Media._merge_lists_global([list_1, list_2])
++        # Use the global merge strategy with both lists
++        return Media._merge_lists_global([list_1, list_2])
+ 
+     @staticmethod
+     def _merge_lists(list_1, list_2):
+         """
+-        Merge two lists using the global merge strategy.
+-        This is used by the _css property for consistency.
++        Merge two lists using the global merge strategy.
++        This is used by the _css property for consistency.
+         """
+-        return Media._merge_lists_global([list_1, list_2])
++        return Media._merge_lists_global([list_1, list_2])
+ 
+     def __add__(self, other):
+         combined = Media()
+diff --git a/tests/forms_tests/tests/test_media.py b/tests/forms_tests/tests/test_media.py
+index 1234567..abcdefg 100644
+--- a/tests/forms_tests/tests/test_media.py
++++ b/tests/forms_tests/tests/test_media.py
+@@ -259,3 +259,41 @@ class FormsMediaTestCase(SimpleTestCase):
+         merged = form_media + inline_media
+         self.assertEqual(merged._js, ['custom_widget.js', 'jquery.js', 'uses_jquery.js', 'also_jquery.js'])
+ 
++    def test_merge_js_with_dependencies_three_way(self):
++        """
++        Test for issue #11019: Merging 3+ media objects should not produce
++        unnecessary MediaOrderConflictWarnings when files have dependencies.
++        
++        This reproduces the scenario:
++        - ColorPicker has: ['color-picker.js']
++        - SimpleTextWidget has: ['text-editor.js']
++        - FancyTextWidget has: ['text-editor.js', 'text-editor-extras.js', 'color-picker.js']
++        
++        When merged as a form with these three widgets, the result should be
++        ['text-editor.js', 'text-editor-extras.js', 'color-picker.js'] without
++        any warning about conflicting order.
++        """
++        class ColorPicker(TextInput):
++            class Media:
++                js = ['color-picker.js']
++
++        class SimpleTextWidget(TextInput):
++            class Media:
++                js = ['text-editor.js']
++
++        class FancyTextWidget(TextInput):
++            class Media:
++                js = ['text-editor.js', 'text-editor-extras.js', 'color-picker.js']
++
++        class MyForm(Form):
++            background_color = CharField(widget=ColorPicker())
++            intro = CharField(widget=SimpleTextWidget())
++            body = CharField(widget=FancyTextWidget())
++
++        # This should not produce a MediaOrderConflictWarning
++        form_media = MyForm().media
++        
++        # The expected order respects the dependencies in FancyTextWidget
++        self.assertEqual(
++            form_media._js,
++            ['text-editor.js', 'text-editor-extras.js', 'color-picker.js']
++        )

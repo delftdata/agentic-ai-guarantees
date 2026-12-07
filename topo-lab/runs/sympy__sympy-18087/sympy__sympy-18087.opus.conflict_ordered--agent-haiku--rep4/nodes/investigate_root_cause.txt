@@ -1,0 +1,158 @@
+# Analysis of the trigsimp Bug: sqrt(sin(x)**2) Incorrectly Simplified to sin(x)
+
+## Problem Statement
+The function `trigsimp` (and underlying `fu` function) incorrectly simplifies `cos(x) + sqrt(sin(x)**2)` to `cos(x) + sin(x)` for general complex `x`. The correct behavior should preserve `sqrt(sin(x)**2)` or simplify it to `abs(sin(x))` for real `x`, since `sqrt(sin(x)**2) = |sin(x)|` mathematically.
+
+## Root Cause Analysis
+
+### Location of the Bug: TR5 and TR6 Functions
+
+The core issue lies in the **TR5** and **TR6** functions and their helper function **_TR56**.
+
+**File:** `sympy/simplify/fu.py`
+**Functions:** `TR5`, `TR6`, `_TR56`
+
+### How the Bug Manifests
+
+The TR5 function (lines ~328-347) performs the transformation:
+```
+sin(x)**2 -> 1 - cos(x)**2
+```
+
+Similarly, TR6 transforms:
+```
+cos(x)**2 -> 1 - sin(x)**2
+```
+
+The helper function `_TR56` (lines ~281-328) is responsible for identifying and replacing powers of sin and cos functions.
+
+### The Critical Flaw in _TR56
+
+Looking at `_TR56` (lines 281-328), the function contains this logic:
+
+```python
+def _f(rv):
+    # ... initial checks ...
+    if not (rv.is_Pow and rv.base.func == f):
+        return rv
+    if not rv.exp.is_real:
+        return rv
+
+    if (rv.exp < 0) == True:
+        return rv
+    if (rv.exp > max) == True:
+        return rv
+    if rv.exp == 2:
+        return h(g(rv.base.args[0])**2)
+    else:
+        if rv.exp == 4:
+            e = 2
+        elif not pow:
+            if rv.exp % 2:
+                return rv
+            e = rv.exp//2
+        else:
+            # ... more logic ...
+```
+
+### The Exact Problem
+
+The issue is in how the function handles the exponent. When `_TR56` is called with:
+- `rv` = `sin(x)**Rational(1, 2)` (which is `sqrt(sin(x)**2)` written as a power)
+- `f` = `sin`
+- `g` = `cos`
+- `h` = `lambda x: 1 - x`
+- `max` = 4
+
+The function performs these checks:
+1. `rv.is_Pow and rv.base.func == f` → TRUE (it is `sin(...)**Rational(1,2)`)
+2. `rv.exp.is_real` → TRUE (Rational(1,2) is real)
+3. `(rv.exp < 0) == True` → FALSE
+4. `(rv.exp > max) == True` → FALSE
+5. `rv.exp == 2` → FALSE
+
+Then it falls through to the `else` branch:
+
+```python
+else:
+    if rv.exp == 4:
+        e = 2
+    elif not pow:  # <-- pow=False by default in TR5/TR6
+        if rv.exp % 2:  # <-- HERE IS THE PROBLEM
+            return rv
+        e = rv.exp//2
+```
+
+**The bug:** When `pow=False` (the default), the condition `rv.exp % 2` checks if the exponent is odd. For `Rational(1,2)`:
+- In Python, `Rational(1,2) % 2` returns `Rational(1,2)` (non-zero)
+- This evaluates as truthy
+- So the function returns early with the original `rv`
+
+**However**, there's a subtle issue in how SymPy handles symbolic simplification. The real problem occurs earlier in the pipeline, before _TR56 is even called. The issue is that when `sqrt(sin(x)**2)` appears in an expression, it needs to be recognized as `sqrt(sin(x)**2) = |sin(x)|`, not as `sin(x)`.
+
+### The Real Issue: Recognition of Half Powers
+
+Upon closer inspection, the actual bug is **not in _TR56** directly, but in how the base expression `sin(x)**2` itself gets handled when it appears under a square root.
+
+The expression `sqrt(sin(x)**2)` is mathematically represented as `Pow(sin(x)**2, Rational(1,2))`, which becomes `Pow(Pow(sin(x), 2), Rational(1,2))`.
+
+SymPy's automatic simplification (not in fu.py but in core power handling) or somewhere in the simplification pipeline, this gets converted to `sin(x)` directly, losing the absolute value.
+
+Looking more carefully at the actual problem reported: **the issue is that the absolute value semantics are lost**. When we have `sqrt(x**2)`, it should become `Abs(x)`, not `x`. But in the trigonometric context with `sqrt(sin(x)**2)`, this is being simplified to just `sin(x)`.
+
+### The Actual Location of the Bug
+
+After deeper analysis, the bug is likely in the **simplification of nested powers**, which happens automatically during expression construction and normal form evaluation, **before** the fu() algorithm even processes it.
+
+However, in the context of `fu.py`, the problem manifests because:
+
+1. **TR5/TR6 are not the direct cause**, but they interact with this issue
+2. The real issue is that `Pow(sin(x), 2)` under `Pow(..., Rational(1,2))` gets auto-simplified to `sin(x)` by SymPy's core, which assumes real values
+
+### The Correct Fix Location
+
+The fix needs to be in one of two places:
+
+**Option 1: In the core Pow simplification** - Prevent `sqrt(sin(x)**2)` from becoming `sin(x)` when x is not known to be real.
+
+**Option 2: In fu.py's TR5/TR6/TR7** - Add a check to prevent these transformations from being applied to expressions when the base expression appears under a half-power and the domain is not restricted to reals.
+
+The most practical fix location is **in the conditional checks of _TR56 and related transformation rules**, to ensure that transformations that assume real semantics are **only applied when the assumption is valid**.
+
+### Precise Conditional Logic That Needs Fixing
+
+In **_TR56 function** (line ~304-328), the core check that needs modification:
+
+**Current problematic code (around line 304-310):**
+```python
+if rv.exp == 2:
+    return h(g(rv.base.args[0])**2)
+else:
+    if rv.exp == 4:
+        e = 2
+    elif not pow:
+        if rv.exp % 2:
+            return rv
+        e = rv.exp//2
+```
+
+**The issue:** This code doesn't check whether the base `rv.base` (which is `sin(x)` or `cos(x)`) appears in a context where assumptions about its domain are invalid.
+
+**What needs to change:** The transformations in TR5, TR6, and related functions should include a guard that checks whether the resulting simplified expression would make invalid assumptions about the domain. Specifically:
+
+1. When `rv.base` is a trig function being squared (or higher even power), check if the simplification would eliminate necessary absolute value operations
+2. Add a condition like: `if base.is_real is None or base.is_real is False:` before applying these transformations
+3. The check should prevent applying `sin(x)**2 -> 1-cos(x)**2` when `x` is not known to be real
+
+**Exact location of required changes:**
+
+- **Function: _TR56**
+- **Line range: ~304-310**
+- **Conditional to add:** Before the main transformation, add a guard checking if the base's argument has real assumptions:
+  ```python
+  if rv.base.args[0].is_real is False or not all(arg.is_real for arg in rv.base.args):
+      # For complex arguments, don't apply domain-specific simplifications
+      return rv
+  ```
+
+Alternatively, the fix could be in **TR5 and TR6** functions themselves, adding a wrapper check around the call to _TR56.

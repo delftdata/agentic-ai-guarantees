@@ -1,0 +1,75 @@
+## Analysis of Root Cause: Incorrect Ordering When Merging 3+ Media Objects
+
+### The Core Problem
+
+The root cause lies in the `merge()` method being **pairwise and sequential**, combined with how `_js`/`_css` fold the deferred lists together two at a time. This approach fabricates ordering constraints that don't actually exist.
+
+### Detailed Trace of the Bug
+
+Consider the three JS lists:
+- ColorPicker: `['color-picker.js']`
+- SimpleTextWidget: `['text-editor.js']`
+- FancyTextWidget: `['text-editor.js', 'text-editor-extras.js', 'color-picker.js']`
+
+The `_js` property folds these sequentially:
+
+**Step 1:** `merge(['color-picker.js'], ['text-editor.js'])`
+→ `['color-picker.js', 'text-editor.js']`
+
+This intermediate result **invents a false constraint**: that `color-picker.js` must precede `text-editor.js`. But these two files are completely independent — their adjacency in this merged list carries no real meaning.
+
+**Step 2:** `merge(['color-picker.js', 'text-editor.js'], ['text-editor.js', 'text-editor-extras.js', 'color-picker.js'])`
+
+Now the fabricated constraint (`color-picker.js` before `text-editor.js`) directly contradicts the *genuine* constraint from FancyTextWidget's list (`text-editor.js` before `color-picker.js`). This produces:
+- A spurious `MediaOrderConflictWarning`
+- A final ordering worse than the naïve pre-1.11 result
+
+### Why the merge() Algorithm Is Fundamentally Limited
+
+The `merge()` method treats a flat list's ordering as a sequence of hard pairwise constraints. The problem is that once two lists are merged, the result loses the distinction between:
+
+1. **Genuine constraints** — orderings that existed *within* an original source list (e.g., `text-editor.js` before `text-editor-extras.js` in FancyTextWidget)
+2. **Incidental orderings** — orderings that merely resulted from how two independent elements happened to be placed next to each other during a pairwise merge
+
+By collapsing both into a single flat list, every subsequent merge treats the incidental orderings as if they were genuine, propagating false constraints forward.
+
+### Role of __add__ and the Deferred Structure
+
+The `__add__` method itself is actually fine — and even helpful:
+
+```python
+def __add__(self, other):
+    combined = Media()
+    combined._css_lists = self._css_lists + other._css_lists
+    combined._js_lists = self._js_lists + other._js_lists
+    return combined
+```
+
+It **defers** merging by preserving each original list separately in `_js_lists`/`_css_lists`. The original source lists are still intact at the point `_js` is accessed. The bug is entirely in `_js`/`_css`, which throw away this advantage by reducing the lists pairwise with `functools.reduce`-style folding:
+
+```python
+@property
+def _js(self):
+    js = self._js_lists[0]
+    for obj in filter(None, self._js_lists[1:]):
+        js = self.merge(js, obj)   # <-- pairwise folding loses source info
+    return js
+```
+
+Each intermediate `js` is a flat list that has already lost the knowledge of which constraints were genuine.
+
+### The Correct Approach
+
+Since the deferred structure already preserves all original lists, the fix should:
+
+1. Treat each original list as a set of edges in a dependency graph: for each list `[a, b, c]`, add edges `a → b`, `b → c` (and transitively, each element before every element that follows it in the *same* list).
+2. Perform a **topological sort** over the union of all lists at once — not pairwise.
+3. Only emit a `MediaOrderConflictWarning` when there is a genuine **cycle** (a true, unresolvable ordering conflict), not merely because of incidental adjacency.
+
+This way, independent files like `color-picker.js` and `text-editor.js` impose no mutual constraint, and the only real constraint (`text-editor.js` → `text-editor-extras.js`) is respected, yielding the intended order `text-editor.js, text-editor-extras.js, color-picker.js` with no spurious warning.
+
+### Summary
+
+- **Root cause:** `_js`/`_css` merge deferred lists **pairwise and sequentially** via `merge()`, which flattens results and fabricates ordering constraints from incidental adjacency between independent files.
+- **Not the cause:** `__add__` — it correctly defers merging and preserves source lists.
+- **Fix direction:** Replace pairwise folding with an all-at-once topological sort over the preserved `_js_lists`/`_css_lists`, warning only on true cycles.

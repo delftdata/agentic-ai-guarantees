@@ -1,0 +1,57 @@
+Based on my reading of `tests/forms_tests/tests/test_media.py`, here's my analysis of the expected behavior:
+
+## Core Problem
+
+The current `Media.merge` method operates on two lists at a time and immediately imposes ordering constraints. When 3+ media objects are combined, the pairwise merging accumulates false ordering constraints that can trigger spurious `MediaOrderConflictWarning`s (as described in the problem statement).
+
+## Key Insights from the Tests
+
+### `test_merge` (basic pairwise merge behavior)
+The `Media.merge` method must satisfy these cases:
+```
+(([1, 2], [3, 4]), [1, 2, 3, 4])    # disjoint: concatenate
+(([1, 2], [2, 3]), [1, 2, 3])        # shared element merged
+(([2, 3], [1, 2]), [1, 2, 3])        # shared element, list2 prepends
+(([1, 3], [2, 3]), [1, 2, 3])        # insert 2 before 3
+(([1, 2], [1, 3]), [1, 2, 3])        # insert 3 after shared 1
+(([1, 2], [3, 2]), [1, 3, 2])        # insert 3 before 2
+```
+`merge` still operates on two lists and returns a combined list preserving relative ordering where constraints exist.
+
+### `test_merge_warning`
+A genuine conflict (`[1, 2]` merged with `[2, 1]`) must still raise `RuntimeWarning` with message:
+```
+Detected duplicate Media files in an opposite order:
+1
+2
+```
+So real conflicts should NOT be silenced — only *spurious* ones from over-eager 3-way merging must be eliminated.
+
+### `test_merge_js_three_way` (new, critical)
+Demonstrates the fix's goal:
+- `widget1 = Media(js=['custom_widget.js'])`
+- `widget2 = Media(js=['jquery.js', 'uses_jquery.js'])`
+- `form_media = widget1 + widget2` → `['custom_widget.js', 'jquery.js', 'uses_jquery.js']`
+
+Here `custom_widget.js` and `jquery.js` get an ordering relationship "without a real need to." Then:
+- `inline_media = Media(js=['jquery.js', 'also_jquery.js']) + Media(js=['custom_widget.js'])`
+- `merged = form_media + inline_media` → `['custom_widget.js', 'jquery.js', 'uses_jquery.js', 'also_jquery.js']`
+
+This must NOT raise a warning, even though the relative order of `custom_widget.js` vs `jquery.js` was arbitrary in each. The merge must only enforce *genuine* ordering constraints, not accidental ones created by prior pairwise merges.
+
+### `test_merge_css_three_way` (new)
+- `form1._css = {'screen': ['a.css', 'b.css']}`
+- `form2._css = {'screen': ['b.css', 'a.css']}` (opposite order)
+- `merged = widget3 + form1 + form2` must succeed → `{'screen': ['a.css', 'b.css'], 'all': ['c.css']}`
+
+The comment explicitly states: "merging succeeds as the relative ordering of a.css and b.css was never specified." So the merge must recognize these orderings were never real constraints.
+
+## Implementation Direction
+
+The tests imply a change in merge strategy:
+1. **Lists should be combined so constraints accumulate lazily** — rather than eagerly merging pairs and locking in order. The likely approach is to defer the actual list merge, storing lists per-widget and merging them all together (or reversing the merge direction), so that a false ordering introduced in one pairwise step doesn't conflict with another.
+2. The `+` operator (`__add__`) should accumulate the underlying lists (e.g., keep `_css_lists` / `_js_lists`) and only merge them at access time via the `_js`/`_css` properties.
+3. The `merge` method likely needs reworking (possibly reversing iteration direction) so that the last list dominates and constraints are built by inserting rather than by strict adjacency comparison — eliminating spurious conflicts while retaining detection of genuine opposite-order duplicates.
+
+## Compatibility Constraints
+All the existing combine/inheritance tests (`test_combine_media`, `test_multi_widget`, `test_form_media`, etc.) must continue producing exactly the same output orderings, so the new merge must be a strict improvement — fixing false positives without reordering the valid existing results.

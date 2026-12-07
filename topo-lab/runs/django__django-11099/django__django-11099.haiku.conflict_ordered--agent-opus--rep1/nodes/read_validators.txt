@@ -1,0 +1,46 @@
+The file contains two username validators:
+
+**ASCIIUsernameValidator**
+- `regex = r'^[\w.@+-]+$'`
+- Uses `flags = re.ASCII`, restricting `\w` to ASCII word characters only.
+- Message indicates it allows English letters, numbers, and `@/./+/-/_`.
+
+**UnicodeUsernameValidator**
+- `regex = r'^[\w.@+-]+$'`
+- Uses `flags = 0`, allowing `\w` to match Unicode word characters.
+- Message indicates it allows letters, numbers, and `@/./+/-/_`.
+
+**The Problem**
+Both validators use the regex pattern `r'^[\w.@+-]+$'`. In Python regular expressions, the `$` anchor matches not only at the end of the string but also just before a trailing newline. This means a username such as `"valid_name\n"` would incorrectly pass validation, since the `$` matches before the final newline character.
+
+**The Fix**
+Replace `^` with `\A` and `$` with `\Z`:
+- `\A` matches only at the very start of the string.
+- `\Z` matches only at the very end of the string, with no exception for a trailing newline.
+
+So both validators should use `regex = r'\A[\w.@+-]+\Z'` to reject usernames containing a trailing newline.
+
+Here is the diff to resolve the issue:
+
+```diff
+--- a/django/contrib/auth/validators.py
++++ b/django/contrib/auth/validators.py
+@@ -7,7 +7,7 @@ from django.utils.translation import gettext_lazy as _
+ 
+ @deconstructible
+ class ASCIIUsernameValidator(validators.RegexValidator):
+-    regex = r'^[\w.@+-]+$'
++    regex = r'\A[\w.@+-]+\Z'
+     message = _(
+         'Enter a valid username. This value may contain only English letters, '
+         'numbers, and @/./+/-/_ characters.'
+@@ -17,7 +17,7 @@ class ASCIIUsernameValidator(validators.RegexValidator):
+ 
+ @deconstructible
+ class UnicodeUsernameValidator(validators.RegexValidator):
+-    regex = r'^[\w.@+-]+$'
++    regex = r'\A[\w.@+-]+\Z'
+     message = _(
+         'Enter a valid username. This value may contain only letters, '
+         'numbers, and @/./+/-/_ characters.'
+```

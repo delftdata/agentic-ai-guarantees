@@ -1,0 +1,28 @@
+The issue is `trigsimp(cos(x) + sqrt(sin(x)**2))` incorrectly returns `cos(x) + sin(x)` for general complex `x`, which is wrong because `sqrt(sin(x)**2) = |sin(x)|` only equals `sin(x)` when `sin(x)` is real and non-negative.
+
+## Analysis of radsimp.py
+
+After reading through `radsimp.py`, I conclude that **radical simplification in this file is NOT the source of the bug**. Here's the reasoning:
+
+### What `radsimp.py` does with radicals
+
+1. **`radsimp()`** — This function rationalizes denominators by removing square roots. It only operates when there is a denominator to rationalize (via `fraction()` / `handle()`). For an expression like `cos(x) + sqrt(sin(x)**2)`, which has no nontrivial denominator, `radsimp` would essentially leave it unchanged. It never rewrites `sqrt(y**2)` as `y`.
+
+2. **`ispow2()`, `rad_rationalize()`, `split_surds()`, `_split_gcd()`** — These all deal with numeric surds (e.g., `sqrt(2)`, `sqrt(3)`), relying on properties like `e.is_Rational and e.q == 2` and squares being positive rationals. None of them attempt to simplify `sqrt(expr**2)` → `expr` for a symbolic/complex `expr`.
+
+3. **`collect_sqrt()` / `collect_const()`** — These only collect/group terms sharing common radical factors. They do not convert `sqrt(sin(x)**2)` into `sin(x)`.
+
+4. **`collect_abs()`** — Notably, this function moves *toward* the correct form (collecting `Abs` arguments), not away from it. It would never drop an `Abs`.
+
+### Where the bug actually originates
+
+The faulty simplification `sqrt(y**2) → y` (dropping the absolute value for complex `y`) is **not performed in `radsimp.py`**. The culprit is the `Pow` auto-evaluation / `powsimp`/`powdenest` logic that mishandles `(sin(x)**2)**(1/2)`. Specifically:
+
+- `sqrt(sin(x)**2)` is `Pow(Pow(sin(x), 2), S.Half)`. The rule `(b**e)**(1/2) = b**(e/2)` is only valid when `b` is non-negative (or `e` is such that it holds). The bug is that somewhere this gets flattened to `sin(x)` as if `sin(x)` were known real/non-negative.
+- The reason it "gets this right if x is real" is that with a real symbol the assumption system still cannot conclude `sin(x) >= 0`, so the relevant power-combining rule's guard behaves differently — pointing to the guard in `Pow.__new__` / `Pow._eval_power` (in `sympy/core/power.py`), which checks the base's assumptions.
+
+### Conclusion
+
+**`radsimp.py` is not the source of the issue.** The incorrect `sqrt(sin(x)**2) → sin(x)` transformation happens in the core power-evaluation code (`sympy/core/power.py`, the `_eval_power` / exponent-combining logic that decides when `(b**n)**m` can be collapsed), not in radical simplification. The fix should target the condition under which a Pow of the form `(b**e)**other` is simplified — it must require the base to be non-negative (or otherwise provably real with appropriate sign) before dropping the implicit absolute value, rather than any change to `radsimp.py`.
+
+No change to `radsimp.py` is warranted based on this investigation.

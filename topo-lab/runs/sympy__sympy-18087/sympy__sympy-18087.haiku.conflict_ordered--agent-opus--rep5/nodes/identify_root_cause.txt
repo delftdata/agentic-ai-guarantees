@@ -1,0 +1,54 @@
+The culprit is `_TR56` in `sympy/simplify/fu.py`. It rewrites `f(x)**n` (e.g. `sin(x)**2`) without requiring the exponent to be a genuine integer. When processing `sqrt(sin(x)**2)` = `Pow(sin(x), 2)` under a `1/2` power, the inner `sin(x)**2` gets rewritten via `TR5`/`TR6`, and the surrounding machinery then collapses `sqrt(sin(x)**2)` to `sin(x)`, which is only valid for real (nonnegative) `sin(x)`.
+
+The problematic guard in `_TR56`:
+
+```python
+if not rv.exp.is_real:
+    return rv
+```
+
+checks only that the exponent is real, not that it is an integer. The fix is to require integer exponents.
+
+Here is the fix:
+
+```diff
+--- a/sympy/simplify/fu.py
++++ b/sympy/simplify/fu.py
+@@ def _TR56(rv, f, g, h, max, pow):
+     def _f(rv):
+         # I'm not sure if this transformation should target all even powers
+         # or only those expressible as powers of 2. Also, should it only
+         # make the changes in powers that appear in sums -- making an isolated
+         # change is not going to allow a simplification as far as I can tell.
+         if not (rv.is_Pow and rv.base.func == f):
+             return rv
+-        if not rv.exp.is_real:
+-            return rv
+-
+-        if (rv.exp < 0) == True:
+-            return rv
+-        if (rv.exp > max) == True:
++        if not rv.exp.is_Integer or rv.exp < 0 or rv.exp > max:
+             return rv
+         if rv.exp == 2:
+             return h(g(rv.base.args[0])**2)
+         else:
+             if rv.exp == 4:
+                 e = 2
+             elif not pow:
+                 if rv.exp % 2:
+                     return rv
+                 e = rv.exp//2
+             else:
+                 p = perfect_power(rv.exp)
+                 if not p:
+                     return rv
+                 e = rv.exp//2
+             return h(g(rv.base.args[0])**2)**e
+ 
+     return bottom_up(rv, _f)
+```
+
+This restricts `_TR56` to true positive integer exponents (`rv.exp.is_Integer` plus the range checks), preventing the even-power reduction from participating when the exponent is fractional (as it effectively becomes under a surrounding `sqrt`). As a result, `trigsimp(cos(x) + sqrt(sin(x)**2))` no longer incorrectly collapses to `cos(x) + sin(x)` for general complex `x`, while real-symbol behavior and normal even-power reductions remain unchanged.
+
+Analysis confirms the other two modules are not responsible: `radsimp.py` only rationalizes numeric surds in denominators and never performs `sqrt(g**2) -> g` on symbolic trig expressions; `trigsimp.py` delegates the matching-method simplification to `futrig`, which invokes the Fu transforms (`TR5`/`TR6` → `_TR56`) in `fu.py`.

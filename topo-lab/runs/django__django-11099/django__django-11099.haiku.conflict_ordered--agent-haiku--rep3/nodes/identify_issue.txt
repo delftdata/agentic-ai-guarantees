@@ -1,0 +1,88 @@
+# Analysis of Username Validator Regex Patterns
+
+## Current Implementation Status
+
+The file `django/contrib/auth/validators.py` contains two username validator classes that need to be examined:
+
+1. **ASCIIUsernameValidator** - Validates ASCII-only usernames
+2. **UnicodeUsernameValidator** - Validates Unicode usernames
+
+Both currently use the same regex pattern: `r'^[\w.@+-]+$'`
+
+## Problem Description
+
+### The Regex Pattern Issue
+
+The regex pattern `r'^[\w.@+-]+$'` has a critical flaw in how it anchors the string boundaries:
+
+- `^` - Matches at the start of the string (correct behavior)
+- `$` - Matches at the end of the string OR just before a trailing newline character (problematic)
+
+This is a well-known quirk of Python's `re` module. The `$` anchor is designed to work with multi-line strings and will match before a newline at the end of the string, not just at the absolute end.
+
+### Security Implication
+
+Due to this behavior, the current validators will **accept usernames with trailing newline characters**:
+
+- `"validuser"` - Accepted ✓ (correct)
+- `"validuser\n"` - Accepted ✓ (incorrect - should be rejected)
+- `"validuser\r\n"` - Accepted ✓ (incorrect - should be rejected)
+
+This creates a potential security vulnerability where usernames containing trailing whitespace characters (specifically newlines) could bypass validation checks.
+
+## Solution Required
+
+### The Fix
+
+Replace the regex anchors with string boundaries that do NOT match before newlines:
+
+**Current Pattern:**
+```
+r'^[\w.@+-]+$'
+```
+
+**Corrected Pattern:**
+```
+r'\A[\w.@+-]+\Z'
+```
+
+### Explanation of New Anchors
+
+- `\A` - Matches ONLY at the absolute beginning of the string (never after newlines)
+- `\Z` - Matches ONLY at the absolute end of the string (never before newlines)
+
+The character class `[\w.@+-]` remains unchanged and continues to match:
+- `\w` - Alphanumeric characters and underscore
+- `.` - Literal dot/period
+- `@` - Literal at symbol
+- `+` - Literal plus sign
+- `-` - Literal hyphen/dash
+
+### Validation Results After Fix
+
+With the corrected pattern `r'\A[\w.@+-]+\Z'`:
+
+- `"validuser"` - Accepted ✓ (correct)
+- `"validuser\n"` - Rejected ✓ (correct - trailing newline not allowed)
+- `"validuser\r\n"` - Rejected ✓ (correct - trailing CRLF not allowed)
+
+## Implementation Scope
+
+Both validator classes require identical changes:
+
+1. **ASCIIUsernameValidator** - Update regex pattern and test behavior
+2. **UnicodeUsernameValidator** - Update regex pattern and test behavior
+
+The change is minimal and focused - only the regex string needs to be modified. The validator class structure, inheritance from `RegexValidator`, and all other logic remain the same.
+
+## Impact Assessment
+
+### Benefits
+- **Security**: Prevents acceptance of usernames with trailing whitespace
+- **Data Integrity**: Ensures consistent username validation across the application
+- **No Breaking Changes**: Valid usernames without trailing newlines are unaffected
+
+### Testing Considerations
+- Existing test cases for valid usernames should continue to pass
+- New test cases should explicitly verify rejection of usernames with trailing newlines
+- Edge cases like `"\nusername"` and `"user\nname"` should also be tested

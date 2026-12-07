@@ -1,0 +1,63 @@
+## Analysis of Username Validator Regex Patterns
+
+### Problem Identification
+
+Both `ASCIIUsernameValidator` and `UnicodeUsernameValidator` in `django/contrib/auth/validators.py` use the regex pattern:
+
+```python
+r'^[\w.@+-]+$'
+```
+
+### Root Cause
+
+The character class `[\w.@+-]` correctly restricts the allowed characters to word characters (`\w`) plus `.`, `@`, `+`, and `-`. The intent of `^` and `$` is to anchor the pattern to the full string so the entire username must consist only of allowed characters.
+
+However, in Python regular expressions, `$` has a special behavior: it matches not only at the absolute end of the string, but also **immediately before a trailing newline** at the end of the string. This means a username such as `"johndoe\n"` incorrectly passes validation, because `$` matches at the position just before the final `\n`, while the preceding characters (`johndoe`) satisfy the `[\w.@+-]+` requirement.
+
+As a result, both validators accept usernames with a trailing newline, which is unintended and potentially problematic.
+
+### The Fix
+
+The anchors should be replaced with `\A` and `\Z`:
+
+- `\A` matches only at the very start of the string (no special multiline/newline behavior).
+- `\Z` matches only at the very end of the string, with no exception for a trailing newline.
+
+The corrected pattern is:
+
+```python
+r'\A[\w.@+-]+\Z'
+```
+
+This change must be applied to **both** `ASCIIUsernameValidator` and `UnicodeUsernameValidator`.
+
+### Additional Considerations
+
+- Both validators are decorated with `@deconstructible` and are referenced in existing migrations (e.g., `0008_alter_user_username_max_length.py`).
+- Because these validators are deconstructed by their class path rather than by their `regex` attribute value, **no new migration is strictly required** by this change.
+- The fix is trivial (two one-line regex edits) but corrects a real validation flaw.
+
+### The Required Diff
+
+```diff
+--- a/django/contrib/auth/validators.py
++++ b/django/contrib/auth/validators.py
+@@ -7,7 +7,7 @@ from django.utils.translation import gettext_lazy as _
+ 
+ @deconstructible
+ class ASCIIUsernameValidator(validators.RegexValidator):
+-    regex = r'^[\w.@+-]+$'
++    regex = r'\A[\w.@+-]+\Z'
+     message = _(
+         'Enter a valid username. This value may contain only English letters, '
+         'numbers, and @/./+/-/_ characters.'
+@@ -17,7 +17,7 @@ class ASCIIUsernameValidator(validators.RegexValidator):
+ 
+ @deconstructible
+ class UnicodeUsernameValidator(validators.RegexValidator):
+-    regex = r'^[\w.@+-]+$'
++    regex = r'\A[\w.@+-]+\Z'
+     message = _(
+         'Enter a valid username. This value may contain only letters, '
+         'numbers, and @/./+/-/_ characters.'
+```

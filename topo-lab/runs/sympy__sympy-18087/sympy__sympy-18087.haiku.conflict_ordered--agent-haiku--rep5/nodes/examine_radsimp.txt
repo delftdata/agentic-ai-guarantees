@@ -1,0 +1,46 @@
+# Analysis of sqrt(sin(x)**2) Simplification Issue
+
+## Problem Summary
+The issue reports that `trigsimp(cos(x) + sqrt(sin(x)**2))` incorrectly simplifies to `cos(x) + sin(x)` for general complex `x`, when it should recognize that `sqrt(sin(x)**2) = |sin(x)|`, not `sin(x)`.
+
+## Examination of radsimp.py
+
+The `radsimp.py` file contains several simplification functions, but the core issue is not directly in this file. Here's why:
+
+### Key Functions in radsimp.py:
+1. **`radsimp()`** - Rationalizes denominators by removing square roots
+2. **`collect_sqrt()`** - Collects terms with common square roots
+3. **`split_surds()`** - Splits surds based on GCD of radicands
+4. **`fraction()`** - Extracts numerator/denominator pairs
+
+### Why radsimp.py Isn't the Direct Source
+
+1. **radsimp() doesn't handle sqrt(x**2) directly**: The function focuses on rationalizing denominators and simplifying radical expressions with specific patterns. It doesn't have logic to simplify `sqrt(x**2)` to `|x|`.
+
+2. **No assumption checking for real vs complex**: The `radsimp()` function doesn't check whether variables are real or complex before simplifying radical expressions.
+
+3. **The issue is in trigsimp, not radsimp**: According to the problem statement, the issue is specifically with `trigsimp()` incorrectly simplifying trig expressions. The problem is that trigsimp is likely:
+   - Calling radsimp or other simplification functions
+   - Or having its own logic that incorrectly simplifies `sqrt(sin(x)**2)`
+
+## The Root Cause
+
+The issue is that **`sqrt(x**2)` should simplify to `|x|` for general (possibly complex) values**, not to `x`. However, some simplification routines are likely:
+- Assuming `x` is real and directly simplifying `sqrt(x**2)` to `x`
+- Not checking the domain of the variable before applying simplifications
+- Losing track of the absolute value requirement
+
+## What Should Happen
+
+For the expression `cos(x) + sqrt(sin(x)**2)`:
+- When `x` is real: should simplify to `cos(x) + |sin(x)|`
+- When `x` is complex: should remain as `cos(x) + sqrt(sin(x)**2)` or simplify to `cos(x) + |sin(x)|` depending on how absolute values are defined for complex numbers
+
+## Conclusion
+
+The issue is **not in radsimp.py itself**, but rather:
+1. In how the expression is processed before reaching radsimp
+2. In trigsimp or other functions that handle trigonometric simplification
+3. In the lack of proper domain checking (real vs complex) when applying simplification rules
+
+The fix would need to be implemented in trigsimp or in a utility function that handles `sqrt(x**2)` expressions, ensuring it respects the domain of the variables involved.

@@ -1,0 +1,36 @@
+The current `validators.py` file contains two username validator classes that both use the same problematic regex pattern. Here's my analysis:
+
+## Existing Implementations
+
+### `ASCIIUsernameValidator`
+- Subclasses `validators.RegexValidator`
+- Uses regex: `r'^[\w.@+-]+$'`
+- Sets `flags = re.ASCII` to restrict `\w` to ASCII-only characters (English letters, digits, underscore)
+- Has a message indicating only English letters, numbers, and `@/./+/-/_` are allowed
+- Decorated with `@deconstructible`
+
+### `UnicodeUsernameValidator`
+- Subclasses `validators.RegexValidator`
+- Uses regex: `r'^[\w.@+-]+$'`
+- Sets `flags = 0` so `\w` matches Unicode word characters
+- Has a message indicating letters (any), numbers, and `@/./+/-/_` are allowed
+- Decorated with `@deconstructible`
+
+## The Problem
+
+Both validators use the regex pattern `r'^[\w.@+-]+$'`. The intent is:
+- `^` anchors the start
+- `[\w.@+-]+` matches one or more of: word characters, `.`, `@`, `+`, `-`
+- `$` anchors the end
+
+However, in Python regexes, the `$` anchor matches not only at the end of the string but also **just before a trailing newline**. This means a username like `"validname\n"` would incorrectly pass validation, since `$` matches the position before the trailing `\n`.
+
+## The Fix
+
+The solution is to replace the `^` and `$` anchors with `\A` and `\Z`, which strictly match the start and end of the entire string without the trailing-newline quirk:
+
+- Change `r'^[\w.@+-]+$'` to `r'\A[\w.@+-]+\Z'`
+
+This change must be applied to both validator classes. The `flags` and `message` attributes remain unchanged.
+
+The migration `0001_initial.py` in `django/contrib/auth/migrations/` references these deconstructible validators, but since they're referenced by import path (not by their regex value) due to `@deconstructible`, no new migration is strictly required for the validators themselves — though there may be test considerations.

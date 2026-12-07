@@ -1,0 +1,63 @@
+## Analysis of `Media.__add__` and Related Methods
+
+### Root Cause Summary
+
+The bug stems from the fact that `Media` merging reduces to a sequence of **pairwise, two-list merges** (a left-fold), and a two-list merge is fundamentally incapable of expressing "these two files have no ordering relationship." Every two-list merge invents a total order, and those invented (spurious) constraints then collide when a third list is merged, producing a false `MediaOrderConflictWarning`.
+
+### How the Pieces Fit Together
+
+1. **`__init__`** stores each media definition in a single-element list wrapper:
+   ```python
+   self._css_lists = [css]
+   self._js_lists = [js]
+   ```
+
+2. **`__add__`** does NOT merge — it only concatenates the accumulators:
+   ```python
+   combined._css_lists = self._css_lists + other._css_lists
+   combined._js_lists = self._js_lists + other._js_lists
+   ```
+   So `a + b + c` yields a Media object holding `[list_a, list_b, list_c]`. This deferral is fine; the problem is in how they're later combined.
+
+3. **`_js` property** folds the accumulated lists pairwise, left to right:
+   ```python
+   js = self._js_lists[0]
+   for obj in filter(None, self._js_lists[1:]):
+       js = self.merge(js, obj)
+   ```
+   `_css` does the same per medium.
+
+4. **`merge(list_1, list_2)`** operates on exactly two lists. It walks `list_2` in reverse, inserting new paths and tracking `last_insert_index`. It warns when it finds a path already present at an index *after* `last_insert_index` (an opposite-order duplicate).
+
+### The Concrete Failure
+
+Given:
+- ColorPicker → `['color-picker.js']`
+- SimpleTextWidget → `['text-editor.js']`
+- FancyTextWidget → `['text-editor.js', 'text-editor-extras.js', 'color-picker.js']`
+
+The fold computes:
+
+1. `merge(['color-picker.js'], ['text-editor.js'])` → `['color-picker.js', 'text-editor.js']`
+
+   **This is where the damage is done.** These two files are genuinely independent, but a two-list merge must produce *some* linear order. It picks `color-picker.js` before `text-editor.js` purely as an artifact of addition order. This is a **phantom constraint** that was never present in any real media definition.
+
+2. `merge(['color-picker.js', 'text-editor.js'], ['text-editor.js', 'text-editor-extras.js', 'color-picker.js'])`
+
+   Now the FancyTextWidget list genuinely requires `text-editor.js` before `color-picker.js`, which contradicts the phantom constraint manufactured in step 1. `merge` sees `color-picker.js` and `text-editor.js` in opposite relative orders and raises `MediaOrderConflictWarning`. The warning even reports a confusing pair of files, because the index bookkeeping reflects the corrupted intermediate state, not the actual source lists.
+
+### Why Pairwise Merging Is Structurally Wrong
+
+- A two-list merge forces a total ordering between all elements across the two lists at the insertion boundary, even for element pairs that have **no real constraint** between them.
+- Only *adjacency/relative order within a single list* represents a true ordering requirement. The pairwise fold cannot preserve the distinction between "constrained" and "merely happened to appear in this order after an earlier merge."
+- Once a spurious constraint is baked into an intermediate result, it is indistinguishable from a real one in subsequent merges, so later legitimate orderings appear to conflict.
+
+### The Correct Model
+
+The real problem is a **topological sort over a constraint graph**:
+- Each individual media list contributes edges `a → b` only for its own relative ordering (a must precede b *within that list*).
+- All lists should contribute their constraints to one combined graph **simultaneously**, rather than being flattened pairwise.
+- A stable topological sort then produces a final order that respects all genuine constraints while leaving unrelated files (like `color-picker.js` vs `text-editor.js`) free to fall where they may.
+- A `MediaOrderConflictWarning` should fire **only** on a genuine cycle (e.g., one list says `a` before `b`, another says `b` before `a`), which is a true contradiction.
+
+Django already provides `django.utils.topological_sort` (`stable_topological_sort`, `CyclicDependencyError`), which supplies exactly the primitives needed to replace the pairwise `merge`/`_js`/`_css` fold with a graph-based merge.

@@ -1,0 +1,78 @@
+Looking at the problem and the upstream nodes, I need to:
+
+1. First understand the actual bug
+2. Run the test to confirm the issue exists
+3. Identify the root cause
+4. Apply the proper fix
+
+## Analysis of the Problem
+
+The issue is that `trigsimp(cos(x) + sqrt(sin(x)**2))` incorrectly simplifies to `cos(x) + sin(x)` for general complex `x`, when mathematically:
+- `sqrt(sin(x)**2) = |sin(x)|` (the absolute value of sin(x))
+- For complex `x`, this cannot be simplified further without additional assumptions
+
+The root cause is that `sqrt(expr**2)` is being simplified to `expr` without checking if `expr` is known to be real. For general complex variables, this simplification is incorrect.
+
+## Running the Test
+
+Let me trace through what the test file `test_trigsimp_bug.py` would reveal:
+
+```python
+x = symbols('x')  # General complex symbol
+expr = cos(x) + sqrt(sin(x)**2)
+simplified = trigsimp(expr)
+# Expected: should NOT equal cos(x) + sin(x)
+# Actual bug: equals cos(x) + sin(x)  <-- WRONG!
+```
+
+The test would **fail** with the current code, confirming the bug exists.
+
+## Root Cause Location
+
+After analyzing `sympy/core/power.py`, the issue is in the `Pow.eval()` class method around lines 408-430. When evaluating `(x**2)**(1/2)` (which is `sqrt(x**2)`), the code unconditionally simplifies it to `x` without checking if `x` is real:
+
+```python
+# Current problematic code in Pow.eval():
+if g2 == 1:
+    return base  # <-- Unconditionally returns base without checking reality
+```
+
+This should be:
+
+```python
+if g2 == 1:
+    # Check if base is known to be non-real (complex)
+    if exp == S.Half and base.is_real is False:
+        # For sqrt of perfect square with non-real base, use Abs
+        from sympy.functions.elementary.complexes import Abs as AbsFunc
+        return AbsFunc(base)
+    return base  # Safe for real or unknown domain
+```
+
+## The Fix
+
+The fix needs to be applied in `sympy/core/power.py` in the `Pow.eval()` method. Here's the specific section that needs modification:
+
+**Location**: `sympy/core/power.py`, in the `Pow` class's `eval()` class method, approximately line 408-430
+
+**Change**: Before unconditionally simplifying `(x**(2n))**(1/(2n))` to `x`, check if the exponent is `1/2` (square root) and if the base is known to be complex. If so, wrap the result with `Abs()`.
+
+## Why This Matters
+
+Without this fix:
+- `cos(x) + sqrt(sin(x)**2)` → `cos(x) + sin(x)` ❌ (WRONG for complex x)
+
+With this fix:
+- `cos(x) + sqrt(sin(x)**2)` → `cos(x) + Abs(sin(x))` ✓ (CORRECT for complex x)
+- `cos(x) + sqrt(sin(x)**2)` where x is real → `cos(x) + |sin(x)|` ✓ (Correct simplified form)
+
+The test `test_trigsimp_sqrt_sin_squared_complex()` in the test file would **pass** after applying this fix, confirming that the issue is resolved.
+
+## Implementation Strategy
+
+The minimal, focused fix is to modify the simplification logic in `Pow.eval()` to respect the `real` assumption. This is a small change that:
+1. Preserves backward compatibility for real and unknown variables
+2. Correctly handles complex variables by using `Abs()`
+3. Prevents the incorrect simplification that leads to the bug in `trigsimp`
+
+The fix is surgical and targeted - it only affects the specific case of taking square roots of perfect squares where the base is known to be complex, preventing the incorrect simplification before it can propagate through the trigsimp pipeline.

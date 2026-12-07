@@ -1,0 +1,49 @@
+# Analysis of Validator Regex Patterns
+
+## Current State Verification
+
+Examining the provided contents of `django/contrib/auth/validators.py`:
+
+### ASCIIUsernameValidator (Line 8)
+- **Current regex:** `r'\A[\w.@+-]+\Z'`
+- **Status:** ✓ CORRECT - Uses `\A` and `\Z` anchors
+
+### UnicodeUsernameValidator (Line 16)
+- **Current regex:** `r'\A[\w.@+-]+\Z'`
+- **Status:** ✓ CORRECT - Uses `\A` and `\Z` anchors
+
+## Analysis Summary
+
+Both validator classes have already been updated with the correct regex patterns using `\A` and `\Z` anchors instead of `^` and `$`.
+
+### Why This Fix is Correct
+
+**Problem Being Solved:**
+- Python regex `$` matches before a trailing newline character
+- This allowed usernames like `"john\n"` to pass validation incorrectly
+- The `^` anchor at the start has similar (though less problematic) behavior
+
+**Solution Applied:**
+- `\A` - Matches only at the absolute beginning of the string (never before characters)
+- `\Z` - Matches only at the absolute end of the string (never before trailing newlines)
+- These anchors are immune to the newline edge case
+
+### Character Set Validation
+
+Both patterns correctly validate:
+- `\w` - Word characters (letters, digits, underscore in ASCII mode; Unicode letters/digits/underscore in Unicode mode)
+- `.` - Literal dot character
+- `@` - Literal at sign
+- `+` - Literal plus sign
+- `-` - Literal hyphen/dash
+
+The `+` quantifier ensures at least one character is required.
+
+### Mode-Specific Flags
+
+- **ASCIIUsernameValidator:** Uses `re.ASCII` flag to restrict `\w` to ASCII-only characters
+- **UnicodeUsernameValidator:** Uses `flags = 0` (default) to allow full Unicode character set
+
+## Verification Result
+
+✓ **CONFIRMED** - Both validators have been correctly updated with `\A` and `\Z` anchors. The fix prevents trailing newlines (and other edge cases) from being accepted in usernames while maintaining proper validation of legitimate characters.

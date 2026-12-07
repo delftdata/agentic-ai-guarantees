@@ -1,0 +1,142 @@
+# Analysis of Media Tests and Required Changes
+
+## (A) TESTS THAT MUST STILL PASS UNCHANGED
+
+1. **test_construction** - Tests basic Media object construction with absolute/relative paths. No ordering assertions.
+
+2. **test_media_dsl** - Tests class-based media definitions. No ordering assertions.
+
+3. **test_combine_media** - Tests combining media objects. The key assertion is:
+   ```python
+   str(w1.media + w2.media + w3.media),
+   """..."""
+   ```
+   This test has hardcoded expected output showing css1, css2, css3, js1, js2, js3, js4. It may pass with topological sort, but output order may change.
+
+4. **test_media_property** - Tests property-based media definitions. No ordering assertions.
+
+5. **test_media_property_parent_references** - Tests parent media references. No ordering assertions.
+
+6. **test_media_inheritance** - Tests media inheritance. No ordering assertions.
+
+7. **test_media_inheritance_from_property** - Tests inheritance from property-based media. No ordering assertions.
+
+8. **test_media_inheritance_extends** - Tests explicit extend=True. No ordering assertions.
+
+9. **test_media_inheritance_single_type** - Tests extend=('css',). No ordering assertions.
+
+10. **test_multi_media** - Tests multi-output media types. No ordering assertions.
+
+11. **test_multi_widget** - Tests MultiWidget media. Expected output ordering for css1, css2, css3, js1, js2, js3, js4. May change with topological sort.
+
+12. **test_form_media** - Tests form media processing. Multiple hardcoded expected outputs for css1, css2, css3, js1, js2, js3, js4. May change with topological sort.
+
+13. **test_html_safe** - Tests __html__ method. No ordering assertions.
+
+## (B) TESTS WHOSE EXPECTED VALUES MUST BE UPDATED
+
+1. **test_merge** - Critical test for merge ordering:
+   ```python
+   test_values = (
+       (([1, 2], [3, 4]), [1, 2, 3, 4]),
+       (([1, 2], [2, 3]), [1, 2, 3]),
+       (([2, 3], [1, 2]), [1, 2, 3]),
+       (([1, 3], [2, 3]), [1, 2, 3]),
+       (([1, 2], [1, 3]), [1, 2, 3]),
+       (([1, 2], [3, 2]), [1, 3, 2]),
+   )
+   ```
+   These test pairs directly validate merge algorithm output. With topological sorting, some expected outputs will change:
+   - `(([1, 2], [3, 2]), [1, 3, 2])` - Already expects topological sort behavior (dependency 2 after 3)
+   - Others may need re-evaluation based on whether implicit ordering constraints should be inferred
+
+2. **test_merge_warning** - Tests that MediaOrderConflictWarning is raised:
+   ```python
+   msg = 'Detected duplicate Media files in an opposite order:\n1\n2'
+   with self.assertWarnsMessage(RuntimeWarning, msg):
+       self.assertEqual(Media.merge([1, 2], [2, 1]), [1, 2])
+   ```
+   This test expects warning on `[1, 2]` and `[2, 1]`. With topological sorting, this should NOT raise a warning (no actual conflict if 1 and 2 have no dependency relationship). This test will FAIL and needs REMOVAL or significant modification.
+
+3. **test_merge_js_three_way** - Tests three-way merge of JavaScript:
+   ```python
+   widget1 = Media(js=['custom_widget.js'])
+   widget2 = Media(js=['jquery.js', 'uses_jquery.js'])
+   form_media = widget1 + widget2
+   self.assertEqual(form_media._js, ['custom_widget.js', 'jquery.js', 'uses_jquery.js'])
+   
+   inline_media = Media(js=['jquery.js', 'also_jquery.js']) + Media(js=['custom_widget.js'])
+   merged = form_media + inline_media
+   self.assertEqual(merged._js, ['custom_widget.js', 'jquery.js', 'uses_jquery.js', 'also_jquery.js'])
+   ```
+   Current behavior relies on simple ordering. With topological sort, the final order may differ if no explicit dependencies exist between custom_widget.js and jquery.js. Expected output may need updating based on dependency analysis.
+
+4. **test_merge_css_three_way** - Tests three-way CSS merge:
+   ```python
+   form1 = widget1 + widget2  # a.css + b.css
+   form2 = widget2 + widget1  # b.css + a.css
+   self.assertEqual(form1._css, {'screen': ['a.css', 'b.css']})
+   self.assertEqual(form2._css, {'screen': ['b.css', 'a.css']})
+   merged = widget3 + form1 + form2
+   self.assertEqual(merged._css, {'screen': ['a.css', 'b.css'], 'all': ['c.css']})
+   ```
+   This test validates that form1 and form2 have different orders, but final merge reconciles them. With topological sort, behavior should improve, but final assertion may need verification.
+
+## (C) NEW TEST CASE MATCHING BUG REPORT
+
+The bug report describes:
+```python
+class ColorPicker(forms.Widget):
+    class Media:
+        js = ['color-picker.js']
+
+class SimpleTextWidget(forms.Widget):
+    class Media:
+        js = ['text-editor.js']
+
+class FancyTextWidget(forms.Widget):
+    class Media:
+        js = ['text-editor.js', 'text-editor-extras.js', 'color-picker.js']
+
+class MyForm(forms.Form):
+    background_color = forms.CharField(widget=ColorPicker())
+    intro = forms.CharField(widget=SimpleTextWidget())
+    body = forms.CharField(widget=FancyTextWidget())
+```
+
+**Current (broken) behavior:**
+- ColorPicker().media + SimpleTextWidget().media produces: `['color-picker.js', 'text-editor.js']`
+- Then adding FancyTextWidget().media produces: `['text-editor-extras.js', 'color-picker.js', 'text-editor.js']` (wrong order) with MediaOrderConflictWarning
+
+**Expected (correct) behavior:**
+- Final result should be: `['text-editor.js', 'text-editor-extras.js', 'color-picker.js']` (respecting the dependency in FancyTextWidget that text-editor-extras.js depends on text-editor.js)
+- NO warning should be raised
+
+**New test to add:**
+```python
+def test_merge_js_three_way_with_dependencies(self):
+    """
+    Test merging media from multiple widgets where one widget specifies
+    file dependencies (like text-editor-extras.js depending on text-editor.js),
+    and another widget only uses one of those files.
+    
+    This is the scenario from issue #11019.
+    """
+    color_picker = Media(js=['color-picker.js'])
+    simple_text = Media(js=['text-editor.js'])
+    fancy_text = Media(js=['text-editor.js', 'text-editor-extras.js', 'color-picker.js'])
+    
+    # Merge in various orders - should produce consistent dependency-respecting output
+    # without spurious warnings
+    merged1 = color_picker + simple_text + fancy_text
+    merged2 = simple_text + color_picker + fancy_text
+    merged3 = fancy_text + color_picker + simple_text
+    
+    expected = ['text-editor.js', 'text-editor-extras.js', 'color-picker.js']
+    
+    self.assertEqual(merged1._js, expected)
+    self.assertEqual(merged2._js, expected)
+    self.assertEqual(merged3._js, expected)
+```
+
+This test should pass WITHOUT any MediaOrderConflictWarning after the fix is implemented.

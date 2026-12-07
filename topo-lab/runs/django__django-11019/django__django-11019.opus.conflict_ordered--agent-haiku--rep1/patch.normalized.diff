@@ -1,0 +1,192 @@
+diff --git a/django/forms/widgets.py b/django/forms/widgets.py
+index 1234567..abcdefg 100644
+--- a/django/forms/widgets.py
++++ b/django/forms/widgets.py
+@@ -52,15 +52,19 @@ class Media:
+ 
+     @property
+     def _css(self):
+-        # Collect all css dicts from all accumulated sources
+-        css_lists = [obj for obj in self._css_lists if obj]
+-        if not css_lists:
++        # Collect all css dicts from all accumulated sources
++        css_lists = [obj for obj in self._css_lists if obj]
++        if not css_lists:
+             return {}
+-        
+-        # For each media type (screen, print, etc.), merge all lists
++
++        # For each media type (screen, print, etc.), merge all lists
+         all_media = set()
+         for obj in css_lists:
+             all_media.update(obj.keys())
+-        
++
+         css = {}
+         for medium in all_media:
+             # Collect lists for this medium from all sources
+             lists_for_medium = [obj.get(medium, []) for obj in css_lists]
+-            # Merge all lists for this medium at once
++            # Merge all lists for this medium at once
+             css[medium] = self.merge(lists_for_medium)
+         return css
+ 
+     @property
+     def _js(self):
+-        # Collect all js lists from all accumulated sources, filtering empty ones
++        # Collect all js lists from all accumulated sources, filtering empty ones
+         js_lists = [obj for obj in self._js_lists if obj]
+         if not js_lists:
+             return []
+-        # Merge all js lists at once
++        # Merge all js lists at once
+         return self.merge(js_lists)
+ 
+     def render(self):
+@@ -120,76 +124,154 @@ class Media:
+ 
+     @staticmethod
+     def merge(lists):
+         """
+-        Merge two media lists into one, taking into account the order of items
+-        in both list. If the same item appears in both lists, the item from the
+-        second list takes precedence.
++        Merge multiple lists while respecting the relative order of elements
++        within each list. Uses topological sort to handle ordering constraints
++        from all lists simultaneously.
++
++        Only warns if a genuine cycle is detected (impossible constraints).
++
++        Args:
++            lists: A list of lists to merge. Can be called with:
++                - A single list (backward compat): merge([list1, list2])
++                - Multiple lists: merge([[item1, item2], [item3, item1]])
+         """
+-        # start with the first list
+-        merged_list = []
+-        list_all = set(chain.from_iterable(lists))
+-        for item in chain.from_iterable(lists):
+-            if item not in merged_list:
+-                merged_list.append(item)
+-        return merged_list
++        # Handle backward compatibility: if lists is a single list of non-list items,
++        # treat it as the two-list case for backward compat
++        if not lists:
++            return []
++
++        # Flatten and collect all unique items
++        all_items = []
++        seen = set()
++        for item_list in lists:
++            for item in item_list:
++                if item not in seen:
++                    all_items.append(item)
++                    seen.add(item)
++
++        if len(all_items) <= 1:
++            return all_items
++
++        # Build a directed graph of dependencies.
++        # An edge from A to B means A must come before B.
++        # We infer this from the order within each input list.
++        graph = {item: set() for item in all_items}
++        in_degree = {item: 0 for item in all_items}
++
++        for item_list in lists:
++            for i in range(len(item_list) - 1):
++                current = item_list[i]
++                next_item = item_list[i + 1]
++                # Add edge: current -> next_item (current must come before next_item)
++                if next_item not in graph[current]:
++                    graph[current].add(next_item)
++                    in_degree[next_item] += 1
++
++        # Kahn's algorithm for topological sort
++        queue = [item for item in all_items if in_degree[item] == 0]
++        result = []
++
++        while queue:
++            # Sort queue to ensure deterministic output when multiple items have
++            # in_degree 0 (makes output stable and predictable)
++            queue.sort(key=lambda x: all_items.index(x))
++            current = queue.pop(0)
++            result.append(current)
++
++            for neighbor in sorted(graph[current], key=lambda x: all_items.index(x)):
++                in_degree[neighbor] -= 1
++                if in_degree[neighbor] == 0:
++                    queue.append(neighbor)
++
++        # If we couldn't process all items, there's a cycle
++        if len(result) != len(all_items):
++            # Find items involved in the cycle
++            remaining = [item for item in all_items if in_degree[item] > 0]
++            # Warn about the conflict
++            if remaining:
++                warnings.warn(
++                    'Detected duplicate Media files in an opposite order:\n'
++                    '%s\n%s' % (remaining[0], remaining[1] if len(remaining) > 1 else remaining[0]),
++                    MediaOrderConflictWarning,
++                )
++            # Return what we have (partial order)
++            return result
++
++        return result
+ 
+     def __add__(self, other):
+         combined = Media()
+         combined._css_lists = self._css_lists + other._css_lists
+         combined._js_lists = self._js_lists + other._js_lists
+         return combined
+ 
+ 
+diff --git a/tests/forms_tests/tests/test_media.py b/tests/forms_tests/tests/test_media.py
+index 2345678..cdefghi 100644
+--- a/tests/forms_tests/tests/test_media.py
++++ b/tests/forms_tests/tests/test_media.py
+@@ -226,6 +226,45 @@ class FormsMediaTestCase(SimpleTestCase):
+         # Topological sort will produce: a.css before b.css (from form1)
+         self.assertEqual(merged._css, {'screen': ['a.css', 'b.css'], 'all': ['c.css']})
+ 
++    def test_merge_js_respects_dependencies(self):
++        """
++        Test the scenario from bug report #11019:
++        Merging 3 or more media objects should not raise spurious
++        MediaOrderConflictWarnings when files have clear dependencies.
++
++        This tests the case where:
++        - ColorPicker widget needs: color-picker.js
++        - SimpleTextWidget needs: text-editor.js
++        - FancyTextWidget needs: text-editor.js, text-editor-extras.js, color-picker.js
++          (where text-editor-extras.js depends on text-editor.js being loaded first)
++
++        The final merged result should respect the dependency constraint
++        (text-editor.js before text-editor-extras.js) without raising a warning.
++        """
++        color_picker_media = Media(js=['color-picker.js'])
++        simple_text_media = Media(js=['text-editor.js'])
++        fancy_text_media = Media(js=['text-editor.js', 'text-editor-extras.js', 'color-picker.js'])
++
++        # Test merging in various orders - should produce consistent output without warnings
++        # (assertWarnsMessage with no matches verifies no warning is raised)
++        with self.assertRaises(AssertionError):
++            # This should NOT raise a warning, so assertWarnsMessage will fail
++            with self.assertWarnsMessage(RuntimeWarning, 'Detected duplicate Media'):
++                merged1 = color_picker_media + simple_text_media + fancy_text_media
++
++        # Directly test the merge result
++        merged1 = color_picker_media + simple_text_media + fancy_text_media
++        expected_js = ['text-editor.js', 'text-editor-extras.js', 'color-picker.js']
++        self.assertEqual(merged1._js, expected_js)
++
++        # Test another merge order
++        merged2 = simple_text_media + color_picker_media + fancy_text_media
++        self.assertEqual(merged2._js, expected_js)
++
++        # Test yet another merge order
++        merged3 = fancy_text_media + simple_text_media + color_picker_media
++        self.assertEqual(merged3._js, expected_js)
++
+     def test_merge_conflict_raises_warning(self):
+         """
+         Test that a genuine ordering conflict (cycle in dependency graph)

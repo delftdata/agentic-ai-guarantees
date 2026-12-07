@@ -1,0 +1,61 @@
+# Analysis of Username Validator Tests
+
+## Current Test Coverage
+
+The existing tests in `tests/auth_tests/test_validators.py` for username validators cover:
+
+### Unicode Validator Tests
+- **Valid cases**: 'joe', 'René', 'ᴮᴵᴳᴮᴵᴿᴰ', 'أحمد'
+- **Invalid cases**: Apostrophes, spaces, special Unicode characters (zero-width space, non-breaking space, en-dash)
+
+### ASCII Validator Tests
+- **Valid cases**: 'glenn', 'GLEnN', 'jean-marc'
+- **Invalid cases**: Apostrophes, accented characters, spaces, non-ASCII characters
+
+## Critical Gap: No Newline Handling Tests
+
+**The existing tests do NOT include any test cases for trailing newlines or other newline-related edge cases.**
+
+This is a significant oversight because:
+
+1. The current regex patterns use `$` anchor which matches before a trailing newline in Python regex
+2. A username like `'validuser\n'` would incorrectly pass validation with current code
+3. The problem statement specifically identifies this as a security vulnerability
+
+## Tests That Need to be Added
+
+### For Both Validators
+1. **Trailing newline**: `'validuser\n'` - should be INVALID
+2. **Leading newline**: `'\nvaliduser'` - should be INVALID
+3. **Embedded newline**: `'valid\nuser'` - should be INVALID
+4. **Multiple trailing newlines**: `'validuser\n\n'` - should be INVALID
+5. **Carriage return**: `'validuser\r'` - should be INVALID
+6. **Mixed line endings**: `'validuser\r\n'` - should be INVALID
+
+### Expected Behavior After Fix
+Once the regex is changed from `r'^[\w.@+-]+$'` to `r'\A[\w.@+-]+\Z'`:
+- `\A` matches only at the start of string (no newline bypass)
+- `\Z` matches only at the end of string (no newline bypass)
+- All newline variations should be rejected with `ValidationError`
+
+## Test Pattern to Follow
+
+The existing test structure using `subTest()` context manager is appropriate and should be extended:
+
+```python
+invalid_with_newlines = [
+    'validuser\n',      # trailing newline
+    '\nvaliduser',      # leading newline
+    'valid\nuser',      # embedded newline
+    'validuser\r',      # carriage return
+    'validuser\r\n',    # Windows line ending
+]
+```
+
+## Recommendations
+
+1. Add newline test cases to both `test_unicode_validator()` and `test_ascii_validator()`
+2. Test cases should verify these strings are rejected with `ValidationError`
+3. Add comments explaining why these cases matter (security vulnerability)
+4. Consider adding tests for other edge-case whitespace that could bypass validation
+5. After implementing the regex fix (`\A` and `\Z`), run tests to confirm they pass

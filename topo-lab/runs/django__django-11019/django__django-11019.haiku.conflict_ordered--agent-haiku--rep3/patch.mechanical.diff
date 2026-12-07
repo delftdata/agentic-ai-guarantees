@@ -1,0 +1,188 @@
+diff --git a/django/forms/widgets.py b/django/forms/widgets.py
+index 02aa32b207..2c482bec1c 100644
+--- a/django/forms/widgets.py
++++ b/django/forms/widgets.py
+@@ -63,18 +63,21 @@ class Media:
+         # filter(None, ...) avoids calling merge with empty dicts.
+         for obj in filter(None, self._css_lists[1:]):
+             css = {
+-                medium: self.merge(css.get(medium, []), obj.get(medium, []))
++                medium: self._merge_lists(css.get(medium, []), obj.get(medium, []))
+                 for medium in css.keys() | obj.keys()
+             }
+         return css
+ 
+     @property
+     def _js(self):
+-        js = self._js_lists[0]
+-        # filter(None, ...) avoids calling merge() with empty lists.
+-        for obj in filter(None, self._js_lists[1:]):
+-            js = self.merge(js, obj)
+-        return js
++        # Collect all js lists to merge globally
++        js_lists = [js for js in self._js_lists if js]
++        if not js_lists:
++            return []
++        if len(js_lists) == 1:
++            return js_lists[0]
++        # Use global merge for multiple lists
++        return self._merge_lists_global(js_lists)
+ 
+     def render(self):
+         return mark_safe('\n'.join(chain.from_iterable(getattr(self, 'render_' + name)() for name in MEDIA_TYPES)))
+@@ -114,6 +117,111 @@ class Media:
+             return Media(**{str(name): getattr(self, '_' + name)})
+         raise KeyError('Unknown media type "%s"' % name)
+ 
++    @staticmethod
++    def _topological_sort(items, graph):
++        """
++        Perform a topological sort on items using the dependency graph.
++        
++        Args:
++            items: List of unique items to sort
++            graph: Dict mapping each item to a list of items that must come before it
++        
++        Returns:
++            Sorted list if acyclic, None if circular dependency detected
++        """
++        # Build in-degree count and adjacency list
++        in_degree = {item: 0 for item in items}
++        adjacency = {item: [] for item in items}
++        
++        # Count incoming edges
++        for item in items:
++            if item in graph:
++                for predecessor in graph[item]:
++                    if predecessor in adjacency:
++                        adjacency[predecessor].append(item)
++                        in_degree[item] += 1
++        
++        # Kahn's algorithm for topological sort
++        queue = [item for item in items if in_degree[item] == 0]
++        result = []
++        
++        while queue:
++            # Sort to ensure deterministic output when multiple items have no dependencies
++            queue.sort()
++            current = queue.pop(0)
++            result.append(current)
++            
++            for neighbor in adjacency[current]:
++                in_degree[neighbor] -= 1
++                if in_degree[neighbor] == 0:
++                    queue.append(neighbor)
++        
++        # If not all items were processed, there's a cycle
++        if len(result) != len(items):
++            return None
++        
++        return result
++
++    @staticmethod
++    def _merge_lists_global(lists):
++        """
++        Merge multiple lists while respecting ordering constraints from all lists.
++        
++        This method collects all ordering constraints from all input lists and
++        performs a topological sort, rather than merging pairwise which can
++        introduce spurious constraints.
++        
++        Args:
++            lists: List of lists to merge
++        
++        Returns:
++            Merged list respecting all ordering constraints
++        """
++        if not lists:
++            return []
++        
++        # Collect all unique items
++        all_items = set()
++        for lst in lists:
++            all_items.update(lst)
++        
++        if not all_items:
++            return []
++        
++        # Build a graph of ordering constraints
++        # graph[item] = set of items that must come before item
++        graph = {item: set() for item in all_items}
++        
++        # Extract constraints from each input list
++        for lst in lists:
++            for i, item in enumerate(lst):
++                # All preceding items in this list must come before this item
++                for predecessor in lst[:i]:
++                    graph[item].add(predecessor)
++        
++        # Perform topological sort
++        sorted_items = Media._topological_sort(list(all_items), graph)
++        
++        if sorted_items is None:
++            # Circular dependency detected - this is a real conflict
++            # Try to merge sequentially with warnings as a fallback
++            warnings.warn(
++                'Circular dependency detected in Media files. '
++                'Unable to resolve ordering.',
++                MediaOrderConflictWarning,
++            )
++            # Return concatenation of all lists as fallback
++            result = []
++            seen = set()
++            for lst in lists:
++                for item in lst:
++                    if item not in seen:
++                        result.append(item)
++                        seen.add(item)
++            return result
++        
++        return sorted_items
++
+     @staticmethod
+     def merge(list_1, list_2):
+         """
+@@ -124,30 +232,20 @@ class Media:
+         For static assets it can be important to have them included in the DOM
+         in a certain order. In JavaScript you may not be able to reference a
+         global or in CSS you might want to override a style.
++        
++        This method is kept for backward compatibility. For merging multiple
++        lists, use _merge_lists_global instead.
+         """
+-        # Start with a copy of list_1.
+-        combined_list = list(list_1)
+-        last_insert_index = len(list_1)
+-        # Walk list_2 in reverse, inserting each element into combined_list if
+-        # it doesn't already exist.
+-        for path in reversed(list_2):
+-            try:
+-                # Does path already exist in the list?
+-                index = combined_list.index(path)
+-            except ValueError:
+-                # Add path to combined_list since it doesn't exist.
+-                combined_list.insert(last_insert_index, path)
+-            else:
+-                if index > last_insert_index:
+-                    warnings.warn(
+-                        'Detected duplicate Media files in an opposite order:\n'
+-                        '%s\n%s' % (combined_list[last_insert_index], combined_list[index]),
+-                        MediaOrderConflictWarning,
+-                    )
+-                # path already exists in the list. Update last_insert_index so
+-                # that the following elements are inserted in front of this one.
+-                last_insert_index = index
+-        return combined_list
++        # Use the global merge strategy with both lists
++        return Media._merge_lists_global([list_1, list_2])
++
++    @staticmethod
++    def _merge_lists(list_1, list_2):
++        """
++        Merge two lists using the global merge strategy.
++        This is used by the _css property for consistency.
++        """
++        return Media._merge_lists_global([list_1, list_2])
+ 
+     def __add__(self, other):
+         combined = Media()

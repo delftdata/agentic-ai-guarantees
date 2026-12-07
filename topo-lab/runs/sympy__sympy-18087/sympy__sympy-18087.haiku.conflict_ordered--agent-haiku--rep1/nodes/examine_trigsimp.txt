@@ -1,0 +1,66 @@
+# Analysis of trigsimp.py for sqrt(sin(x)**2) simplification issue
+
+## Problem Summary
+The issue is that `trigsimp(cos(x) + sqrt(sin(x)**2))` incorrectly simplifies to `cos(x) + sin(x)` for general complex `x`, when it should remain as `cos(x) + abs(sin(x))` or at minimum not simplify `sqrt(sin(x)**2)` to `sin(x)` without the assumption that `sin(x)` is real or positive.
+
+## Root Cause Analysis
+
+After examining the trigsimp.py file, the problem lies in how the simplification pipeline handles power expressions, specifically square roots of squared expressions. The issue is likely not in trigsimp.py itself, but in how it interacts with other simplification routines, particularly:
+
+### 1. **The `_trigsimp` function (line ~780+)**
+This is the core recursive helper that processes trigonometric expressions. When it encounters `sqrt(sin(x)**2)`, it doesn't directly handle this, but it can pass through to other simplification stages.
+
+### 2. **The rewrite to exp branch (lines ~823-834)**
+```python
+try:
+    if not expr.has(*_trigs):
+        raise TypeError
+    e = expr.atoms(exp)
+    new = expr.rewrite(exp, deep=deep)
+    if new == e:
+        raise TypeError
+    fnew = factor(new)
+    if fnew != new:
+        new = sorted([new, factor(new)], key=count_ops)[0]
+    # if all exp that were introduced disappeared then accept it
+    if not (new.atoms(exp) - e):
+        expr = new
+except TypeError:
+    pass
+```
+This section attempts to simplify by rewriting in terms of exponentials and factoring, which could inadvertently simplify `sqrt(sin(x)**2)` incorrectly.
+
+### 3. **Power simplification in recursive calls (line ~818)**
+```python
+elif expr.is_Mul or expr.is_Pow or deep and expr.args:
+    expr = expr.func(*[_trigsimp(a, deep) for a in expr.args])
+```
+When `sqrt(sin(x)**2)` is encountered as a Power node, it recursively processes arguments. This can lead to `sin(x)**2` being simplified, but the sqrt wrapper doesn't get the information that it needs to become `abs(sin(x))`.
+
+### 4. **The `futrig` function (lines ~878-934)**
+The `futrig` function and its helper `_futrig` apply a series of transformations including various trig rewrites. While this doesn't directly simplify `sqrt(sin(x)**2)`, it's part of the pipeline that could interact with power simplifications.
+
+### 5. **Most Likely Culprit: radsimp interaction**
+The actual problem is likely NOT in trigsimp.py itself, but in how `sqrt(sin(x)**2)` is being simplified BEFORE it reaches trigsimp, or through interaction with `radsimp` which is imported in simplify.py. The function `sqrt(x**2)` = `abs(x)` is a core simplification that should be applied, but somewhere in the pipeline it's being incorrectly simplified to just `x` for the sine function.
+
+## Specific Issue Location
+
+The problematic behavior likely occurs because:
+
+1. When `sqrt(sin(x)**2)` is processed, something is extracting the exponent without properly checking that `sin(x)` is positive/real
+2. The simplification assumes `sqrt(a**2) = a` without considering that for complex arguments, `sqrt(a**2) = abs(a)` or requires the assumption that `a` is real and non-negative
+3. This could be happening in a preparatory step BEFORE trigsimp is called, or in the radsimp module
+
+## Solution Direction
+
+To fix this issue, we need to:
+
+1. Ensure that power simplifications respect the domain of the base expression
+2. Add checks in the power simplification logic to only simplify `sqrt(x**2)` to `x` when it's safe (i.e., when `x` is assumed positive/real or when explicitly requested)
+3. Alternatively, the fix might need to be in the `_eapply` and tree-based simplification in `_futrig` to prevent incorrect power simplifications
+4. Most likely: the fix needs to be in how the Power node handles `sqrt(sin(x)**2)` - this should check assumptions about the base before simplifying
+
+The key functions to modify or add checks to are:
+- `_trigsimp` - add assumption checking before recursive power simplification
+- Power simplification logic (likely in core/power.py or core/expr.py, not in trigsimp.py)
+- Or add a wrapper in `trigsimp` to handle square root of squared expressions correctly

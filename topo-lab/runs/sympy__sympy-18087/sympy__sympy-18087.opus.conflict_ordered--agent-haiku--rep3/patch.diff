@@ -1,0 +1,67 @@
+```diff
+--- a/sympy/simplify/fu.py
++++ b/sympy/simplify/fu.py
+@@ -440,6 +440,10 @@ def _TR56(rv, f, g, h, max, pow):
+         if (rv.exp > max) == True:
+             return rv
++        # Only apply transformation if exponent is a positive even integer
++        # This prevents incorrect transformations on fractional exponents like
++        # those in sqrt(sin(x)**2) = sin(x)**Rational(1,2) (issue 18087)
++        if not (rv.exp.is_integer and rv.exp > 0 and rv.exp.is_even):
++            return rv
+         if rv.exp == 2:
+             return h(g(rv.base.args[0])**2)
+         else:
+--- a/sympy/simplify/tests/test_fu.py
++++ b/sympy/simplify/tests/test_fu.py
+@@ -31,6 +31,22 @@ def test__TR56():
+     # issue 17137
+     assert T(sin(x)**I, sin, cos, h, 4, True) == sin(x)**I
+     assert T(sin(x)**(2*I + 1), sin, cos, h, 4, True) == sin(x)**(2*I + 1)
++
++    # Regression test for issue 18087: fractional exponents should not be transformed
++    # sqrt(sin(x)**2) = sin(x)**Rational(1,2) should not be transformed
++    assert T(sin(x)**Rational(1, 2), sin, cos, h, 4, False) == sin(x)**Rational(1, 2)
++    assert T(sin(x)**Rational(1, 2), sin, cos, h, 4, True) == sin(x)**Rational(1, 2)
++    # sqrt(cos(x)**2) similarly should not be transformed
++    h2 = lambda x: 1 - x
++    assert T(cos(x)**Rational(1, 2), cos, sin, h2, 4, False) == cos(x)**Rational(1, 2)
++    assert T(cos(x)**Rational(1, 2), cos, sin, h2, 4, True) == cos(x)**Rational(1, 2)
++    # Odd integer powers should NOT be transformed by TR5/TR6
++    assert T(sin(x)**3, sin, cos, h, 4, False) == sin(x)**3
++    assert T(sin(x)**5, sin, cos, h, 4, False) == sin(x)**5
++    assert T(cos(x)**3, cos, sin, h2, 4, False) == cos(x)**3
++    assert T(cos(x)**5, cos, sin, h2, 4, False) == cos(x)**5
+ 
+ 
+ def test_TR5():
+@@ -48,6 +64,28 @@ def test_TR6():
+     assert TR6(cos(x)**4) == (-sin(x)**2 + 1)**2
+ 
+ 
++def test_TR5_TR6_regression_issue_18087():
++    """
++    Regression test for issue 18087.
++    
++    Test that trigsimp(cos(x) + sqrt(sin(x)**2)) is NOT simplified to 
++    cos(x) + sin(x) for a general complex symbol x.
++    
++    The problem was that sqrt(sin(x)**2) = sin(x)**Rational(1,2) was being
++    incorrectly transformed as though it were an even integer power.
++    """
++    # Fractional exponents should NOT be transformed
++    assert TR5(sin(x)**Rational(1, 2)) == sin(x)**Rational(1, 2)
++    assert TR5(sin(x)**Rational(3, 2)) == sin(x)**Rational(3, 2)
++    assert TR6(cos(x)**Rational(1, 2)) == cos(x)**Rational(1, 2)
++    assert TR6(cos(x)**Rational(3, 2)) == cos(x)**Rational(3, 2)
++    
++    # Odd integer powers should NOT be transformed by TR5/TR6
++    assert TR5(sin(x)**3) == sin(x)**3
++    assert TR5(sin(x)**5) == sin(x)**5
++    assert TR6(cos(x)**3) == cos(x)**3
++    assert TR6(cos(x)**5) == cos(x)**5
++
+ def test_TR7():
+     assert TR7(cos(x)**2) == cos(2*x)/2 + S.Half
+     assert TR7(cos(x)**2 + 1) == cos(2*x)/2 + Rational(3, 2)
+```

@@ -1,0 +1,93 @@
+I'll analyze the fix by examining how the new `Media.merge()` implementation handles the test case.
+
+## Test Case Analysis
+
+The test case `test_merge_three_widgets_with_dependencies` has:
+- ColorPicker: `['color-picker.js']`
+- SimpleTextWidget: `['text-editor.js']`
+- FancyTextWidget: `['text-editor.js', 'text-editor-extras.js', 'color-picker.js']`
+
+These are merged in a form in order: ColorPicker, SimpleTextWidget, FancyTextWidget.
+
+## How the Fix Works
+
+### Step 1: Initial Media Combination in Form
+When the form accesses `.media`, it combines widget media via `__add__` which builds up `_css_lists` and `_js_lists`.
+
+The `_js` property then merges all lists via the `merge()` method.
+
+### Step 2: First Merge (ColorPicker + SimpleTextWidget)
+Input: `['color-picker.js']` + `['text-editor.js']`
+
+New algorithm:
+- All items: `['color-picker.js', 'text-editor.js']`
+- Dependencies from list_1: `text-editor.js` must come after `color-picker.js`
+- Dependencies from list_2: (no constraints, only one item)
+- No items appear in both lists in opposite order
+- **No warning issued**
+- Topological sort produces: `['color-picker.js', 'text-editor.js']`
+
+### Step 3: Second Merge (Result + FancyTextWidget)
+Input: `['color-picker.js', 'text-editor.js']` + `['text-editor.js', 'text-editor-extras.js', 'color-picker.js']`
+
+New algorithm:
+- All items: `['color-picker.js', 'text-editor.js', 'text-editor-extras.js']`
+- Dependencies from list_1:
+  - `text-editor.js` must come after `color-picker.js`
+- Dependencies from list_2:
+  - `text-editor-extras.js` must come after `text-editor.js`
+  - `color-picker.js` must come after `text-editor-extras.js`
+- Conflict detection: Check if any pair appears in both lists in opposite orders
+  - `color-picker.js` before `text-editor.js` in list_1
+  - `color-picker.js` after `text-editor-extras.js` in list_2
+  - But these involve different pairs relative to each other, so this needs deeper analysis
+
+Let me trace the conflict detection more carefully:
+
+For items that appear in both lists:
+- Both lists contain: `color-picker.js`, `text-editor.js`
+  - List_1 order: `color-picker.js` (index 0) before `text-editor.js` (index 1)
+  - List_2 order: `text-editor.js` (index 1) before `color-picker.js` (index 2)
+  - **CONFLICT DETECTED** - this would trigger a warning
+
+However, the new algorithm's topological sorting should still produce the correct result despite the warning, because it merges all constraints together.
+
+## Critical Issue with the Fix
+
+Upon careful review, I see a problem: **The conflict detection logic is still being triggered**, which would emit a warning even with the new topological sort algorithm.
+
+The issue is that the conflict detection compares whether items appear in both lists with opposite orderings:
+- In list_1: `color-picker.js` at position 0, `text-editor.js` at position 1 → color-picker BEFORE text-editor
+- In list_2: `text-editor.js` at position 1, `color-picker.js` at position 2 → text-editor BEFORE color-picker
+
+This would still trigger the warning: "Detected duplicate Media files in an opposite order: color-picker.js, text-editor.js"
+
+## Why This Happens
+
+The root cause is that the intermediate merge creates a spurious constraint (color-picker before text-editor) that conflicts with the actual dependency from FancyTextWidget. The fix's topological sort algorithm correctly resolves this to the proper order, BUT the warning is still issued because two items do appear in genuinely opposite orders in the two input lists.
+
+## What the Fix Actually Needs
+
+The fix should distinguish between:
+1. **Genuine conflicts**: Two items are explicitly ordered differently in BOTH source lists
+2. **Transitive conflicts**: An intermediate ordering constraint conflicts with a later explicit constraint
+
+The current fix detects case 1 correctly but doesn't suppress the warning for case 2 (transitive/artificial conflicts).
+
+## Expected Behavior vs Actual
+
+Based on the problem statement:
+- Expected: No warning, result = `['text-editor.js', 'text-editor-extras.js', 'color-picker.js']`
+- Actual with this fix: **Still produces a warning**, but correct ordering
+
+The topological sort algorithm IS correct and produces the right output, but the warning detection is still too aggressive and doesn't account for the fact that one of the conflicting orderings is artificial (from an intermediate merge).
+
+## Conclusion
+
+The fix is **partially correct**:
+✓ Produces correct ordering via topological sort
+✗ Still emits spurious MediaOrderConflictWarning
+
+The test case `test_merge_three_widgets_with_dependencies` will **FAIL** because it expects no warning to be raised, but the conflict detection code will still trigger one when merging the intermediate result with FancyTextWidget's media.
+
+**The fix requires an additional refinement** to suppress warnings for transitive/artificial ordering conflicts that are resolved by the topological sort algorithm, or to change the conflict detection to only warn about genuine contradictions that cannot be topologically resolved.

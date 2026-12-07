@@ -1,0 +1,45 @@
+diff --git a/sympy/simplify/fu.py b/sympy/simplify/fu.py
+--- a/sympy/simplify/fu.py
++++ b/sympy/simplify/fu.py
+@@ -501,12 +501,9 @@ def _TR56(rv, f, g, h, max, pow):
+         # change is not going to allow a simplification as far as I can tell.
+         if not (rv.is_Pow and rv.base.func == f):
+             return rv
+-        if not rv.exp.is_real:
++        if not (rv.exp.is_integer and rv.exp.is_positive):
+             return rv
+ 
+-        if (rv.exp < 0) == True:
+-            return rv
+         if (rv.exp > max) == True:
+             return rv
+         if rv.exp == 2:
+diff --git a/sympy/simplify/tests/test_trigsimp.py b/sympy/simplify/tests/test_trigsimp.py
+--- a/sympy/simplify/tests/test_trigsimp.py
++++ b/sympy/simplify/tests/test_trigsimp.py
+@@ -417,6 +417,25 @@ def test_Piecewise():
+         Piecewise((e1, e3 < s2), (e3, True))
+ 
+ 
++def test_issue_18087():
++    # trigsimp should not incorrectly simplify sqrt(sin(x)**2) to sin(x)
++    # for general complex x (issue #18087)
++    x = Symbol('x')
++    expr = cos(x) + sqrt(sin(x)**2)
++    result = trigsimp(expr)
++    # it must NOT simplify to cos(x) + sin(x) for general complex x
++    assert result != cos(x) + sin(x)
++    # the acceptable results leave the sqrt (or rewrite it as Abs)
++    from sympy import Abs
++    assert result in (cos(x) + sqrt(sin(x)**2), cos(x) + Abs(sin(x)))
++
++    # for real x, sqrt(sin(x)**2) is Abs(sin(x)) already at construction
++    xr = Symbol('x', real=True)
++    expr_real = cos(xr) + sqrt(sin(xr)**2)
++    result_real = trigsimp(expr_real)
++    assert result_real != cos(xr) + sin(xr)
++    assert result_real in (cos(xr) + Abs(sin(xr)), cos(xr) + sqrt(sin(xr)**2))
++
++
+ def test_trigsimp_old():
+     x, y = symbols('x,y')

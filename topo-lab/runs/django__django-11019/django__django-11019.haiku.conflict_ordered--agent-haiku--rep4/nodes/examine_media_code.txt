@@ -1,0 +1,77 @@
+# Analysis of the Media Class Implementation
+
+## Current Implementation Overview
+
+The `Media` class in `django/forms/widgets.py` manages CSS and JavaScript dependencies for Django forms and widgets. It has the following key components:
+
+### Data Structure
+- `_css_lists`: List of CSS dictionaries (by medium type)
+- `_js_lists`: List of JavaScript lists
+- These are accumulated when Media objects are added together via `__add__`
+
+### Properties
+- `_css`: Lazily merges all CSS dictionaries in `_css_lists`
+- `_js`: Lazily merges all JS lists in `_js_lists`
+
+### The `merge()` Static Method (Lines 127-155)
+This is the core of the problem. Current behavior:
+
+1. Starts with a copy of `list_1`
+2. Iterates through `list_2` **in reverse**
+3. For each path in reversed `list_2`:
+   - If path exists in `combined_list`, updates `last_insert_index` to that position
+   - If path doesn't exist, inserts it at `last_insert_index`
+4. Warns if an element is found at index > `last_insert_index` (order conflict)
+
+### The Problem
+
+When merging 3 or more media objects, the order of additions creates artificial constraints:
+
+**Example from issue:**
+1. `ColorPicker().media` = `['color-picker.js']`
+2. `SimpleTextWidget().media` = `['text-editor.js']`
+3. `FancyTextWidget().media` = `['text-editor.js', 'text-editor-extras.js', 'color-picker.js']`
+
+**Step-by-step execution:**
+1. `ColorPicker + SimpleTextWidget`:
+   - merge(['color-picker.js'], ['text-editor.js'])
+   - Result: ['color-picker.js', 'text-editor.js']
+   - **Constraint created: color-picker.js must come before text-editor.js**
+
+2. `(Result) + FancyTextWidget`:
+   - merge(['color-picker.js', 'text-editor.js'], ['text-editor.js', 'text-editor-extras.js', 'color-picker.js'])
+   - Reverse iteration: ['color-picker.js', 'text-editor-extras.js', 'text-editor.js']
+   - Process 'color-picker.js': found at index 0, sets `last_insert_index = 0`
+   - Process 'text-editor-extras.js': not found, inserts at index 0 → ['text-editor-extras.js', 'color-picker.js', 'text-editor.js']
+   - Process 'text-editor.js': found at index 2, but `2 > 0` (last_insert_index) → **FALSE WARNING**
+   - **Final result violates the actual dependency: text-editor.js should come before text-editor-extras.js**
+
+## Root Cause
+
+The `merge()` function doesn't track **why** elements are in certain positions. It treats all order conflicts equally, even when:
+- One conflict is a true ordering constraint (from dependencies)
+- Another is an artificial constraint (from prior merges)
+
+The algorithm assumes that if an element appears in a combined list, all elements that should come before it are already there. But with multiple merges, this assumption breaks down.
+
+## Why the Warning is Incorrect
+
+The warning message shows `'text-editor-extras.js'` and `'text-editor.js'` as the conflicting pair, but actually the real conflict is between `'color-picker.js'` and `'text-editor.js'` (the artificial constraint from step 1 that shouldn't exist).
+
+## What Should Happen
+
+For the given scenario, the correct output should be:
+- `['text-editor.js', 'text-editor-extras.js', 'color-picker.js']`
+
+This satisfies:
+- The dependency: text-editor.js before text-editor-extras.js
+- Independence: color-picker.js can be anywhere (no dependencies)
+- No MediaOrderConflictWarning should be raised
+
+## Solution Approach Needed
+
+The merge algorithm needs to:
+1. Better handle transitive constraints from multiple merges
+2. Detect only **genuine** ordering conflicts (where actual dependencies are violated)
+3. Avoid false warnings when multiple valid orderings exist
+4. Possibly track ordering information more comprehensively rather than just updating `last_insert_index` reactively

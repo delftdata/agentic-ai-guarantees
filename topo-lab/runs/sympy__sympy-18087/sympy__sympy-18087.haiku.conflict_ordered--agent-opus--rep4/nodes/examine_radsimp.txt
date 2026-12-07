@@ -1,0 +1,28 @@
+The issue with `cos(x)+sqrt(sin(x)**2)` being incorrectly simplified to `cos(x)+sin(x)` for general complex `x` is **not** located in `radsimp.py`.
+
+## Analysis
+
+Looking through `sympy/simplify/radsimp.py`, I checked all the functions that deal with radicals and square roots:
+
+- **`radsimp`** and its helper `handle`: These are concerned with *rationalizing denominators* — removing square roots from denominators. For `cos(x) + sqrt(sin(x)**2)`, there is no denominator with radicals, so `fraction()` returns `(cos(x) + sqrt(sin(x)**2), 1)`. The `handle` function would hit the `d.is_Atom` / numerator-is-atom early returns and not transform `sqrt(sin(x)**2)` into `sin(x)`.
+
+- **`collect_sqrt`** / **`collect_const`**: These only *collect* common radical factors together (e.g. `a*sqrt(2) + b*sqrt(2) -> sqrt(2)*(a+b)`). They restrict handling to numeric radicals (`m.is_number` checks). They never rewrite `sqrt(sin(x)**2)` to `sin(x)`.
+
+- **`collect_abs`**: Deals with `Abs`, not relevant here.
+
+- **`split_surds`**, **`rad_rationalize`**, **`_split_gcd`**: These operate on expressions "whose squares are positive rationals" — they are strictly numeric and would never touch `sqrt(sin(x)**2)`.
+
+- **`fraction`**, `numer`, `denom`: Purely structural numerator/denominator splitting; no simplification of `sqrt(sin(x)**2)`.
+
+## Conclusion
+
+`radsimp.py` is **not** the source of the bug. The incorrect reduction `sqrt(sin(x)**2) -> sin(x)` is a `Pow`-level simplification: `Pow(Pow(sin(x), 2), 1/2)` being flattened to `sin(x)`. This happens because `sqrt(z**2) == z` only holds when `z` is real/nonnegative, but the code performing this rewrite doesn't check that `sin(x)` is real/extended-real for general complex `x`.
+
+The actual fix should be sought in the power-simplification logic, specifically:
+
+- **`sympy/core/power.py`** — `Pow._eval_power` (which handles `(b**e)**other`, combining exponents like `(sin(x)**2)**(1/2) -> sin(x)**1`). The condition that allows combining the exponents when the inner base's sign is unknown is too permissive.
+- Possibly **`sympy/simplify/powsimp.py`** / **`sympy/simplify/fu.py`** used by `trigsimp`.
+
+The reason it works correctly when `x` is real is precisely that the assumption machinery then knows `sin(x)` is real, confirming this is an assumptions/`Pow`-exponent-combination issue, not a radsimp issue. The fix belongs in `power.py` (ensure `(b**2)**(1/2)` only collapses to `b` when `b` is known nonnegative/real, otherwise yield `Abs(b)` or leave unevaluated), not in `radsimp.py`.
+
+No change to `sympy/simplify/radsimp.py` is warranted for this bug.

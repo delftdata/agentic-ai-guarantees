@@ -1,0 +1,55 @@
+## Analysis of Username Validator Regex Patterns
+
+### Problem Identification
+
+Both `ASCIIUsernameValidator` and `UnicodeUsernameValidator` in `django/contrib/auth/validators.py` use the regex pattern:
+
+```
+r'^[\w.@+-]+$'
+```
+
+### Root Cause
+
+In Python's regular expression engine, the `$` anchor matches at two positions:
+1. At the absolute end of the string
+2. Just **before** a trailing newline character (`\n`)
+
+This means a username like `"validname\n"` incorrectly passes validation, because `$` matches the position immediately before the terminating newline. The intent of the validators is to allow only word characters plus `.`, `@`, `+`, and `-`, with no trailing newline permitted.
+
+### The Fix
+
+Replace the `^` and `$` anchors with `\A` and `\Z`:
+
+```
+r'\A[\w.@+-]+\Z'
+```
+
+- `\A` matches **only** at the absolute start of the string (no newline-related quirks)
+- `\Z` matches **only** at the absolute end of the string, and does **not** match before a trailing newline
+
+This change rejects usernames ending with a newline while preserving all other behavior. The `flags` attribute (`re.ASCII` for ASCII, `0` for Unicode) and the `message`/`code` attributes remain unchanged. Because both validators are `@deconstructible` and referenced by import path, no new migration is required.
+
+### Deliverable Diff
+
+```diff
+--- a/django/contrib/auth/validators.py
++++ b/django/contrib/auth/validators.py
+@@ -7,7 +7,7 @@ from django.utils.translation import gettext_lazy as _
+ 
+ @deconstructible
+ class ASCIIUsernameValidator(validators.RegexValidator):
+-    regex = r'^[\w.@+-]+$'
++    regex = r'\A[\w.@+-]+\Z'
+     message = _(
+         'Enter a valid username. This value may contain only English letters, '
+         'numbers, and @/./+/-/_ characters.'
+@@ -17,7 +17,7 @@ class ASCIIUsernameValidator(validators.RegexValidator):
+ 
+ @deconstructible
+ class UnicodeUsernameValidator(validators.RegexValidator):
+-    regex = r'^[\w.@+-]+$'
++    regex = r'\A[\w.@+-]+\Z'
+     message = _(
+         'Enter a valid username. This value may contain only letters, '
+         'numbers, and @/./+/-/_ characters.'
+```

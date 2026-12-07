@@ -1,0 +1,65 @@
+# Analysis of Media Class Implementation
+
+## Current Implementation Overview
+
+The `Media` class in `django/forms/widgets.py` handles merging CSS and JavaScript resources for Django forms. The issue described involves the `merge()` static method, which is responsible for combining lists of media files while maintaining order and detecting conflicts.
+
+## Key Components
+
+### Media Storage Structure
+- `_css_lists`: List of CSS dictionaries (one per medium type)
+- `_js_lists`: List of JS lists
+- Properties `_css` and `_js` merge these lists by calling `merge()` repeatedly
+
+### The `merge()` Method (lines 128-153)
+
+**Current Algorithm:**
+1. Starts with a copy of `list_1`
+2. Iterates through `list_2` in reverse order
+3. For each item in `list_2`:
+   - If item already exists in `combined_list`: records its index
+   - If item doesn't exist: inserts it at `last_insert_index`
+4. When an item exists, checks if `index > last_insert_index` to detect "opposite order"
+5. Issues warning if conflict detected
+6. Updates `last_insert_index` to the found index
+
+### The `__add__` Method (lines 155-159)
+- Simple concatenation: appends `_css_lists` and `_js_lists`
+- Does NOT immediately merge; merging happens lazily via `_css` and `_js` properties
+
+## The Problem
+
+### Root Cause
+When three or more Media objects are added together (e.g., `A + B + C`), the merging happens incrementally:
+1. `A + B` creates intermediate Media with `_js_lists = [A.js, B.js]`
+2. When this intermediate is merged with `C`, it merges the already-merged result of step 1 with `C.js`
+
+### Specific Issue Example
+Given:
+- ColorPicker: `['color-picker.js']`
+- SimpleTextWidget: `['text-editor.js']`
+- FancyTextWidget: `['text-editor.js', 'text-editor-extras.js', 'color-picker.js']`
+
+The addition order causes:
+1. `ColorPicker + SimpleTextWidget` → `['color-picker.js', 'text-editor.js']` (imposes constraint that color-picker must come first)
+2. This intermediate is then merged with FancyTextWidget's `['text-editor.js', 'text-editor-extras.js', 'color-picker.js']`
+3. The intermediate's ordering conflicts with FancyTextWidget's ordering (which has text-editor before text-editor-extras before color-picker)
+4. Result: Incorrect warning about text-editor-extras vs text-editor order, plus wrong final order
+
+### Why the Warning is Misleading
+The merge algorithm detects that in the intermediate list, `color-picker.js` appears before `text-editor.js`, but in `FancyTextWidget`, `text-editor.js` appears before `color-picker.js`. However, it reports the wrong pair of files in the warning message.
+
+## The Real Issue
+
+The current algorithm assumes it's merging two "original" lists with explicit dependencies/constraints. But when merging already-merged lists with intermediate results, it creates false conflicts. The algorithm doesn't distinguish between:
+- **Hard constraints**: "File X must appear before File Y because X declared it"
+- **Incidental ordering**: "File X happens to appear before File Y in this particular merge"
+
+## What Needs to Happen
+
+The merge function should:
+1. Recognize when there's a true ordering conflict vs. incidental ordering
+2. Only warn/fail when there's a genuine ordering constraint violation
+3. Handle N-way merges more intelligently by considering ALL constraints at once, not pairwise incrementally
+
+The issue is that the current approach merges pairwise, which loses information about which constraints are "real" (from widget definitions) vs. "accidental" (from intermediate merge results).

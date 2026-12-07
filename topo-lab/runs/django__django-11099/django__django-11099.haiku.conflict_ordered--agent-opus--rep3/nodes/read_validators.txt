@@ -1,0 +1,27 @@
+The file contains two username validators used by Django's auth system:
+
+## ASCIIUsernameValidator
+- Subclasses `validators.RegexValidator`
+- Uses regex pattern: `r'^[\w.@+-]+$'`
+- Sets `flags = re.ASCII`, restricting `\w` to ASCII characters (English letters/digits/underscore)
+- Message indicates it allows only English letters, numbers, and @/./+/-/_ characters
+
+## UnicodeUsernameValidator
+- Subclasses `validators.RegexValidator`
+- Uses the same regex pattern: `r'^[\w.@+-]+$'`
+- Sets `flags = 0`, so `\w` matches Unicode letters/digits as well
+- Message indicates it allows any letters, numbers, and @/./+/-/_ characters
+
+## The Issue
+Both validators use the pattern `r'^[\w.@+-]+$'`. The character class `[\w.@+-]` restricts allowed characters to word characters plus `.`, `@`, `+`, and `-`. The intent is to anchor the entire string with `^` and `$`.
+
+However, in Python regular expressions, `$` matches not only at the end of the string but also **just before a trailing newline** at the end of the string. This means a username like `"johndoe\n"` would incorrectly pass validation, because `$` matches at the position before the final `\n`.
+
+## The Fix
+To reject trailing newlines, the anchors `^` and `$` should be replaced with `\A` and `\Z`:
+- `\A` matches only at the very start of the string
+- `\Z` matches only at the very end of the string (no special newline behavior)
+
+So the regex should become `r'\A[\w.@+-]+\Z'` in both validators. This change is trivial but requires updating both class definitions.
+
+Both validators are decorated with `@deconstructible`, which is relevant because changing the `regex` attribute will alter how these validators serialize in migrations. Since both are referenced in migrations (e.g., `0008_alter_user_username_max_length.py`), the regex change will be reflected in the deconstructed form, but no new migration is strictly required since the validators are deconstructed by their class path rather than by regex value.

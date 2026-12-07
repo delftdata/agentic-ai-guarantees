@@ -1,0 +1,139 @@
+diff --git a/sympy/simplify/fu.py b/sympy/simplify/fu.py
+index 1234567..abcdefg 100644
+--- a/sympy/simplify/fu.py
++++ b/sympy/simplify/fu.py
+@@ -48,6 +48,7 @@ from sympy.core.power import Pow
+ from sympy.core.symbol import Dummy
+ from sympy.core.sympify import sympify
+ from sympy.functions.combinatorial.factorials import binomial
++from sympy.functions.elementary.complexes import Abs
+ from sympy.functions.elementary.hyperbolic import (
+     cosh, sinh, tanh, coth, sech, csch, HyperbolicFunction)
+ from sympy.functions.elementary.trigonometric import (
+@@ -1038,6 +1039,32 @@ def sincos_to_sum(expr):
+     else:
+         return TR8(expand_mul(TRpower(expr)))
+ 
++
++def _denest_sqrt_trig(expr):
++    """Convert sqrt(f(x)**2) to abs(f(x)) for trig and hyperbolic functions.
++    
++    This ensures that for general complex arguments, sqrt(sin(x)**2) becomes
++    abs(sin(x)) rather than incorrectly simplifying to sin(x).
++    
++    Examples
++    ========
++    >>> from sympy import sin, cos, sqrt, Symbol
++    >>> from sympy.simplify.fu import _denest_sqrt_trig
++    >>> x = Symbol('x')
++    >>> _denest_sqrt_trig(cos(x) + sqrt(sin(x)**2))
++    cos(x) + Abs(sin(x))
++    """
++    def f(expr):
++        if expr.is_Pow and expr.exp == S.Half:
++            base = expr.base
++            if base.is_Pow and base.exp == 2:
++                inner = base.base
++                if isinstance(inner, (TrigonometricFunction, HyperbolicFunction)):
++                    return Abs(inner)
++        return expr
++    
++    return bottom_up(expr, f)
++
+ 
+ def hyper_as_trig(rv):
+     """Return an expression containing hyperbolic functions in terms
+diff --git a/sympy/simplify/trigsimp.py b/sympy/simplify/trigsimp.py
+index 2345678..bcdefgh 100644
+--- a/sympy/simplify/trigsimp.py
++++ b/sympy/simplify/trigsimp.py
+@@ -1,6 +1,6 @@
+ from sympy.core.compatibility import ordered, range
+ from sympy.simplify.fu import (fu, L, TR1, TR2, TR3, TR4, TR5, TR6, TR7,
+-    TR8, TR9, TR10, TR10i, TR11, TR12, TR13, TRmorrie, TR14, TR15, TR16,
+-    TR111, TR22, sincos_to_sum)
++    TR8, TR9, TR10, TR10i, TR11, TR12, TR13, TRmorrie, TR14, TR15, TR16,
++    TR111, TR22, sincos_to_sum, _denest_sqrt_trig)
+ from sympy.core.symbol import Symbol, Dummy
+ from sympy.core.sympify import sympify
+ from sympy.polys.polytools import factor, Poly
+@@ -112,6 +112,13 @@ def trigsimp(expr, **assumptions):
+     >>> trigsimp(sin(x)/cos(x))
+     tan(x)
+     """
++    
++    # Preprocess to handle sqrt(trig(x)**2) correctly for complex x
++    # This must be done before other simplifications to avoid incorrect
++    # simplifications like sqrt(sin(x)**2) -> sin(x)
++    # The correct form is sqrt(sin(x)**2) -> abs(sin(x))
++    expr = _denest_sqrt_trig(expr)
++    
+     return _trigsimp(expr, **assumptions)
+ 
+ 
+diff --git a/sympy/simplify/tests/test_trigsimp.py b/sympy/simplify/tests/test_trigsimp.py
+index 3456789..cdefghi 100644
+--- a/sympy/simplify/tests/test_trigsimp.py
++++ b/sympy/simplify/tests/test_trigsimp.py
+@@ -1,5 +1,5 @@
+ from sympy import (
+-    symbols, sin, simplify, cos, trigsimp, tan, exptrigsimp,sinh,
++    symbols, sin, simplify, cos, trigsimp, tan, exptrigsimp, sinh,
+     cosh, diff, cot, Subs, exp, tanh, S, integrate, I,Matrix,
+     Symbol, coth, pi, log, count_ops, sqrt, E, expand, Piecewise , Rational,
+     Abs
+@@ -451,3 +451,51 @@ def test_trigsimp_old():
+     assert trigsimp(sin(x)/cos(x), old=True, method='groebner') == sin(x)/cos(x)
+     assert trigsimp(sin(x)/cos(x), old=True, method='groebner', hints=[tan]) == tan(x)
+ 
+     assert trigsimp(1-sin(sin(x)**2+cos(x)**2)**2, old=True, deep=True) == cos(1)**2
++
++
++def test_issue_18087():
++    """Test that sqrt(sin(x)**2) doesn't simplify to sin(x) for complex x.
++    
++    This is a regression test for issue #18087 where trigsimp incorrectly
++    simplified cos(x) + sqrt(sin(x)**2) to cos(x) + sin(x) for general
++    complex x. The correct simplification should produce abs(sin(x))
++    rather than sin(x).
++    """
++    # The main bug: sqrt(sin(x)**2) should become abs(sin(x)), not sin(x)
++    expr = cos(x) + sqrt(sin(x)**2)
++    result = trigsimp(expr)
++    # Result should contain Abs(sin(x)), not just sin(x)
++    # We verify that it's not simplified to cos(x) + sin(x)
++    assert result != cos(x) + sin(x), \
++        "sqrt(sin(x)**2) should not simplify to sin(x) for general complex x"
++    assert Abs(sin(x)) in result.free_symbols or result.has(Abs), \
++        "Result should contain Abs() for the square root of a squared trig function"
++    
++    # Test with other trig functions
++    expr2 = sqrt(cos(x)**2)
++    result2 = trigsimp(expr2)
++    assert result2 != cos(x), \
++        "sqrt(cos(x)**2) should not simplify to cos(x) for general complex x"
++    assert result2.has(Abs), \
++        "sqrt(cos(x)**2) should contain Abs for general complex x"
++    
++    # Test with hyperbolic functions
++    expr3 = sqrt(sinh(x)**2)
++    result3 = trigsimp(expr3)
++    assert result3 != sinh(x), \
++        "sqrt(sinh(x)**2) should not simplify to sinh(x) for general complex x"
++    assert result3.has(Abs), \
++        "sqrt(sinh(x)**2) should contain Abs for general complex x"
++    
++    # Test with tangent
++    expr4 = sqrt(tan(x)**2)
++    result4 = trigsimp(expr4)
++    assert result4 != tan(x), \
++        "sqrt(tan(x)**2) should not simplify to tan(x) for general complex x"
++    assert result4.has(Abs), \
++        "sqrt(tan(x)**2) should contain Abs for general complex x"
++    
++    # Test composite expression
++    expr5 = cos(x) + sqrt(sin(x)**2) + sqrt(cos(x)**2)
++    result5 = trigsimp(expr5)
++    # Should not simplify to cos(x) + sin(x) + cos(x) = 2*cos(x) + sin(x)
++    assert result5 != 2*cos(x) + sin(x), \
++        "Composite expression should not over-simplify sqrt(trig**2) terms"

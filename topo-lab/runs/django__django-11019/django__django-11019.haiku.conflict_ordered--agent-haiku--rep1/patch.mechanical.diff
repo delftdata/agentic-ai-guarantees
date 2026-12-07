@@ -1,0 +1,136 @@
+diff --git a/django/forms/widgets.py b/django/forms/widgets.py
+index 02aa32b207..7aa944c012 100644
+--- a/django/forms/widgets.py
++++ b/django/forms/widgets.py
+@@ -124,30 +124,112 @@ class Media:
+         For static assets it can be important to have them included in the DOM
+         in a certain order. In JavaScript you may not be able to reference a
+         global or in CSS you might want to override a style.
++        
++        Uses topological sorting to resolve ordering constraints from both lists.
+         """
+-        # Start with a copy of list_1.
+-        combined_list = list(list_1)
+-        last_insert_index = len(list_1)
+-        # Walk list_2 in reverse, inserting each element into combined_list if
+-        # it doesn't already exist.
+-        for path in reversed(list_2):
+-            try:
+-                # Does path already exist in the list?
+-                index = combined_list.index(path)
+-            except ValueError:
+-                # Add path to combined_list since it doesn't exist.
+-                combined_list.insert(last_insert_index, path)
+-            else:
+-                if index > last_insert_index:
++        # If either list is empty, return the other
++        if not list_1:
++            return list(list_2)
++        if not list_2:
++            return list(list_1)
++        
++        # Collect all unique items
++        all_items = []
++        seen = set()
++        for item in list_1 + list_2:
++            if item not in seen:
++                all_items.append(item)
++                seen.add(item)
++        
++        # Build a dependency graph: if item A appears before item B in a list,
++        # then A must come before B in the result
++        dependencies = {}  # item -> set of items that must come before it
++        for item in all_items:
++            dependencies[item] = set()
++        
++        # Extract ordering constraints from list_1
++        for i in range(len(list_1)):
++            for j in range(i + 1, len(list_1)):
++                # list_1[i] must come before list_1[j]
++                dependencies[list_1[j]].add(list_1[i])
++        
++        # Extract ordering constraints from list_2
++        for i in range(len(list_2)):
++            for j in range(i + 1, len(list_2)):
++                # list_2[i] must come before list_2[j]
++                dependencies[list_2[j]].add(list_2[i])
++        
++        # Check for genuine ordering conflicts (cycles)
++        # A cycle means two constraints contradict each other
++        def has_conflict(item1, item2):
++            """Check if there's a constraint path from item1 to item2"""
++            visited = set()
++            to_visit = [item1]
++            while to_visit:
++                current = to_visit.pop()
++                if current == item2:
++                    return True
++                if current in visited:
++                    continue
++                visited.add(current)
++                to_visit.extend(dependencies[current])
++            return False
++        
++        # Look for conflicts in the original lists
++        # A conflict is when both lists explicitly order the same items differently
++        list_1_indices = {item: i for i, item in enumerate(list_1)}
++        list_2_indices = {item: i for i, item in enumerate(list_2)}
++        
++        for item1 in all_items:
++            for item2 in all_items:
++                if item1 == item2:
++                    continue
++                # Check if both lists contain these items and order them differently
++                if item1 in list_1_indices and item2 in list_1_indices:
++                    list_1_order = list_1_indices[item1] < list_1_indices[item2]
++                else:
++                    continue
++                    
++                if item1 in list_2_indices and item2 in list_2_indices:
++                    list_2_order = list_2_indices[item1] < list_2_indices[item2]
++                else:
++                    continue
++                
++                # Both lists contain both items. Check if they contradict each other
++                if list_1_order != list_2_order:
++                    # They order these items differently - this is a genuine conflict
+                     warnings.warn(
+                         'Detected duplicate Media files in an opposite order:\n'
+-                        '%s\n%s' % (combined_list[last_insert_index], combined_list[index]),
++                        '%s\n%s' % (item1, item2),
+                         MediaOrderConflictWarning,
+                     )
+-                # path already exists in the list. Update last_insert_index so
+-                # that the following elements are inserted in front of this one.
+-                last_insert_index = index
+-        return combined_list
++        
++        # Topological sort using Kahn's algorithm
++        result = []
++        in_degree = {item: len(dependencies[item]) for item in all_items}
++        queue = [item for item in all_items if in_degree[item] == 0]
++        
++        # Sort queue to ensure consistent ordering when there are multiple valid options
++        # Prefer items that appear earlier in list_1
++        queue.sort(key=lambda x: list_1_indices.get(x, float('inf')))
++        
++        while queue:
++            # Pick the next item (using stable order: prefer list_1 order)
++            current = queue.pop(0)
++            result.append(current)
++            
++            # Remove edges from current to its dependents
++            for item in all_items:
++                if current in dependencies[item]:
++                    dependencies[item].remove(current)
++                    in_degree[item] -= 1
++                    if in_degree[item] == 0:
++                        queue.append(item)
++            
++            # Keep queue sorted for consistency
++            queue.sort(key=lambda x: list_1_indices.get(x, float('inf')))
++        
++        return result
+ 
+     def __add__(self, other):
+         combined = Media()

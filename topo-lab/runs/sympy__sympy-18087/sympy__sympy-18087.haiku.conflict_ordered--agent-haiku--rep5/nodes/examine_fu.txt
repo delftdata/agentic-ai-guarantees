@@ -1,0 +1,78 @@
+# Analysis of fu.py for sqrt(sin²) Simplification Issue
+
+## Problem Statement
+The issue is that `trigsimp` incorrectly simplifies `cos(x) + sqrt(sin(x)**2)` as though it were `cos(x) + sin(x)` for general complex `x`, when it should be `cos(x) + abs(sin(x))`.
+
+## Root Cause Analysis
+
+### 1. Missing Transformation Rule
+Looking through the transformation rules in `fu.py`, I notice there is **no explicit handling of `sqrt(sin²)` or `sqrt(cos²)` to `abs(sin)` or `abs(cos)`**.
+
+The transformations present are:
+- TR5: sin² → 1 - cos²
+- TR6: cos² → 1 - sin²
+- TR7: cos² → cos(2x)/2 + 1/2
+- TRpower: Converts sin^n and cos^n to sums
+
+None of these address the simplification of square roots of squared trig functions.
+
+### 2. The `_TR56` Helper Function
+The `_TR56` function (lines 304-350) handles power reduction for sin and cos, but only for integer powers and only for the base functions themselves, not for square roots.
+
+The key restriction is at line 312:
+```python
+if not (rv.is_Pow and rv.base.func == f):
+    return rv
+```
+
+This explicitly checks if the expression is a Power with the base being the specific trig function, but this doesn't match `sqrt(sin(x)**2)` which is `Pow(Pow(sin(x), 2), 1/2)`.
+
+### 3. Auto-Evaluation and Simplification Pipeline
+The issue likely occurs because:
+1. `sqrt(sin(x)**2)` is not being transformed to `abs(sin(x))` before trigsimp processes it
+2. The transformations in `fu.py` assume expressions are in a certain canonical form
+3. For real `x`, SymPy's auto-simplification might handle this correctly, but for complex `x`, it doesn't
+
+### 4. Relevant Functions Without Proper Checks
+
+Looking at TR5 and TR6 (lines 350-375):
+```python
+def TR5(rv, max=4, pow=False):
+    """Replacement of sin**2 with 1 - cos(x)**2."""
+    return _TR56(rv, sin, cos, lambda x: 1 - x, max=max, pow=pow)
+```
+
+These rely on `_TR56` which requires the exponent to be real and the expression to match specific patterns. It doesn't account for the fact that `sqrt(sin(x)**2)` should first be simplified to `abs(sin(x))` based on domain assumptions.
+
+### 5. Missing Assumption Handling
+
+The core issue is that there's no check for:
+- Whether the domain is real or complex
+- Whether `sqrt(x**2)` should become `abs(x)` or needs to stay as-is
+- Proper handling of nested powers: `Pow(Pow(f, n), Rational(1,2))`
+
+## Key Missing Logic
+
+The `fu.py` module should have a preliminary transformation that:
+1. Detects `sqrt(sin(x)**2)` or `sqrt(cos(x)**2)` patterns
+2. Converts them to `abs(sin(x))` or `abs(cos(x))` ONLY when the exponent is exactly 2 and the outer exponent is exactly 1/2
+3. Applies this BEFORE other transformations
+4. Takes into account domain assumptions (is the base real?)
+
+Currently, this logic is missing, and the subsequent transformations in TR5/TR6 may inadvertently simplify incorrectly by treating `sqrt(sin(x)**2)` as if it were equivalent to `sin(x)`.
+
+## Specific Code Sections Affected
+
+1. **`_TR56` function (lines 304-350)**: Doesn't handle `Pow(Pow(...), Rational(1,2))` patterns
+2. **`TR5` and `TR6` functions (lines 350-375)**: Don't check for the sqrt pattern
+3. **Main `fu` function (lines 1241-1309)**: Doesn't have preliminary simplification for sqrt of squares
+4. **No dedicated transformation**: There's no TR rule specifically for `sqrt(x**2) → abs(x)`
+
+## Solution Direction
+
+A new transformation rule should be added that:
+1. Detects `sqrt(f(x)**2)` where `f` is a trig function
+2. Simplifies it to `abs(f(x))` without assumptions
+3. Or if domain is real, simplifies to `f(x)` only after checking sign
+
+This transformation should run early in the pipeline before other power reductions occur.

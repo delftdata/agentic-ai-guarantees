@@ -1,0 +1,61 @@
+## Analysis
+
+### Problem Identification
+
+Both `ASCIIUsernameValidator` and `UnicodeUsernameValidator` in `django/contrib/auth/validators.py` use the regex pattern:
+
+```python
+regex = r'^[\w.@+-]+$'
+```
+
+### Root Cause
+
+In Python's regex engine, the `$` anchor has a documented quirk: it matches both at the end of a string **and** immediately before a trailing newline at the end of the string. This means:
+
+- Input `"abc"` → matches (correct)
+- Input `"abc\n"` → **also matches** (incorrect)
+
+As a result, a username like `"abc\n"` incorrectly passes validation, allowing trailing newlines in usernames. The `^` anchor behaves similarly in multiline contexts, but the critical issue here is the trailing-newline acceptance caused by `$`.
+
+### The Fix
+
+Replace the `^...$` anchors with `\A...\Z`:
+
+```python
+regex = r'\A[\w.@+-]+\Z'
+```
+
+- `\A` strictly anchors to the start of the string.
+- `\Z` strictly anchors to the end of the string with **no** trailing-newline exception.
+
+This rejects `"abc\n"` while still accepting valid usernames like `"abc"`.
+
+### Scope and Considerations
+
+- The fix applies to **both** validator classes, which differ only in their `message` text and `flags` attribute (`re.ASCII` vs `0`) — neither of which is affected by the anchor change.
+- Both classes are decorated with `@deconstructible`, meaning they are serialized into migrations. Changing the `regex` attribute alters the deconstructed representation, so a corresponding migration may be needed for projects using these validators (though the validators themselves reference the class, not the literal regex, in the default `AbstractUser` field).
+
+### Patch
+
+```diff
+--- a/django/contrib/auth/validators.py
++++ b/django/contrib/auth/validators.py
+@@ -7,7 +7,7 @@ from django.utils.translation import gettext_lazy as _
+ 
+ @deconstructible
+ class ASCIIUsernameValidator(validators.RegexValidator):
+-    regex = r'^[\w.@+-]+$'
++    regex = r'\A[\w.@+-]+\Z'
+     message = _(
+         'Enter a valid username. This value may contain only English letters, '
+         'numbers, and @/./+/-/_ characters.'
+@@ -17,7 +17,7 @@ class ASCIIUsernameValidator(validators.RegexValidator):
+ 
+ @deconstructible
+ class UnicodeUsernameValidator(validators.RegexValidator):
+-    regex = r'^[\w.@+-]+$'
++    regex = r'\A[\w.@+-]+\Z'
+     message = _(
+         'Enter a valid username. This value may contain only letters, '
+         'numbers, and @/./+/-/_ characters.'
+```

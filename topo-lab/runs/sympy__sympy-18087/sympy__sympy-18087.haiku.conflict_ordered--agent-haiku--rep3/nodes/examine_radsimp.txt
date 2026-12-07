@@ -1,0 +1,38 @@
+# Analysis of radsimp.py and the sqrt(sin(x)**2) Issue
+
+## Problem Summary
+The issue is that `trigsimp(cos(x) + sqrt(sin(x)**2))` incorrectly simplifies to `cos(x) + sin(x)` for general complex x, when it should recognize that `sqrt(sin(x)**2) = |sin(x)|`, not `sin(x)`.
+
+## Examination of radsimp.py
+
+Looking at the `radsimp.py` file, I can identify the following:
+
+### Key Functions and Their Roles:
+
+1. **`radsimp()`** - The main function that rationalizes denominators by removing square roots. This handles expressions with radicals in denominators.
+
+2. **`collect_sqrt()`** - Collects terms with common square roots together.
+
+3. **`split_surds()`** - Splits expressions with terms whose squares are positive rationals.
+
+### Critical Observations:
+
+1. **No simplification of sqrt(x**2)**: The `radsimp.py` file focuses on rationalizing denominators and collecting radical terms. It does NOT contain any logic to simplify `sqrt(x**2)` expressions into their absolute value form `|x|`.
+
+2. **Assumption about square roots**: The functions in this module operate under the assumption that squaring and square-rooting are inverses without considering the domain of variables. For example, the code assumes `sqrt(A**2) = A` without checking if A could be negative or complex.
+
+3. **The root cause is NOT in radsimp.py**: This file is designed for rationalization and radical collection, not for simplifying basic radical expressions like `sqrt(x**2)`.
+
+## Where the Real Issue Likely Is
+
+The problem is more likely in one of these areas:
+
+1. **`sympy/functions/elementary/complexes.py`** - Contains the `sqrt()` function definition and simplification rules. This is where `sqrt(x**2)` should be simplified to `Abs(x)`.
+
+2. **`sympy/simplify/trigsimp.py`** - The trigonometric simplification function that the issue reporter mentioned. This may have rules that incorrectly assume `sqrt(sin(x)**2) = sin(x)`.
+
+3. **The `Pow` class** - Core power handling in `sympy/core/power.py` might have simplification logic for fractional exponents that doesn't account for complex/general x.
+
+## Verdict
+
+**radsimp.py is NOT the source of this bug.** The file contains radical rationalization and collection functions but lacks the fundamental logic to handle the `sqrt(x**2) = |x|` simplification. The issue resides in how SymPy handles square roots of squared expressions at a more fundamental level, likely in the core power/sqrt implementations or in trigsimp's rules.

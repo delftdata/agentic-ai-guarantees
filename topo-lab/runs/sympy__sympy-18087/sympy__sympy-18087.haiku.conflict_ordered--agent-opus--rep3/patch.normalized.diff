@@ -1,0 +1,40 @@
+diff --git a/sympy/simplify/fu.py b/sympy/simplify/fu.py
+--- a/sympy/simplify/fu.py
++++ b/sympy/simplify/fu.py
+@@ -501,7 +501,7 @@ def _TR56(rv, f, g, h, max, pow):
+         # change is not going to allow a simplification as far as I can tell.
+         if not (rv.is_Pow and rv.base.func == f):
+             return rv
+-        if not rv.exp.is_Integer:
++        if not (rv.exp.is_Integer and rv.exp > 0):
+             return rv
+ 
+         if (rv.exp < 0) == True:
+diff --git a/sympy/simplify/tests/test_trigsimp.py b/sympy/simplify/tests/test_trigsimp.py
+--- a/sympy/simplify/tests/test_trigsimp.py
++++ b/sympy/simplify/tests/test_trigsimp.py
+@@ -232,6 +232,24 @@ def test_trigsimp_issue_7761():
+     assert trigsimp(cosh(pi/4)) == cosh(pi/4)
+ 
+ 
++def test_trigsimp_issue_18087():
++    # cos(x) + sqrt(sin(x)**2) must not be simplified to cos(x) + sin(x)
++    # for a general (complex) x; sqrt(sin(x)**2) != sin(x) in general.
++    x = Symbol('x')
++    expr = cos(x) + sqrt(sin(x)**2)
++    assert trigsimp(expr) != cos(x) + sin(x)
++    assert trigsimp(expr) == expr
++
++    # for a real x, sqrt(sin(x)**2) may become Abs(sin(x)) but must still
++    # not become sin(x)
++    from sympy import Abs
++    xr = Symbol('xr', real=True)
++    expr_r = cos(xr) + sqrt(sin(xr)**2)
++    result_r = trigsimp(expr_r)
++    assert result_r != cos(xr) + sin(xr)
++    assert result_r in (cos(xr) + sqrt(sin(xr)**2), cos(xr) + Abs(sin(xr)))
++
++
+ def test_trigsimp_noncommutative():
+     x, y = symbols('x,y')
+     A, B = symbols('A,B', commutative=False)

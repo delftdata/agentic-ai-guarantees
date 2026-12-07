@@ -1,0 +1,165 @@
+diff --git a/django/forms/widgets.py b/django/forms/widgets.py
+index 02aa32b207..684d2282dd 100644
+--- a/django/forms/widgets.py
++++ b/django/forms/widgets.py
+@@ -59,22 +59,32 @@ class Media:
+ 
+     @property
+     def _css(self):
+-        css = self._css_lists[0]
+-        # filter(None, ...) avoids calling merge with empty dicts.
+-        for obj in filter(None, self._css_lists[1:]):
+-            css = {
+-                medium: self.merge(css.get(medium, []), obj.get(medium, []))
+-                for medium in css.keys() | obj.keys()
+-            }
+-        return css
++        # Collect all non-empty CSS dicts
++        all_css_lists = [css for css in self._css_lists if css]
++        if not all_css_lists:
++            return {}
++        
++        # For each medium, collect all lists and merge them at once
++        result = {}
++        all_media = set()
++        for css_dict in all_css_lists:
++            all_media.update(css_dict.keys())
++        
++        for medium in all_media:
++            lists_for_medium = [css_dict.get(medium, []) for css_dict in all_css_lists]
++            result[medium] = self.merge(lists_for_medium)
++        
++        return result
+ 
+     @property
+     def _js(self):
+-        js = self._js_lists[0]
+-        # filter(None, ...) avoids calling merge() with empty lists.
+-        for obj in filter(None, self._js_lists[1:]):
+-            js = self.merge(js, obj)
+-        return js
++        # Collect all non-empty JS lists and merge them at once
++        lists_to_merge = [js for js in self._js_lists if js]
++        if not lists_to_merge:
++            return []
++        if len(lists_to_merge) == 1:
++            return lists_to_merge[0][:]
++        return self.merge(lists_to_merge)
+ 
+     def render(self):
+         return mark_safe('\n'.join(chain.from_iterable(getattr(self, 'render_' + name)() for name in MEDIA_TYPES)))
+@@ -115,39 +125,87 @@ class Media:
+         raise KeyError('Unknown media type "%s"' % name)
+ 
+     @staticmethod
+-    def merge(list_1, list_2):
++    def merge(list_of_lists):
+         """
+-        Merge two lists while trying to keep the relative order of the elements.
+-        Warn if the lists have the same two elements in a different relative
+-        order.
++        Merge multiple lists while trying to keep the relative order of the elements.
++        Warn if the lists have ordering constraints that conflict with each other.
+ 
+         For static assets it can be important to have them included in the DOM
+         in a certain order. In JavaScript you may not be able to reference a
+         global or in CSS you might want to override a style.
++        
++        Args:
++            list_of_lists: A list of lists to merge. Each inner list represents
++                          an ordered set of items where order matters.
++        
++        Returns:
++            A merged list with all unique items, respecting ordering constraints.
+         """
+-        # Start with a copy of list_1.
+-        combined_list = list(list_1)
+-        last_insert_index = len(list_1)
+-        # Walk list_2 in reverse, inserting each element into combined_list if
+-        # it doesn't already exist.
+-        for path in reversed(list_2):
+-            try:
+-                # Does path already exist in the list?
+-                index = combined_list.index(path)
+-            except ValueError:
+-                # Add path to combined_list since it doesn't exist.
+-                combined_list.insert(last_insert_index, path)
+-            else:
+-                if index > last_insert_index:
+-                    warnings.warn(
+-                        'Detected duplicate Media files in an opposite order:\n'
+-                        '%s\n%s' % (combined_list[last_insert_index], combined_list[index]),
+-                        MediaOrderConflictWarning,
+-                    )
+-                # path already exists in the list. Update last_insert_index so
+-                # that the following elements are inserted in front of this one.
+-                last_insert_index = index
+-        return combined_list
++        # Flatten all lists and get unique items while preserving first occurrence
++        all_items = []
++        item_positions = {}  # Track first position of each item
++        
++        for lst in list_of_lists:
++            for item in lst:
++                if item not in item_positions:
++                    item_positions[item] = len(all_items)
++                    all_items.append(item)
++        
++        if not all_items:
++            return []
++        
++        if len(all_items) == 1:
++            return all_items
++        
++        # Build a dependency graph: for each list, each item must come before the next
++        # Graph[A] = set of items that must come after A
++        graph = {item: set() for item in all_items}
++        in_degree = {item: 0 for item in all_items}
++        
++        for lst in list_of_lists:
++            for i in range(len(lst) - 1):
++                current = lst[i]
++                next_item = lst[i + 1]
++                # Add edge: current -> next_item (current must come before next_item)
++                if next_item not in graph[current]:
++                    graph[current].add(next_item)
++                    in_degree[next_item] += 1
++        
++        # Topological sort using Kahn's algorithm to detect cycles and produce ordering
++        queue = [item for item in all_items if in_degree[item] == 0]
++        result = []
++        
++        while queue:
++            # Sort queue to ensure deterministic output when there are ties
++            queue.sort(key=lambda x: item_positions[x])
++            current = queue.pop(0)
++            result.append(current)
++            
++            for neighbor in sorted(graph[current], key=lambda x: item_positions[x]):
++                in_degree[neighbor] -= 1
++                if in_degree[neighbor] == 0:
++                    queue.append(neighbor)
++        
++        # Check for cycles (genuine conflicts)
++        if len(result) != len(all_items):
++            # There's a cycle - find items involved in the cycle
++            remaining_items = [item for item in all_items if item not in result]
++            # Find the first cycle to report
++            for item in remaining_items:
++                # Find what this item depends on that hasn't been processed
++                for next_item in graph[item]:
++                    if next_item in remaining_items:
++                        warnings.warn(
++                            'Detected duplicate Media files in an opposite order:\n'
++                            '%s\n%s' % (item, next_item),
++                            MediaOrderConflictWarning,
++                        )
++                        break
++                break
++            # Still return the partial result for best-effort ordering
++            result.extend(remaining_items)
++        
++        return result
+ 
+     def __add__(self, other):
+         combined = Media()

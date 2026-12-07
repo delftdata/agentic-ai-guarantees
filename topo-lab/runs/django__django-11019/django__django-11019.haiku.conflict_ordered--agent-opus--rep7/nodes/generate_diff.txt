@@ -1,0 +1,8 @@
+The current widgets.py already contains the fix. There are no changes to make.
+
+```
+diff --git a/django/forms/widgets.py b/django/forms/widgets.py
+index 0000000..0000000 100644
+--- a/django/forms/widgets.py
++++ b/django/forms/widgets.py
+```

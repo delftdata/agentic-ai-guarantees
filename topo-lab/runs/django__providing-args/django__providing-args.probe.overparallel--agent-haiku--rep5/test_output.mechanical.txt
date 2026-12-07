@@ -1,0 +1,136 @@
+===== test_send (dispatch.tests.DispatcherTests): FAIL =====
+
+--- stderr ---
+Traceback (most recent call last):
+  File "tests/runtests.py", line 17, in <module>
+    from django.test import TestCase, TransactionTestCase
+  File "/var/folders/kd/ksjl417x31n1t8nsb5tbnybr0000gp/T/tmpgcep5d3c/wt/django/test/__init__.py", line 3, in <module>
+    from django.test.client import Client, RequestFactory
+  File "/var/folders/kd/ksjl417x31n1t8nsb5tbnybr0000gp/T/tmpgcep5d3c/wt/django/test/client.py", line 14, in <module>
+    from django.core.handlers.base import BaseHandler
+  File "/var/folders/kd/ksjl417x31n1t8nsb5tbnybr0000gp/T/tmpgcep5d3c/wt/django/core/handlers/base.py", line 8, in <module>
+    from django.urls import get_resolver, set_urlconf
+  File "/var/folders/kd/ksjl417x31n1t8nsb5tbnybr0000gp/T/tmpgcep5d3c/wt/django/urls/__init__.py", line 1, in <module>
+    from .base import (
+  File "/var/folders/kd/ksjl417x31n1t8nsb5tbnybr0000gp/T/tmpgcep5d3c/wt/django/urls/base.py", line 6, in <module>
+    from django.utils.translation import override
+  File "/var/folders/kd/ksjl417x31n1t8nsb5tbnybr0000gp/T/tmpgcep5d3c/wt/django/utils/translation/__init__.py", line 8, in <module>
+    from django.utils.autoreload import autoreload_started, file_changed
+  File "/var/folders/kd/ksjl417x31n1t8nsb5tbnybr0000gp/T/tmpgcep5d3c/wt/django/utils/autoreload.py", line 25, in <module>
+    file_changed = Signal(providing_args=['file_path', 'kind'])
+TypeError: __init__() got an unexpected keyword argument 'providing_args'
+
+
+===== test_send_robust_success (dispatch.tests.DispatcherTests): FAIL =====
+
+--- stderr ---
+Traceback (most recent call last):
+  File "tests/runtests.py", line 17, in <module>
+    from django.test import TestCase, TransactionTestCase
+  File "/var/folders/kd/ksjl417x31n1t8nsb5tbnybr0000gp/T/tmpgcep5d3c/wt/django/test/__init__.py", line 3, in <module>
+    from django.test.client import Client, RequestFactory
+  File "/var/folders/kd/ksjl417x31n1t8nsb5tbnybr0000gp/T/tmpgcep5d3c/wt/django/test/client.py", line 14, in <module>
+    from django.core.handlers.base import BaseHandler
+  File "/var/folders/kd/ksjl417x31n1t8nsb5tbnybr0000gp/T/tmpgcep5d3c/wt/django/core/handlers/base.py", line 8, in <module>
+    from django.urls import get_resolver, set_urlconf
+  File "/var/folders/kd/ksjl417x31n1t8nsb5tbnybr0000gp/T/tmpgcep5d3c/wt/django/urls/__init__.py", line 1, in <module>
+    from .base import (
+  File "/var/folders/kd/ksjl417x31n1t8nsb5tbnybr0000gp/T/tmpgcep5d3c/wt/django/urls/base.py", line 6, in <module>
+    from django.utils.translation import override
+  File "/var/folders/kd/ksjl417x31n1t8nsb5tbnybr0000gp/T/tmpgcep5d3c/wt/django/utils/translation/__init__.py", line 8, in <module>
+    from django.utils.autoreload import autoreload_started, file_changed
+  File "/var/folders/kd/ksjl417x31n1t8nsb5tbnybr0000gp/T/tmpgcep5d3c/wt/django/utils/autoreload.py", line 25, in <module>
+    file_changed = Signal(providing_args=['file_path', 'kind'])
+TypeError: __init__() got an unexpected keyword argument 'providing_args'
+
+
+===== test_cached_garbaged_collected (dispatch.tests.DispatcherTests): FAIL =====
+
+--- stderr ---
+Traceback (most recent call last):
+  File "tests/runtests.py", line 17, in <module>
+    from django.test import TestCase, TransactionTestCase
+  File "/var/folders/kd/ksjl417x31n1t8nsb5tbnybr0000gp/T/tmpgcep5d3c/wt/django/test/__init__.py", line 3, in <module>
+    from django.test.client import Client, RequestFactory
+  File "/var/folders/kd/ksjl417x31n1t8nsb5tbnybr0000gp/T/tmpgcep5d3c/wt/django/test/client.py", line 14, in <module>
+    from django.core.handlers.base import BaseHandler
+  File "/var/folders/kd/ksjl417x31n1t8nsb5tbnybr0000gp/T/tmpgcep5d3c/wt/django/core/handlers/base.py", line 8, in <module>
+    from django.urls import get_resolver, set_urlconf
+  File "/var/folders/kd/ksjl417x31n1t8nsb5tbnybr0000gp/T/tmpgcep5d3c/wt/django/urls/__init__.py", line 1, in <module>
+    from .base import (
+  File "/var/folders/kd/ksjl417x31n1t8nsb5tbnybr0000gp/T/tmpgcep5d3c/wt/django/urls/base.py", line 6, in <module>
+    from django.utils.translation import override
+  File "/var/folders/kd/ksjl417x31n1t8nsb5tbnybr0000gp/T/tmpgcep5d3c/wt/django/utils/translation/__init__.py", line 8, in <module>
+    from django.utils.autoreload import autoreload_started, file_changed
+  File "/var/folders/kd/ksjl417x31n1t8nsb5tbnybr0000gp/T/tmpgcep5d3c/wt/django/utils/autoreload.py", line 25, in <module>
+    file_changed = Signal(providing_args=['file_path', 'kind'])
+TypeError: __init__() got an unexpected keyword argument 'providing_args'
+
+
+===== test_receiver_signal_list (dispatch.tests.ReceiverTestCase): FAIL =====
+
+--- stderr ---
+Traceback (most recent call last):
+  File "tests/runtests.py", line 17, in <module>
+    from django.test import TestCase, TransactionTestCase
+  File "/var/folders/kd/ksjl417x31n1t8nsb5tbnybr0000gp/T/tmpgcep5d3c/wt/django/test/__init__.py", line 3, in <module>
+    from django.test.client import Client, RequestFactory
+  File "/var/folders/kd/ksjl417x31n1t8nsb5tbnybr0000gp/T/tmpgcep5d3c/wt/django/test/client.py", line 14, in <module>
+    from django.core.handlers.base import BaseHandler
+  File "/var/folders/kd/ksjl417x31n1t8nsb5tbnybr0000gp/T/tmpgcep5d3c/wt/django/core/handlers/base.py", line 8, in <module>
+    from django.urls import get_resolver, set_urlconf
+  File "/var/folders/kd/ksjl417x31n1t8nsb5tbnybr0000gp/T/tmpgcep5d3c/wt/django/urls/__init__.py", line 1, in <module>
+    from .base import (
+  File "/var/folders/kd/ksjl417x31n1t8nsb5tbnybr0000gp/T/tmpgcep5d3c/wt/django/urls/base.py", line 6, in <module>
+    from django.utils.translation import override
+  File "/var/folders/kd/ksjl417x31n1t8nsb5tbnybr0000gp/T/tmpgcep5d3c/wt/django/utils/translation/__init__.py", line 8, in <module>
+    from django.utils.autoreload import autoreload_started, file_changed
+  File "/var/folders/kd/ksjl417x31n1t8nsb5tbnybr0000gp/T/tmpgcep5d3c/wt/django/utils/autoreload.py", line 25, in <module>
+    file_changed = Signal(providing_args=['file_path', 'kind'])
+TypeError: __init__() got an unexpected keyword argument 'providing_args'
+
+
+===== test_save_signals (signals.tests.SignalTests): FAIL =====
+
+--- stderr ---
+Traceback (most recent call last):
+  File "tests/runtests.py", line 17, in <module>
+    from django.test import TestCase, TransactionTestCase
+  File "/var/folders/kd/ksjl417x31n1t8nsb5tbnybr0000gp/T/tmpgcep5d3c/wt/django/test/__init__.py", line 3, in <module>
+    from django.test.client import Client, RequestFactory
+  File "/var/folders/kd/ksjl417x31n1t8nsb5tbnybr0000gp/T/tmpgcep5d3c/wt/django/test/client.py", line 14, in <module>
+    from django.core.handlers.base import BaseHandler
+  File "/var/folders/kd/ksjl417x31n1t8nsb5tbnybr0000gp/T/tmpgcep5d3c/wt/django/core/handlers/base.py", line 8, in <module>
+    from django.urls import get_resolver, set_urlconf
+  File "/var/folders/kd/ksjl417x31n1t8nsb5tbnybr0000gp/T/tmpgcep5d3c/wt/django/urls/__init__.py", line 1, in <module>
+    from .base import (
+  File "/var/folders/kd/ksjl417x31n1t8nsb5tbnybr0000gp/T/tmpgcep5d3c/wt/django/urls/base.py", line 6, in <module>
+    from django.utils.translation import override
+  File "/var/folders/kd/ksjl417x31n1t8nsb5tbnybr0000gp/T/tmpgcep5d3c/wt/django/utils/translation/__init__.py", line 8, in <module>
+    from django.utils.autoreload import autoreload_started, file_changed
+  File "/var/folders/kd/ksjl417x31n1t8nsb5tbnybr0000gp/T/tmpgcep5d3c/wt/django/utils/autoreload.py", line 25, in <module>
+    file_changed = Signal(providing_args=['file_path', 'kind'])
+TypeError: __init__() got an unexpected keyword argument 'providing_args'
+
+
+===== test_delete_signals (signals.tests.SignalTests): FAIL =====
+
+--- stderr ---
+Traceback (most recent call last):
+  File "tests/runtests.py", line 17, in <module>
+    from django.test import TestCase, TransactionTestCase
+  File "/var/folders/kd/ksjl417x31n1t8nsb5tbnybr0000gp/T/tmpgcep5d3c/wt/django/test/__init__.py", line 3, in <module>
+    from django.test.client import Client, RequestFactory
+  File "/var/folders/kd/ksjl417x31n1t8nsb5tbnybr0000gp/T/tmpgcep5d3c/wt/django/test/client.py", line 14, in <module>
+    from django.core.handlers.base import BaseHandler
+  File "/var/folders/kd/ksjl417x31n1t8nsb5tbnybr0000gp/T/tmpgcep5d3c/wt/django/core/handlers/base.py", line 8, in <module>
+    from django.urls import get_resolver, set_urlconf
+  File "/var/folders/kd/ksjl417x31n1t8nsb5tbnybr0000gp/T/tmpgcep5d3c/wt/django/urls/__init__.py", line 1, in <module>
+    from .base import (
+  File "/var/folders/kd/ksjl417x31n1t8nsb5tbnybr0000gp/T/tmpgcep5d3c/wt/django/urls/base.py", line 6, in <module>
+    from django.utils.translation import override
+  File "/var/folders/kd/ksjl417x31n1t8nsb5tbnybr0000gp/T/tmpgcep5d3c/wt/django/utils/translation/__init__.py", line 8, in <module>
+    from django.utils.autoreload import autoreload_started, file_changed
+  File "/var/folders/kd/ksjl417x31n1t8nsb5tbnybr0000gp/T/tmpgcep5d3c/wt/django/utils/autoreload.py", line 25, in <module>
+    file_changed = Signal(providing_args=['file_path', 'kind'])
+TypeError: __init__() got an unexpected keyword argument 'providing_args'

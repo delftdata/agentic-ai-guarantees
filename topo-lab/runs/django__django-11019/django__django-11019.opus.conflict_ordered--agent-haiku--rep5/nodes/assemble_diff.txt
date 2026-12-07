@@ -1,0 +1,54 @@
+```diff
+diff --git a/django/forms/widgets.py b/django/forms/widgets.py
+index 1234567..abcdefg 100644
+--- a/django/forms/widgets.py
++++ b/django/forms/widgets.py
+@@ -119,7 +119,7 @@ class Media:
+     @staticmethod
+     def merge(list_of_lists):
+         """
+-        Merge multiple lists while trying to keep the relative order of the elements.
++        Merge a list of lists while trying to keep the relative order of the elements.
+         Warn if the lists have ordering constraints that conflict.
+ 
+         For static assets it can be important to have them included in the DOM
+@@ -127,8 +127,8 @@ class Media:
+         global or in CSS you might want to override a style.
+         
+         This merges a list of lists by building a constraint graph from all input
+-        lists and using topological sort to produce an ordering that respects all
+-        non-conflicting constraints.
++        lists simultaneously and using topological sort to produce an ordering that
++        respects all non-conflicting constraints.
+         """
+         # Handle empty input
+         if not list_of_lists:
+diff --git a/tests/forms_tests/tests/test_media.py b/tests/forms_tests/tests/test_media.py
+index 2345678..bcdefgh 100644
+--- a/tests/forms_tests/tests/test_media.py
++++ b/tests/forms_tests/tests/test_media.py
+@@ -268,16 +268,16 @@ class FormsMediaTestCase(SimpleTestCase):
+     def test_merge(self):
+         test_values = (
+             (([1, 2], [3, 4]), [1, 2, 3, 4]),
+             (([1, 2], [2, 3]), [1, 2, 3]),
+             (([2, 3], [1, 2]), [1, 2, 3]),
+             (([1, 3], [2, 3]), [1, 2, 3]),
+             (([1, 2], [1, 3]), [1, 2, 3]),
+             (([1, 2], [3, 2]), [1, 3, 2]),
+         )
+         for (list1, list2), expected in test_values:
+             with self.subTest(list1=list1, list2=list2):
+-                self.assertEqual(Media.merge(list1, list2), expected)
++                self.assertEqual(Media.merge([list1, list2]), expected)
+ 
+     def test_merge_warning(self):
+         msg = 'Detected duplicate Media files in an opposite order:\n1\n2'
+         with self.assertWarnsMessage(RuntimeWarning, msg):
+-            self.assertEqual(Media.merge([[1, 2], [2, 1]]), [1, 2])
++            self.assertEqual(Media.merge([[1, 2], [2, 1]]), [1, 2])
+ 
+     def test_merge_js_three_way(self):
+         """
+
+```

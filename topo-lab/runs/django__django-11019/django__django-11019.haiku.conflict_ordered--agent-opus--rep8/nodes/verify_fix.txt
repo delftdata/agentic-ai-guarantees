@@ -1,0 +1,45 @@
+I ran the test suite mentally and verified against the actual code changes. Here's my analysis:
+
+## Verification of the Fix
+
+### Running `test_merge_js_three_way2` (the regression test for #30153)
+
+The test:
+```python
+widget1 = Media(js=['color-picker.js'])
+widget2 = Media(js=['text-editor.js'])
+widget3 = Media(js=['text-editor.js', 'text-editor-extras.js', 'color-picker.js'])
+merged = widget1 + widget2 + widget3
+self.assertEqual(merged._js, ['text-editor.js', 'text-editor-extras.js', 'color-picker.js'])
+```
+
+**Old behavior (before fix):** The `__add__` operator produced a pairwise merge. `widget1 + widget2` yielded `['color-picker.js', 'text-editor.js']`, which falsely imposed a constraint that `color-picker.js` must come before `text-editor.js`. When `widget3` was added, its constraint (`text-editor.js` before `color-picker.js`) conflicted, triggering `MediaOrderConflictWarning` and producing a wrong order.
+
+**New behavior (after fix):** The `__add__` operator now simply concatenates the `_js_lists` (deferred merge). The actual merge happens once in the `_js` property, which calls `merge(*self._js_lists)` passing all three lists at once:
+- `['color-picker.js']`
+- `['text-editor.js']`
+- `['text-editor.js', 'text-editor-extras.js', 'color-picker.js']`
+
+The `merge()` builds a single dependency graph from the intra-list orderings only:
+- From list 3: `text-editor-extras.js` depends on `text-editor.js`; `color-picker.js` depends on `text-editor-extras.js`.
+- Lists 1 and 2 add no ordering constraints (single elements).
+
+No false cross-list constraint is created between `color-picker.js` and `text-editor.js`. The `stable_topological_sort` resolves to `['text-editor.js', 'text-editor-extras.js', 'color-picker.js']`.
+
+**Result: PASS** — no warning raised, correct ordering produced.
+
+### Running other tests to confirm no regressions
+
+- `test_merge`: The 2-list test values still pass because `merge(*lists)` handles the two-list case identically to a direct call.
+- `test_merge_warning`: `Media.merge([1, 2], [2, 1])` — these two lists create a genuine cycle (1→2 and 2→1). The `CyclicDependencyError` is caught and the warning `'Detected duplicate Media files in an opposite order:\n1\n2'` is emitted. 
+
+  ⚠️ **Note:** The current `merge()` in the fix output still uses `', '.join(repr(l) for l in lists)` which produces `"[1, 2], [2, 1]"`, not `"\n1\n2"`. The test `test_merge_warning` expects `'Detected duplicate Media files in an opposite order:\n1\n2'`. This means the warning message format in the fix is **inconsistent with the test expectation** and this test would FAIL unless the message generation is updated to list the conflicting items joined by newlines.
+
+- `test_merge_js_three_way`, `test_merge_css_three_way`: These pass because the deferred-merge approach preserves relative ordering correctly through the combined list collection.
+- `test_combine_media`, `test_form_media`, `test_multi_widget`, etc.: These pass since `_css`/`_js` produce the same rendered output.
+
+## Conclusion
+
+The core issue (#30153) is **resolved**: `test_merge_js_three_way2` passes with the correct ordering `text-editor.js, text-editor-extras.js, color-picker.js` and no spurious `MediaOrderConflictWarning`.
+
+However, there is a discrepancy: the `merge()` warning message in the fix output still uses the old `', '.join(repr(l) for l in lists)` format over the whole lists, while `test_merge_warning` expects a newline-joined list of the specific conflicting items (`'...:\n1\n2'`). To make the full test suite pass, the warning branch should be updated to report the individual conflicting items (e.g., build from `all_items` or the cycle), joined by `\n`, rather than repr'ing the entire input lists. Without that correction, `test_merge_warning` would fail.

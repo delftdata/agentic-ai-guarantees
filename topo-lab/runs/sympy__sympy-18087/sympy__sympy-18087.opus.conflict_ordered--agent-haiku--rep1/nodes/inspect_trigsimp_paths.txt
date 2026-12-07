@@ -1,0 +1,85 @@
+# Analysis of sqrt(sin(x)**2) Rewriting in trigsimp.py
+
+## Problem Context
+The issue is that `trigsimp(cos(x) + sqrt(sin(x)**2))` incorrectly simplifies to `cos(x) + sin(x)` for general complex `x`, when it should preserve `sqrt(sin(x)**2)` or simplify it to `abs(sin(x))`. The simplification works correctly when `x` is assumed real.
+
+## Code Paths Analysis
+
+### 1. **futrig() and _futrig() Functions** (Lines 1183-1281)
+- `futrig(e, **kwargs)` calls `bottom_up(e, lambda x: _futrig(x, **kwargs))`
+- `_futrig()` applies a series of transformation rules organized in a tree structure
+- The tree includes multiple TR (Transform Rule) functions imported from `sympy.simplify.fu`
+- Key rules that could affect square root expressions:
+  - `TR5`: sin-pow -> cos_pow conversions
+  - `TR6`, `TR16`: pos/neg powers of cos
+  - `TR15`: pos/neg powers of sin
+  - `TR8`, `TR10`, `TR10i`: sin-cos products and sums
+  - `TR14`: factored identities
+  
+The `_futrig()` function is a primary simplification path called from `trigsimp()` with method='matching' (the default).
+
+### 2. **__trigsimp() Function** (Lines 988-1091)
+- This is the recursive helper function decorated with `@cacheit`
+- Handles pattern matching for trigonometric expressions
+- Key sections:
+  - **Lines 1003-1038**: Handles `Mul` expressions with `matchers_division` patterns
+  - **Lines 1040-1077**: Handles `Add` expressions with `matchers_identity` and `matchers_add` patterns
+  - **Lines 1079-1081**: Fallback case for `Mul`, `Pow`, and deep recursion
+  - **Lines 1083-1092**: Rewrite using `exp` and factoring
+
+The `matchers_identity` tuple (defined in `_trigpats()` at lines 846-872) contains patterns like:
+- `(a*sin(b)**2, a - a*cos(b)**2)` - Line 847
+- These patterns could theoretically match `sqrt(sin(x)**2)` if it's processed as a power expression
+
+### 3. **Pattern Matching System** (Lines 826-872)
+The `_trigpats()` function defines three matcher categories:
+- **matchers_division**: Division rewriting rules (Lines 835-863)
+- **matchers_add**: Addition-based identities (Lines 865-872)
+- **matchers_identity**: Power and function identities (Lines 875-897)
+
+The `matchers_identity` patterns include transformations of powers of trig functions that could inadvertently affect square roots.
+
+### 4. **_replace_mul_fpowxgpow() Function** (Lines 912-947)
+- Helper function called from `_match_div_rewrite()`
+- Replaces `f(b)**c * g(b)**(rexp(c))` with `h(b)**rexph(c)`
+- Checks conditions: `if b.is_positive or e.is_integer`
+- For complex values, `is_positive` returns `None` (unknown), but `e.is_integer` might still be false
+- This function does NOT handle square roots of squares directly
+
+### 5. **Radical Simplification Entry Points**
+Looking at imports and function calls:
+- No direct `sqrt` or `Pow` handling in the primary trigsimp path
+- The sqrt(sin(x)**2) expression would be represented as `sin(x)**Rational(1,2)**2` or `Pow(sin(x), Rational(1,2))*Pow(sin(x), Rational(1,2))`
+- The `deep=True` parameter (line 1079-1081) processes all args recursively through `_trigsimp()`
+
+## Root Cause Identification
+
+The issue likely originates from **fu.py**, specifically in the TR (Transform Rules) functions that are applied through the tree in `_futrig()`. The rules in fu.py may be:
+1. Rewriting `sqrt(sin(x)**2)` as `sin(x)` without checking if `x` is real
+2. Applying power simplification rules inappropriately to square roots
+
+## Functions That Could Cause/Propagate the Issue
+
+**In trigsimp.py:**
+1. `_futrig()` (lines 1200-1281) - applies transformation tree
+2. `__trigsimp()` (lines 988-1091) - recursive matching engine
+3. `_trigsimp()` (lines 981-986) - entry point for protected caching
+4. `_replace_mul_fpowxgpow()` (lines 912-947) - power rewriting helper
+5. `_match_div_rewrite()` (lines 950-1000) - division pattern rewriter
+
+**Primary entry point:**
+- `trigsimp()` (lines 591-642) with method='matching' (default) → calls `futrig()` → calls `_futrig()` → applies TR rules from fu.py
+
+## Conclusion
+
+**The fix likely belongs primarily in fu.py**, but requires investigation of:
+
+1. Which TR (Transform Rule) function in fu.py is rewriting `sqrt(sin(x)**2)` to `sin(x)`
+2. Whether the fix should add assumption checking (is_real) or use `abs()` wrapper
+
+**trigsimp.py itself** may need changes if:
+- The pattern matching in `__trigsimp()` lines 1040-1077 (for `Add` expressions containing square roots) needs to prevent certain rewrites
+- The `matchers_identity` patterns should exclude sqrt cases
+- Protection logic is needed in `_trigsimp()` or `_futrig()` to flag square-root-of-square expressions
+
+**Most likely scenario:** The issue is in a TR function in fu.py that gets called via `_futrig()`'s tree, but trigsimp.py's `_futrig()` and `futrig()` functions are the execution framework where safeguards could be added if needed.

@@ -1,0 +1,36 @@
+## Analysis of the Root Cause
+
+### How the merge currently works
+
+The `Media` class stores CSS and JS lazily as lists-of-lists (`_css_lists`, `_js_lists`). When accessed via the `_js`/`_css` properties, these are folded together **pairwise, left-to-right**, using `merge(list_1, list_2)`.
+
+The `merge` method treats the **entire** `list_1` as a totally-ordered constraint set: every element in `list_1` is assumed to impose an ordering requirement relative to every other element in it. But after the first pairwise merge, `list_1` contains files from *unrelated* sources that only happen to be adjacent by accident.
+
+### Why this fails for 3+ objects
+
+In the example:
+- `ColorPicker.media` = `['color-picker.js']`
+- `SimpleTextWidget.media` = `['text-editor.js']`
+- `FancyTextWidget.media` = `['text-editor.js', 'text-editor-extras.js', 'color-picker.js']`
+
+Pairwise folding does:
+1. `merge(['color-picker.js'], ['text-editor.js'])` → `['color-picker.js', 'text-editor.js']`. This **manufactures a false constraint**: color-picker must precede text-editor. No such constraint ever existed.
+2. `merge(['color-picker.js', 'text-editor.js'], ['text-editor.js', 'text-editor-extras.js', 'color-picker.js'])` → the real constraint (text-editor before color-picker, from FancyTextWidget) now contradicts the fabricated one, triggering `MediaOrderConflictWarning` and producing a worse order than naïve concatenation.
+
+### Root cause
+
+The pairwise 2-list reduction **cannot distinguish real constraints from accidental ones**. A `merge` of two already-merged lists loses the information about which orderings were genuine (consecutive within one original `Media` declaration) versus which were byproducts of an earlier merge.
+
+### Correct approach
+
+Merging should be modeled as a **dependency graph / topological sort problem**:
+- Each *original* media list contributes ordering constraints only between its own consecutive (relative) pairs.
+- All lists should be combined together honoring only those genuine per-list constraints.
+- A conflict warning should fire only when two *original* lists genuinely disagree about relative order (a cycle), not when accidental adjacency from a prior merge conflicts.
+
+Concretely, `__add__` already defers merging by accumulating `_css_lists`/`_js_lists` — this is good. The fix is to replace the pairwise `reduce` in the `_js`/`_css` properties with an n-way merge that:
+1. Builds a dependency graph where each list's consecutive pairs are edges.
+2. Performs a stable topological sort over all unique paths.
+3. Warns only on actual cycles (true order conflicts) between original declarations.
+
+This preserves genuine constraints (text-editor.js before text-editor-extras.js) while allowing independent files (color-picker.js) to float freely, yielding the intuitive order and avoiding the spurious warning.

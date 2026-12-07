@@ -1,0 +1,40 @@
+## Root Cause Analysis: Media Ordering with 3+ Objects
+
+### The Core Problem
+
+The `Media.merge()` method and the `_js`/`_css` property merge logic combine media lists **pairwise, left-to-right**, treating the entire ordering of each intermediate merged list as a hard ordering constraint. This loses the distinction between *real* constraints (ordering within a single original media definition) and *incidental* constraints (ordering that only emerged because two independent files happened to be merged together).
+
+### Walking Through the Failure
+
+For the example:
+- `ColorPicker`: `['color-picker.js']`
+- `SimpleTextWidget`: `['text-editor.js']`
+- `FancyTextWidget`: `['text-editor.js', 'text-editor-extras.js', 'color-picker.js']`
+
+The `_js` property does a left-fold:
+
+1. `merge(['color-picker.js'], ['text-editor.js'])` → `['color-picker.js', 'text-editor.js']`
+   - **This is the bug.** These two files are completely independent, but the merged result now encodes a *false constraint* that `color-picker.js` must precede `text-editor.js`.
+
+2. `merge(['color-picker.js', 'text-editor.js'], ['text-editor.js', 'text-editor-extras.js', 'color-picker.js'])`
+   - FancyTextWidget legitimately requires `text-editor.js` before `color-picker.js`.
+   - This genuine constraint contradicts the false constraint from step 1, triggering the `MediaOrderConflictWarning`.
+
+### Why the Warning Message Is Misleading
+
+The warning reports `text-editor-extras.js` and `text-editor.js` as the conflicting pair, but the actual contradiction is between `color-picker.js` and `text-editor.js`. This happens because the `last_insert_index` bookkeeping in `merge()` tracks positions that have shifted during the two-way merge, so the reported indices don't correspond to the files that created the real conflict.
+
+### The Fundamental Design Flaw
+
+`merge(list_1, list_2)` only knows about two lists at a time. When it flattens them into a single ordered list, **adjacency in the output is indistinguishable from a dependency**. The next merge then treats every adjacent pair as a constraint. But adjacency is not dependency — only the *relative order within each original media definition* represents a genuine requirement.
+
+### The Correct Approach
+
+Only pairwise orderings *within each individual media list* are real constraints. These should be collected as edges in a dependency graph across all media lists, and then a **topological sort** should produce a final ordering that satisfies all real constraints simultaneously. A warning should only be emitted when there is a genuine cycle (two lists impose contradictory orderings on the same pair of files).
+
+Django already ships `django/utils/topological_sort.py`, which provides the primitives needed. The fix should:
+1. Change `merge()` to accept all lists at once (or restructure `_js`/`_css` to build a dependency graph from all lists rather than folding pairwise).
+2. Build the dependency graph from each original list's internal ordering only.
+3. Perform a topological sort to produce the final order, warning only on genuine cycles.
+
+This eliminates the incidental constraints introduced by intermediate merge results, resolving both the spurious warning and the suboptimal final ordering.

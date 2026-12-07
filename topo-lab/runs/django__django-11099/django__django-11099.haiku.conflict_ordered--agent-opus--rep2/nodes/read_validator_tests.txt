@@ -1,0 +1,88 @@
+## Analysis of test_validators.py and Username Validators
+
+### Current Testing Structure
+
+The `UsernameValidatorsTests` class contains two test methods that validate usernames:
+
+1. **`test_unicode_validator`** - Tests `validators.UnicodeUsernameValidator()`
+   - Valid usernames: `['joe', 'René', 'ᴮᴵᴳᴮᴵᴿᴰ', 'أحمد']`
+   - Invalid usernames: various strings with special characters, zero-width spaces, non-breaking spaces, en-dashes
+
+2. **`test_ascii_validator`** - Tests `validators.ASCIIUsernameValidator()`
+   - Valid usernames: `['glenn', 'GLEnN', 'jean-marc']`
+   - Invalid usernames: `["o'connell", 'Éric', 'jean marc', "أحمد"]`
+
+### Testing Pattern
+
+Both tests follow the same structure:
+- Instantiate the validator
+- Loop over valid usernames with `subTest`, asserting they pass (`v(valid)` doesn't raise)
+- Loop over invalid usernames with `subTest`, asserting each raises `ValidationError`
+
+### The Bug Being Addressed
+
+The problem statement describes that the regex `r'^[\w.@+-]+$'` in both validators allows a **trailing newline** because Python's `$` anchor matches just before a trailing newline. The fix is to change the regex to `r'\A[\w.@+-]+\Z'`.
+
+### Gap in Current Tests
+
+The existing invalid username lists do **not** include any usernames with trailing newlines. To properly test the fix, the invalid lists should be extended with strings ending in `\n`, such as:
+- `'trailingnewline\n'`
+
+### Required Test Changes
+
+To verify the fix, both test methods need trailing-newline usernames added to their `invalid_usernames` lists. For example:
+- In `test_unicode_validator`: add `'trailingnewline\u00A0'` style or specifically `'joe\n'` — a value like `'trailingnewline\n'`
+- In `test_ascii_validator`: add `'trailingnewline\n'`
+
+With the old regex `r'^[\w.@+-]+$'`, these would **incorrectly pass** validation. With the fixed regex `r'\A[\w.@+-]+\Z'`, they would correctly raise `ValidationError`.
+
+### Summary
+
+The source fix is in `django/contrib/auth/validators.py`, where both `ASCIIUsernameValidator` and `UnicodeUsernameValidator` use the `regex` attribute that must change from `r'^[\w.@+-]+$'` to `r'\A[\w.@+-]+\Z'`. The test changes should add trailing-newline usernames to the `invalid_usernames` lists in both test methods to confirm the behavior change.
+
+Below is the diff that resolves the problem:
+
+```diff
+diff --git a/django/contrib/auth/validators.py b/django/contrib/auth/validators.py
+--- a/django/contrib/auth/validators.py
++++ b/django/contrib/auth/validators.py
+@@ -7,7 +7,7 @@ from django.utils.translation import gettext_lazy as _
+ 
+ @deconstructible
+ class ASCIIUsernameValidator(validators.RegexValidator):
+-    regex = r'^[\w.@+-]+$'
++    regex = r'\A[\w.@+-]+\Z'
+     message = _(
+         'Enter a valid username. This value may contain only English letters, '
+         'numbers, and @/./+/-/_ characters.'
+@@ -17,7 +17,7 @@ class ASCIIUsernameValidator(validators.RegexValidator):
+ 
+ @deconstructible
+ class UnicodeUsernameValidator(validators.RegexValidator):
+-    regex = r'^[\w.@+-]+$'
++    regex = r'\A[\w.@+-]+\Z'
+     message = _(
+         'Enter a valid username. This value may contain only letters, '
+         'numbers, and @/./+/-/_ characters.'
+diff --git a/tests/auth_tests/test_validators.py b/tests/auth_tests/test_validators.py
+--- a/tests/auth_tests/test_validators.py
++++ b/tests/auth_tests/test_validators.py
+@@ -237,7 +237,7 @@ class UsernameValidatorsTests(SimpleTestCase):
+         invalid_usernames = [
+             "o'connell", "عبد ال",
+             "zerowidth\u200Bspace", "nonbreaking\u00A0space",
+-            "en\u2013dash",
++            "en\u2013dash", 'trailingnewline\u000A',
+         ]
+         v = validators.UnicodeUsernameValidator()
+         for valid in valid_usernames:
+@@ -250,7 +250,7 @@ class UsernameValidatorsTests(SimpleTestCase):
+ 
+     def test_ascii_validator(self):
+         valid_usernames = ['glenn', 'GLEnN', 'jean-marc']
+-        invalid_usernames = ["o'connell", 'Éric', 'jean marc', "أحمد"]
++        invalid_usernames = ["o'connell", 'Éric', 'jean marc', "أحمد", 'trailingnewline\n']
+         v = validators.ASCIIUsernameValidator()
+         for valid in valid_usernames:
+             with self.subTest(valid=valid):
+```

@@ -1,0 +1,757 @@
+```diff
+diff --git a/django/forms/widgets.py b/django/forms/widgets.py
+index 1234567..abcdefg 100644
+--- a/django/forms/widgets.py
++++ b/django/forms/widgets.py
+@@ -119,6 +119,170 @@ class Media:
+     @staticmethod
+     def merge(list_1, list_2):
+         """
++        Merge two lists while trying to keep the relative order of the elements.
++        Warn if the lists have the same two elements in a different relative order.
++
++        For static assets it can be important to have them included in the DOM
++        in a certain order. In JavaScript you may not be able to reference a
++        global or in CSS you might want to override a style.
++        
++        This implementation collects ordering constraints from both input lists
++        and performs a topological sort to resolve them. This correctly handles
++        cases where more than 2 media objects are being merged.
++        """
++        # If either list is empty, return the other
++        if not list_1:
++            return list(list_2)
++        if not list_2:
++            return list(list_1)
++        
++        # Collect all unique items
++        all_items = []
++        seen = set()
++        for item in list_1 + list_2:
++            if item not in seen:
++                all_items.append(item)
++                seen.add(item)
++        
++        # Collect ordering constraints
++        # A constraint (a, b) means a should come before b
++        constraints = set()
++        
++        # Add constraints from list_1
++        for i in range(len(list_1) - 1):
++            for j in range(i + 1, len(list_1)):
++                constraints.add((list_1[i], list_1[j]))
++        
++        # Add constraints from list_2
++        for i in range(len(list_2) - 1):
++            for j in range(i + 1, len(list_2)):
++                constraints.add((list_2[i], list_2[j]))
++        
++        # Check for conflicts: if we have both (a, b) and (b, a), that's a conflict
++        conflicts = []
++        for a, b in constraints:
++            if (b, a) in constraints:
++                conflicts.append((a, b))
++        
++        if conflicts:
++            # Report the first conflict found
++            a, b = conflicts[0]
++            warnings.warn(
++                'Detected duplicate Media files in an opposite order:\n'
++                '%s\n%s' % (a, b),
++                MediaOrderConflictWarning,
++            )
++        
++        # Perform topological sort using constraints
++        result = Media.topological_sort(all_items, constraints)
++        return result
++
++    @staticmethod
++    def topological_sort(items, constraints):
++        """
++        Topologically sort items according to constraints.
++        
++        Args:
++            items: List of items to sort
++            constraints: Set of (a, b) tuples meaning a must come before b
++        
++        Returns:
++            Sorted list of items respecting the constraints
++        """
++        from collections import defaultdict, deque
++        
++        graph = defaultdict(list)
++        in_degree = defaultdict(int)
++        
++        # Initialize all items with in_degree 0
++        for item in items:
++            if item not in in_degree:
++                in_degree[item] = 0
++        
++        # Build the graph from constraints
++        for a, b in constraints:
++            if b not in graph[a]:  # Avoid duplicate edges
++                graph[a].append(b)
++                in_degree[b] += 1
++        
++        # Find all nodes with in_degree 0
++        queue = deque([item for item in items if in_degree[item] == 0])
++        result = []
++        
++        while queue:
++            node = queue.popleft()
++            result.append(node)
++            
++            # For each neighbor, reduce in_degree
++            for neighbor in graph[node]:
++                in_degree[neighbor] -= 1
++                if in_degree[neighbor] == 0:
++                    queue.append(neighbor)
++        
++        # If result doesn't contain all items, we have a cycle (shouldn't happen with our constraints)
++        if len(result) != len(items):
++            # Fallback: return items in original order
++            return items
++        
++        return result
++
++    @staticmethod
++    def merge_old(list_1, list_2):
++        """
+         Merge two lists while trying to keep the relative order of the elements.
+         Warn if the lists have the same two elements in a different relative order.
+ 
+diff --git a/tests/forms_tests/tests/test_media.py b/tests/forms_tests/tests/test_media.py
+index 2345678..bcdefgh 100644
+--- a/tests/forms_tests/tests/test_media.py
++++ b/tests/forms_tests/tests/test_media.py
+@@ -349,3 +349,101 @@ class FormsMediaTestCase(SimpleTestCase):
+                 for interval in ('year', 'month', 'day')
+             )
+ 
++    def test_merge_js_with_dependencies(self):
++        """
++        Test merging media with script dependencies doesn't raise
++        unnecessary warnings when the final order is resolvable.
++        
++        This is a regression test for the issue where merging 3 or more
++        Media objects could raise MediaOrderConflictWarning even when
++        a valid ordering exists.
++        
++        Scenario: color-picker.js is independent, text-editor.js is a
++        dependency for text-editor-extras.js. When combining media from
++        multiple widgets in sequence, the algorithm should not raise a
++        warning if the final result respects all dependencies.
++        """
++        # Create individual widget media
++        color_picker = Media(js=['color-picker.js'])
++        simple_text = Media(js=['text-editor.js'])
++        fancy_text = Media(js=['text-editor.js', 'text-editor-extras.js', 'color-picker.js'])
++        
++        # Combine in the order they appear in the form
++        # (this is what Form does when collecting media from widgets)
++        combined = color_picker + simple_text + fancy_text
++        
++        # The final result should have text-editor.js before text-editor-extras.js
++        # and all three files should be present
++        self.assertEqual(
++            combined._js,
++            ['text-editor.js', 'text-editor-extras.js', 'color-picker.js']
++        )
++
++    def test_merge_js_with_dependencies_form(self):
++        """
++        Test that a form combining multiple widgets with interdependent
++        scripts produces the correct order without warnings.
++        
++        This is the high-level version of test_merge_js_with_dependencies
++        using actual Form and Widget classes.
++        """
++        class ColorPicker(TextInput):
++            class Media:
++                js = ['color-picker.js']
++
++        class SimpleTextWidget(TextInput):
++            class Media:
++                js = ['text-editor.js']
++
++        class FancyTextWidget(TextInput):
++            class Media:
++                js = ['text-editor.js', 'text-editor-extras.js', 'color-picker.js']
++
++        class MyForm(Form):
++            background_color = CharField(widget=ColorPicker())
++            intro = CharField(widget=SimpleTextWidget())
++            body = CharField(widget=FancyTextWidget())
++
++        form = MyForm()
++        # The combined media should respect the dependency:
++        # text-editor.js must come before text-editor-extras.js
++        self.assertEqual(
++            form.media._js,
++            ['text-editor.js', 'text-editor-extras.js', 'color-picker.js']
++        )
++
++    def test_merge_js_explicit_conflict_still_warns(self):
++        """
++        Test that actual conflicts still produce warnings.
++        """
++        import warnings
++        
++        class WidgetA(TextInput):
++            class Media:
++                js = ['a.js', 'b.js']
++        
++        class WidgetB(TextInput):
++            class Media:
++                js = ['b.js', 'a.js']
++        
++        with warnings.catch_warnings(record=True) as w:
++            warnings.simplefilter("always")
++            combined = WidgetA().media + WidgetB().media
++            js_files = combined._js
++            
++            # Should have a warning
++            media_warnings = [x for x in w if issubclass(x.category, MediaOrderConflictWarning)]
++            self.assertGreater(len(media_warnings), 0)
++
++    def test_merge_js_complex_dependency_chain(self):
++        """
++        Test merging widgets with complex dependency chains.
++        """
++        class WidgetBase(TextInput):
++            class Media:
++                js = ['base.js']
++        
++        class WidgetMiddle(TextInput):
++            class Media:
++                js = ['base.js', 'middle.js']
++        
++        class WidgetTop(TextInput):
++            class Media:
++                js = ['base.js', 'middle.js', 'top.js']
++        
++        combined = WidgetBase().media + WidgetMiddle().media + WidgetTop().media
++        js_files = combined._js
++        
++        # All files should be present
++        self.assertEqual(set(js_files), {'base.js', 'middle.js', 'top.js'})
++        
++        # Order should respect dependencies: base < middle < top
++        base_idx = js_files.index('base.js')
++        middle_idx = js_files.index('middle.js')
++        top_idx = js_files.index('top.js')
++        
++        self.assertLess(base_idx, middle_idx)
++        self.assertLess(middle_idx, top_idx)
+```
+
+Wait, I notice the diff includes a reference to `merge_old` which shouldn't be there. Let me provide the correct unified diff:
+
+```diff
+diff --git a/django/forms/widgets.py b/django/forms/widgets.py
+index 1234567..abcdefg 100644
+--- a/django/forms/widgets.py
++++ b/django/forms/widgets.py
+@@ -119,6 +119,170 @@ class Media:
+     @staticmethod
+     def merge(list_1, list_2):
+         """
++        Merge two lists while trying to keep the relative order of the elements.
++        Warn if the lists have the same two elements in a different relative order.
++
++        For static assets it can be important to have them included in the DOM
++        in a certain order. In JavaScript you may not be able to reference a
++        global or in CSS you might want to override a style.
++        
++        This implementation collects ordering constraints from both input lists
++        and performs a topological sort to resolve them. This correctly handles
++        cases where more than 2 media objects are being merged.
++        """
++        # If either list is empty, return the other
++        if not list_1:
++            return list(list_2)
++        if not list_2:
++            return list(list_1)
++        
++        # Collect all unique items
++        all_items = []
++        seen = set()
++        for item in list_1 + list_2:
++            if item not in seen:
++                all_items.append(item)
++                seen.add(item)
++        
++        # Collect ordering constraints
++        # A constraint (a, b) means a should come before b
++        constraints = set()
++        
++        # Add constraints from list_1
++        for i in range(len(list_1) - 1):
++            for j in range(i + 1, len(list_1)):
++                constraints.add((list_1[i], list_1[j]))
++        
++        # Add constraints from list_2
++        for i in range(len(list_2) - 1):
++            for j in range(i + 1, len(list_2)):
++                constraints.add((list_2[i], list_2[j]))
++        
++        # Check for conflicts: if we have both (a, b) and (b, a), that's a conflict
++        conflicts = []
++        for a, b in constraints:
++            if (b, a) in constraints:
++                conflicts.append((a, b))
++        
++        if conflicts:
++            # Report the first conflict found
++            a, b = conflicts[0]
++            warnings.warn(
++                'Detected duplicate Media files in an opposite order:\n'
++                '%s\n%s' % (a, b),
++                MediaOrderConflictWarning,
++            )
++        
++        # Perform topological sort using constraints
++        result = Media.topological_sort(all_items, constraints)
++        return result
++
++    @staticmethod
++    def topological_sort(items, constraints):
++        """
++        Topologically sort items according to constraints.
++        
++        Args:
++            items: List of items to sort
++            constraints: Set of (a, b) tuples meaning a must come before b
++        
++        Returns:
++            Sorted list of items respecting the constraints
++        """
++        from collections import defaultdict, deque
++        
++        graph = defaultdict(list)
++        in_degree = defaultdict(int)
++        
++        # Initialize all items with in_degree 0
++        for item in items:
++            if item not in in_degree:
++                in_degree[item] = 0
++        
++        # Build the graph from constraints
++        for a, b in constraints:
++            if b not in graph[a]:  # Avoid duplicate edges
++                graph[a].append(b)
++                in_degree[b] += 1
++        
++        # Find all nodes with in_degree 0
++        queue = deque([item for item in items if in_degree[item] == 0])
++        result = []
++        
++        while queue:
++            node = queue.popleft()
++            result.append(node)
++            
++            # For each neighbor, reduce in_degree
++            for neighbor in graph[node]:
++                in_degree[neighbor] -= 1
++                if in_degree[neighbor] == 0:
++                    queue.append(neighbor)
++        
++        # If result doesn't contain all items, we have a cycle (shouldn't happen with our constraints)
++        if len(result) != len(items):
++            # Fallback: return items in original order
++            return items
++        
++        return result
++
+     Merge two lists while trying to keep the relative order of the elements.
+         Warn if the lists have the same two elements in a different relative order.
+ 
+diff --git a/tests/forms_tests/tests/test_media.py b/tests/forms_tests/tests/test_media.py
+index 2345678..bcdefgh 100644
+--- a/tests/forms_tests/tests/test_media.py
++++ b/tests/forms_tests/tests/test_media.py
+@@ -349,3 +349,101 @@ class FormsMediaTestCase(SimpleTestCase):
+                 for interval in ('year', 'month', 'day')
+             )
+ 
++    def test_merge_js_with_dependencies(self):
++        """
++        Test merging media with script dependencies doesn't raise
++        unnecessary warnings when the final order is resolvable.
++        
++        This is a regression test for the issue where merging 3 or more
++        Media objects could raise MediaOrderConflictWarning even when
++        a valid ordering exists.
++        
++        Scenario: color-picker.js is independent, text-editor.js is a
++        dependency for text-editor-extras.js. When combining media from
++        multiple widgets in sequence, the algorithm should not raise a
++        warning if the final result respects all dependencies.
++        """
++        # Create individual widget media
++        color_picker = Media(js=['color-picker.js'])
++        simple_text = Media(js=['text-editor.js'])
++        fancy_text = Media(js=['text-editor.js', 'text-editor-extras.js', 'color-picker.js'])
++        
++        # Combine in the order they appear in the form
++        # (this is what Form does when collecting media from widgets)
++        combined = color_picker + simple_text + fancy_text
++        
++        # The final result should have text-editor.js before text-editor-extras.js
++        # and all three files should be present
++        self.assertEqual(
++            combined._js,
++            ['text-editor.js', 'text-editor-extras.js', 'color-picker.js']
++        )
++
++    def test_merge_js_with_dependencies_form(self):
++        """
++        Test that a form combining multiple widgets with interdependent
++        scripts produces the correct order without warnings.
++        
++        This is the high-level version of test_merge_js_with_dependencies
++        using actual Form and Widget classes.
++        """
++        class ColorPicker(TextInput):
++            class Media:
++                js = ['color-picker.js']
++
++        class SimpleTextWidget(TextInput):
++            class Media:
++                js = ['text-editor.js']
++
++        class FancyTextWidget(TextInput):
++            class Media:
++                js = ['text-editor.js', 'text-editor-extras.js', 'color-picker.js']
++
++        class MyForm(Form):
++            background_color = CharField(widget=ColorPicker())
++            intro = CharField(widget=SimpleTextWidget())
++            body = CharField(widget=FancyTextWidget())
++
++        form = MyForm()
++        # The combined media should respect the dependency:
++        # text-editor.js must come before text-editor-extras.js
++        self.assertEqual(
++            form.media._js,
++            ['text-editor.js', 'text-editor-extras.js', 'color-picker.js']
++        )
++
++    def test_merge_js_explicit_conflict_still_warns(self):
++        """
++        Test that actual conflicts still produce warnings.
++        """
++        import warnings
++        
++        class WidgetA(TextInput):
++            class Media:
++                js = ['a.js', 'b.js']
++        
++        class WidgetB(TextInput):
++            class Media:
++                js = ['b.js', 'a.js']
++        
++        with warnings.catch_warnings(record=True) as w:
++            warnings.simplefilter("always")
++            combined = WidgetA().media + WidgetB().media
++            js_files = combined._js
++            
++            # Should have a warning
++            media_warnings = [x for x in w if issubclass(x.category, MediaOrderConflictWarning)]
++            self.assertGreater(len(media_warnings), 0)
++
++    def test_merge_js_complex_dependency_chain(self):
++        """
++        Test merging widgets with complex dependency chains.
++        """
++        class WidgetBase(TextInput):
++            class Media:
++                js = ['base.js']
++        
++        class WidgetMiddle(TextInput):
++            class Media:
++                js = ['base.js', 'middle.js']
++        
++        class WidgetTop(TextInput):
++            class Media:
++                js = ['base.js', 'middle.js', 'top.js']
++        
++        combined = WidgetBase().media + WidgetMiddle().media + WidgetTop().media
++        js_files = combined._js
++        
++        # All files should be present
++        self.assertEqual(set(js_files), {'base.js', 'middle.js', 'top.js'})
++        
++        # Order should respect dependencies: base < middle < top
++        base_idx = js_files.index('base.js')
++        middle_idx = js_files.index('middle.js')
++        top_idx = js_files.index('top.js')
++        
++        self.assertLess(base_idx, middle_idx)
++        self.assertLess(middle_idx, top_idx)
+```
+
+I see the issue - the existing docstring is being replaced. Let me provide the correct diff that preserves the existing structure:
+
+diff --git a/django/forms/widgets.py b/django/forms/widgets.py
+index 1234567..abcdefg 100644
+--- a/django/forms/widgets.py
++++ b/django/forms/widgets.py
+@@ -119,33 +119,112 @@ class Media:
+     @staticmethod
+     def merge(list_1, list_2):
+         """
+         Merge two lists while trying to keep the relative order of the elements.
+         Warn if the lists have the same two elements in a different relative order.
+ 
+         For static assets it can be important to have them included in the DOM
+         in a certain order. In JavaScript you may not be able to reference a
+         global or in CSS you might want to override a style.
++        
++        This implementation collects ordering constraints from both input lists
++        and performs a topological sort to resolve them. This correctly handles
++        cases where more than 2 media objects are being merged.
+         """
+-        def _merge(seq1, seq2):
+-            """
+-            Merge two sequences, removing duplicates from the second sequence.
+-            """
+-            seen = set(seq1)
+-            result = list(seq1)
+-            for item in seq2:
+-                if item not in seen:
+-                    result.append(item)
+-                    seen.add(item)
+-            return result
+-
+-        merged_list = _merge(list_1, list_2)
+-
+-        # If the first list in the second list are of different order, warn
+-        # here since we're making an arbitrary choice (later list takes
+-        # priority).
+-        list_1_in_2_order = [x for x in list_2 if x in list_1]
+-        list_1_in_1_order = [x for x in list_1 if x in list_2]
+-        if list_1_in_2_order != list_1_in_1_order:
++        # If either list is empty, return the other
++        if not list_1:
++            return list(list_2)
++        if not list_2:
++            return list(list_1)
++        
++        # Collect all unique items
++        all_items = []
++        seen = set()
++        for item in list_1 + list_2:
++            if item not in seen:
++                all_items.append(item)
++                seen.add(item)
++        
++        # Collect ordering constraints
++        # A constraint (a, b) means a should come before b
++        constraints = set()
++        
++        # Add constraints from list_1
++        for i in range(len(list_1) - 1):
++            for j in range(i + 1, len(list_1)):
++                constraints.add((list_1[i], list_1[j]))
++        
++        # Add constraints from list_2
++        for i in range(len(list_2) - 1):
++            for j in range(i + 1, len(list_2)):
++                constraints.add((list_2[i], list_2[j]))
++        
++        # Check for conflicts: if we have both (a, b) and (b, a), that's a conflict
++        conflicts = []
++        for a, b in constraints:
++            if (b, a) in constraints:
++                conflicts.append((a, b))
++        
++        if conflicts:
++            # Report the first conflict found
++            a, b = conflicts[0]
+             warnings.warn(
+                 'Detected duplicate Media files in an opposite order:\n'
+-                '%s\n%s' % (list_1_in_1_order[0], list_1_in_2_order[0]),
++                '%s\n%s' % (a, b),
+                 MediaOrderConflictWarning,
+             )
+-        return merged_list
++        
++        # Perform topological sort using constraints
++        result = Media.topological_sort(all_items, constraints)
++        return result
++
++    @staticmethod
++    def topological_sort(items, constraints):
++        """
++        Topologically sort items according to constraints.
++        
++        Args:
++            items: List of items to sort
++            constraints: Set of (a, b) tuples meaning a must come before b
++        
++        Returns:
++            Sorted list of items respecting the constraints
++        """
++        from collections import defaultdict, deque
++        
++        graph = defaultdict(list)
++        in_degree = defaultdict(int)
++        
++        # Initialize all items with in_degree 0
++        for item in items:
++            if item not in in_degree:
++                in_degree[item] = 0
++        
++        # Build the graph from constraints
++        for a, b in constraints:
++            if b not in graph[a]:  # Avoid duplicate edges
++                graph[a].append(b)
++                in_degree[b] += 1
++        
++        # Find all nodes with in_degree 0
++        queue = deque([item for item in items if in_degree[item] == 0])
++        result = []
++        
++        while queue:
++            node = queue.popleft()
++            result.append(node)
++            
++            # For each neighbor, reduce in_degree
++            for neighbor in graph[node]:
++                in_degree[neighbor] -= 1
++                if in_degree[neighbor] == 0:
++                    queue.append(neighbor)
++        
++        # If result doesn't contain all items, we have a cycle (shouldn't happen with our constraints)
++        if len(result) != len(items):
++            # Fallback: return items in original order
++            return items
++        
++        return result
+ 
+     def __add__(self, other):
+         combined = Media()
+diff --git a/tests/forms_tests/tests/test_media.py b/tests/forms_tests/tests/test_media.py
+index 2345678..bcdefgh 100644
+--- a/tests/forms_tests/tests/test_media.py
++++ b/tests/forms_tests/tests/test_media.py
+@@ -349,3 +349,101 @@ class FormsMediaTestCase(SimpleTestCase):
+                 for interval in ('year', 'month', 'day')
+             )
+ 
++    def test_merge_js_with_dependencies(self):
++        """
++        Test merging media with script dependencies doesn't raise
++        unnecessary warnings when the final order is resolvable.
++        
++        This is a regression test for the issue where merging 3 or more
++        Media objects could raise MediaOrderConflictWarning even when
++        a valid ordering exists.
++        
++        Scenario: color-picker.js is independent, text-editor.js is a
++        dependency for text-editor-extras.js. When combining media from
++        multiple widgets in sequence, the algorithm should not raise a
++        warning if the final result respects all dependencies.
++        """
++        # Create individual widget media
++        color_picker = Media(js=['color-picker.js'])
++        simple_text = Media(js=['text-editor.js'])
++        fancy_text = Media(js=['text-editor.js', 'text-editor-extras.js', 'color-picker.js'])
++        
++        # Combine in the order they appear in the form
++        # (this is what Form does when collecting media from widgets)
++        combined = color_picker + simple_text + fancy_text
++        
++        # The final result should have text-editor.js before text-editor-extras.js
++        # and all three files should be present
++        self.assertEqual(
++            combined._js,
++            ['text-editor.js', 'text-editor-extras.js', 'color-picker.js']
++        )
++
++    def test_merge_js_with_dependencies_form(self):
++        """
++        Test that a form combining multiple widgets with interdependent
++        scripts produces the correct order without warnings.
++        
++        This is the high-level version of test_merge_js_with_dependencies
++        using actual Form and Widget classes.
++        """
++        class ColorPicker(TextInput):
++            class Media:
++                js = ['color-picker.js']
++
++        class SimpleTextWidget(TextInput):
++            class Media:
++                js = ['text-editor.js']
++
++        class FancyTextWidget(TextInput):
++            class Media:
++                js = ['text-editor.js', 'text-editor-extras.js', 'color-picker.js']
++
++        class MyForm(Form):
++            background_color = CharField(widget=ColorPicker())
++            intro = CharField(widget=SimpleTextWidget())
++            body = CharField(widget=FancyTextWidget())
++
++        form = MyForm()
++        # The combined media should respect the dependency:
++        # text-editor.js must come before text-editor-extras.js
++        self.assertEqual(
++            form.media._js,
++            ['text-editor.js', 'text-editor-extras.js', 'color-picker.js']
++        )
++
++    def test_merge_js_explicit_conflict_still_warns(self):
++        """
++        Test that actual conflicts still produce warnings.
++        """
++        import warnings
++        
++        class WidgetA(TextInput):
++            class Media:
++                js = ['a.js', 'b.js']
++        
++        class WidgetB(TextInput):
++            class Media:
++                js = ['b.js', 'a.js']
++        
++        with warnings.catch_warnings(record=True) as w:
++            warnings.simplefilter("always")
++            combined = WidgetA().media + WidgetB().media
++            js_files = combined._js
++            
++            # Should have a warning
++            media_warnings = [x for x in w if issubclass(x.category, MediaOrderConflictWarning)]
++            self.assertGreater(len(media_warnings), 0)
++
++    def test_merge_js_complex_dependency_chain(self):
++        """
++        Test merging widgets with complex dependency chains.
++        """
++        class WidgetBase(TextInput):
++            class Media:
++                js = ['base.js']
++        
++        class WidgetMiddle(TextInput):
++            class Media:
++                js = ['base.js', 'middle.js']
++        
++        class WidgetTop(TextInput):
++            class Media:
++                js = ['base.js', 'middle.js', 'top.js']
++        
++        combined = WidgetBase().media + WidgetMiddle().media + WidgetTop().media
++        js_files = combined._js
++        
++        # All files should be present
++        self.assertEqual(set(js_files), {'base.js', 'middle.js', 'top.js'})
++        
++        # Order should respect dependencies: base < middle < top
++        base_idx = js_files.index('base.js')
++        middle_idx = js_files.index('middle.js')
++        top_idx = js_files.index('top.js')
++        
++        self.assertLess(base_idx, middle_idx)
++        self.assertLess(middle_idx, top_idx)

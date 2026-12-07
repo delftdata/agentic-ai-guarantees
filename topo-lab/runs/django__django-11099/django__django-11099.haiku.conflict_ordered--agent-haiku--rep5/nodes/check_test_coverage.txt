@@ -1,0 +1,68 @@
+# Analysis of Username Validator Tests and Required Fixes
+
+## Current State
+
+The test file `tests/auth_tests/test_validators.py` contains two test methods for username validators:
+
+1. **`test_unicode_validator`**: Tests `UnicodeUsernameValidator`
+   - Valid test cases: 'joe', 'René', 'ᴮᴵᴳᴮᴵᴿᴰ', 'أحمد'
+   - Invalid test cases: "o'connell", "عبد ال", "zerowidth\u200Bspace", "nonbreaking\u00A0space", "en\u2013dash"
+
+2. **`test_ascii_validator`**: Tests `ASCIIUsernameValidator`
+   - Valid test cases: 'glenn', 'GLEnN', 'jean-marc'
+   - Invalid test cases: "o'connell", 'Éric', 'jean marc', "أحمد"
+
+## Critical Gap: No Newline Handling Tests
+
+**Missing Test Coverage**: Neither test currently validates rejection of usernames with trailing newlines or other trailing whitespace characters.
+
+The problem described in the issue is that the current regex pattern `r'^[\w.@+-]+$'` uses anchors that have unexpected behavior:
+- The `^` anchor matches at the start of the string
+- The `$` anchor matches before a trailing newline (not strictly at the end)
+- This allows strings like `"joe\n"` to incorrectly validate as valid usernames
+
+## Validation Requirements
+
+The tests need to verify that the following should be **invalid**:
+- `"joe\n"` (ASCII with trailing newline)
+- `"René\n"` (Unicode with trailing newline)
+- `"test\r"` (carriage return)
+- `"test\r\n"` (Windows line ending)
+- `"test\t"` (trailing tab)
+- Any valid username followed by whitespace characters
+
+## Required Test Additions
+
+Both `test_ascii_validator` and `test_unicode_validator` need new test cases in their invalid username lists:
+
+For ASCII validator invalid cases, add:
+- `"glenn\n"` - ASCII username with newline
+- `"jean-marc\n"` - Valid ASCII pattern with newline
+- `"test\r"` - ASCII with carriage return
+- `"test\r\n"` - ASCII with CRLF
+
+For Unicode validator invalid cases, add:
+- `"joe\n"` - ASCII pattern with newline
+- `"René\n"` - Unicode pattern with newline
+- `"أحمد\n"` - Arabic pattern with newline
+- `"test\r"` - Unicode with carriage return
+- `"test\r\n"` - Unicode with CRLF
+
+## Implementation Path
+
+1. **Fix the validator regex** in `django/contrib/auth/validators.py`:
+   - Change from `r'^[\w.@+-]+$'` to `r'\A[\w.@+-]+\Z'`
+   - Apply to both `ASCIIUsernameValidator` and `UnicodeUsernameValidator`
+
+2. **Add test cases** in `tests/auth_tests/test_validators.py`:
+   - Add trailing newline test cases to invalid username lists
+   - Add trailing whitespace variants (CR, CRLF, tab)
+
+3. **Verify existing tests pass** to ensure no regression
+
+## Why \A and \Z are Better
+
+- `\A` matches only at the absolute start of the string
+- `\Z` matches only at the absolute end of the string
+- Neither matches before/after newline characters
+- This prevents the subtle regex bug where `$` matches before a trailing newline

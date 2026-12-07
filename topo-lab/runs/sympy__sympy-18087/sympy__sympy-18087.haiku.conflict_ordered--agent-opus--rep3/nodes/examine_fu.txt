@@ -1,0 +1,61 @@
+The issue is in `_TR56`, the helper function used by `TR5` and `TR6` (and also `TR15`, `TR16`, `TR22`). This function replaces `f(x)**2` with `h(g(x)**2)`, for example `sin(x)**2 -> 1 - cos(x)**2`.
+
+Looking at `_TR56`:
+
+```python
+def _f(rv):
+    if not (rv.is_Pow and rv.base.func == f):
+        return rv
+    if not rv.exp.is_real:
+        return rv
+
+    if (rv.exp < 0) == True:
+        return rv
+    if (rv.exp > max) == True:
+        return rv
+    if rv.exp == 2:
+        return h(g(rv.base.args[0])**2)
+    ...
+```
+
+The bug is in handling the exponent. The check for whether the transformation is safe only tests:
+- `rv.exp.is_real` (the exponent is real)
+- `rv.exp < 0` is not True
+- `rv.exp > max` is not True
+
+The problematic case is `sqrt(sin(x)**2)`, which is `sin(x)**(1/2)`... actually more precisely consider `sqrt(sin(x)**2)`. In SymPy, `sqrt(sin(x)**2)` is `Pow(sin(x)**2, 1/2)` which may not immediately match `rv.base.func == f`. But the real problem path involves the expression `Pow(sin(x), <non-integer even power>)` or more generally where the exponent is not an even integer.
+
+The core issue: for the identity `sin(x)**2 = 1 - cos(x)**2` to be valid, that's fine for exponent exactly 2 (or any even integer). But when the exponent is a half-integer such as 1/2 — i.e. `sqrt(sin(x)**2)` — rewriting via the squared form effectively treats `sqrt(sin(x)**2)` as `sin(x)`, which is only valid for real x (where `sqrt(sin(x)**2) = |sin(x)|`, and even then it equals `|sin(x)|`, not `sin(x)`). For general complex x this is invalid.
+
+Specifically, in the `else` branch:
+
+```python
+else:
+    if rv.exp == 4:
+        e = 2
+    elif not pow:
+        if rv.exp % 2:
+            return rv
+        e = rv.exp//2
+    else:
+        p = perfect_power(rv.exp)
+        if not p:
+            return rv
+        e = rv.exp//2
+    return h(g(rv.base.args[0])**2)**e
+```
+
+The check `if rv.exp % 2: return rv` is intended to reject odd exponents, but `rv.exp % 2` and `rv.exp // 2` give wrong/misleading results when `rv.exp` is not an integer. For a non-integer exponent such as a fraction, `rv.exp % 2` may be nonzero so it returns `rv` — but the real danger occurs upstream in the trigsimp flow where `sqrt(sin(x)**2)` becomes `sin(x)`.
+
+The fundamental fix needed: `_TR56` should only apply the rewrite when the exponent is a real **integer** (or when the base is known to be nonnegative). The current guards only require `rv.exp.is_real`, not `rv.exp.is_integer`. A fractional/half-integer exponent (which is what arises from `sqrt`) must be excluded unless the base is positive.
+
+So the transformation incorrectly simplifying `sqrt(sin(x)**2)` (i.e., treating it as `sin(x)`) traces to `_TR56` accepting non-integer real exponents. The fix is to add a check early in `_f`:
+
+```python
+if not rv.exp.is_integer:
+    return rv
+```
+
+(or more precisely, require the exponent to be an integer, since the identity only preserves value for integer powers of the squared function; for non-integer powers like 1/2 the branch cut makes it invalid for general complex arguments).
+
+This covers `TR5`, `TR6`, `TR15`, `TR16`, and `TR22` since they all funnel through `_TR56`. The other transformations (TR7, TR8, etc.) guard themselves with `rv.exp.is_integer or rv.base.is_positive`, which is the correct pattern that `_TR56` is missing.

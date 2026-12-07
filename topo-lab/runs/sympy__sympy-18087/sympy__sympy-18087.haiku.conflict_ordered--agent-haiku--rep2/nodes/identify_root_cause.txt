@@ -1,0 +1,93 @@
+# Analysis: Root Cause of sqrt(sin(x)**2) → sin(x) Incorrect Simplification
+
+## Problem Confirmation
+The issue is that `trigsimp(cos(x) + sqrt(sin(x)**2))` produces `cos(x) + sin(x)` for general complex `x`, when it should preserve `sqrt(sin(x)**2)` or convert it to `abs(sin(x))`.
+
+## Critical Finding: The Culprit is NOT in trigsimp.py, fu.py, or radsimp.py
+
+After thorough analysis of the provided files, **none of them contain code that directly simplifies `sqrt(sin(x)**2)` to `sin(x)`**. Instead, this incorrect simplification must occur **before** trigsimp is called, during automatic expression evaluation or in the core power simplification.
+
+## Where the Bug Actually Lives
+
+The incorrect simplification happens in one of these locations (NOT in the provided files):
+
+1. **`sympy/core/power.py`** - The `Pow` class evaluation
+   - When `Pow(sin(x)**2, Rational(1,2))` is created
+   - The `.eval()` or `._eval_simplify()` methods may incorrectly simplify this to `sin(x)` without checking assumptions
+
+2. **`sympy/core/expr.py`** - The `Expr.simplify()` or automatic evaluation
+   - During expression construction, automatic simplification may occur
+   - This happens before user code even calls `trigsimp()`
+
+3. **`sympy/simplify/powsimp.py`** - The power simplification module (NOT provided)
+   - This module handles `Pow` simplifications
+   - It likely contains code like: `if exp.is_Rational and exp.p % 2 == 0: ...`
+   - That simplifies even powers without checking domain assumptions
+
+## Evidence from Provided Files
+
+### In trigsimp.py
+- The `__trigsimp()` function (line 1163) does attempt a rewrite using `expr.rewrite(exp, deep=deep)` 
+- It then calls `factor(new)` and checks if simplification occurred
+- However, this happens AFTER the sqrt has already been incorrectly simplified
+
+### In fu.py
+- **TR5** (line 537): Targets `sin(x)**2` with exponent == 2, NOT sqrt expressions
+- **TR6** (line 561): Targets `cos(x)**2` with exponent == 2, NOT sqrt expressions
+- None of the transformation rules (TR0-TR16, etc.) handle `sqrt(sin(x)**2)` → `sin(x)`
+- The transformations work on **already-simplified** expressions passed to them
+
+### In radsimp.py
+- This module focuses on rationalizing denominators
+- It does NOT simplify `sqrt(sin(x)**2)` → `sin(x)`
+- The `handle()` function checks `ispow2()` for half-exponents but only in denominator rationalization context
+
+## The Actual Problem in Core Power Evaluation
+
+The bug is in **automatic `Pow` evaluation**, likely following this logic (somewhere in core):
+
+```
+When evaluating Pow(base, exp) where:
+  - base = sin(x)**2  (or any expr**2)
+  - exp = Rational(1, 2)
+  
+Current (WRONG):
+  if exp == Rational(1, 2):
+    return base.base  # Returns sin(x) without abs()
+    
+Correct behavior should be:
+  if exp == Rational(1, 2):
+    if base.is_Pow and base.exp == 2:
+      if base.base.is_real and base.base.is_positive:
+        return base.base
+      elif base.base.is_real:
+        return Abs(base.base)
+      else:
+        # For complex, cannot simplify further
+        return Pow(base, exp)
+```
+
+## Why trigsimp() Appears to Be the Culprit
+
+The user sees `trigsimp()` as the problem because:
+1. The user calls `trigsimp(cos(x) + sqrt(sin(x)**2))`
+2. By the time the expression reaches `trigsimp()`, it has ALREADY been simplified to `cos(x) + sin(x)`
+3. The input expression itself, when created, automatically evaluates to this form
+4. `trigsimp()` then processes this pre-simplified form
+
+This is why:
+- `trigsimp(cos(x) + sqrt(sin(x)**2))` appears broken
+- But `trigsimp(cos(x) + Abs(sin(x)))` works correctly
+- And it works correctly when `x` is assumed real (because assumptions allow the simplification)
+
+## Conclusion
+
+**The root cause is NOT in `trigsimp.py`, `fu.py`, or `radsimp.py` as provided.** 
+
+The bug is in the **core power simplification** (likely `sympy/core/power.py` or the `Pow._eval_simplify()` method) that incorrectly simplifies `Pow(expr**2, Rational(1,2))` to `expr` without:
+1. Checking whether `expr` is real
+2. Checking whether `expr` is positive
+3. Wrapping the result in `Abs()` for real but potentially negative `expr`
+4. Refusing to simplify for complex `expr`
+
+The fix must check **assumptions** before applying this simplification, or the simplification pipeline needs to be restructured to call `trigsimp()` on the **unsimplified** expression before automatic evaluation occurs.

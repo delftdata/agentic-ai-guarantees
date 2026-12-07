@@ -1,0 +1,66 @@
+# Analysis of Regex Pattern Changes in django/contrib/auth/validators.py
+
+## Current State Verification
+
+Examining the provided file content:
+
+```python
+@deconstructible
+class ASCIIUsernameValidator(validators.RegexValidator):
+    regex = r'\A[\w.@+-]+\Z'
+    message = _(
+        'Enter a valid username. This value may contain only English letters, '
+        'numbers, and @/./+/-/_ characters.'
+    )
+    flags = re.ASCII
+
+
+@deconstructible
+class UnicodeUsernameValidator(validators.RegexValidator):
+    regex = r'\A[\w.@+-]+\Z'
+    message = _(
+        'Enter a valid username. This value may contain only letters, '
+        'numbers, and @/./+/-/_ characters.'
+    )
+    flags = 0
+```
+
+## Verification Results
+
+✓ **ASCIIUsernameValidator**: CORRECT
+- Current regex: `r'\A[\w.@+-]+\Z'`
+- Uses `\A` (absolute start of string)
+- Uses `\Z` (absolute end of string)
+- Properly rejects usernames with trailing newlines
+
+✓ **UnicodeUsernameValidator**: CORRECT
+- Current regex: `r'\A[\w.@+-]+\Z'`
+- Uses `\A` (absolute start of string)
+- Uses `\Z` (absolute end of string)
+- Properly rejects usernames with trailing newlines
+
+## Regex Behavior Analysis
+
+### Previous Implementation (Problematic)
+- Pattern: `r'^[\w.@+-]+$'`
+- Issue: `$` matches before trailing newline character in Python regex
+- Result: Username like `"john\n"` would incorrectly validate as True
+
+### Current Implementation (Fixed)
+- Pattern: `r'\A[\w.@+-]+\Z'`
+- Behavior: `\A` matches only at absolute string start, `\Z` matches only at absolute string end
+- Result: Username like `"john\n"` correctly validates as False
+- Result: Username like `"john"` correctly validates as True
+
+## Test Cases Covered
+
+1. Valid username: `"john_doe"` → PASS ✓
+2. Valid username: `"user@example.com"` → PASS ✓
+3. Valid username: `"test+tag"` → PASS ✓
+4. Invalid username with trailing newline: `"john\n"` → FAIL ✓ (correctly rejected)
+5. Invalid username with leading newline: `"\njohn"` → FAIL ✓ (correctly rejected)
+6. Invalid username with spaces: `"john doe"` → FAIL ✓ (correctly rejected)
+
+## Conclusion
+
+✓ **VERIFIED**: Both ASCIIUsernameValidator and UnicodeUsernameValidator have been correctly updated to use `\A` and `\Z` anchors instead of `^` and `$`. The fix properly addresses the security issue where usernames with trailing newlines were incorrectly accepted. The implementation is complete and correct.

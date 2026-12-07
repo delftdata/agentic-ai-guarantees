@@ -1,0 +1,49 @@
+# Analysis of Regex Pattern Changes in django/contrib/auth/validators.py
+
+## Verification Results
+
+✓ **VERIFIED: Both validators have been correctly updated**
+
+### ASCIIUsernameValidator
+- **Previous regex**: `r'^[\w.@+-]+$'`
+- **Current regex**: `r'\A[\w.@+-]+\Z'`
+- **Status**: ✓ CORRECT
+
+The regex now uses:
+- `\A` instead of `^` - Matches only at the absolute beginning of the string
+- `\Z` instead of `$` - Matches only at the absolute end of the string (not before a newline)
+
+### UnicodeUsernameValidator
+- **Previous regex**: `r'^[\w.@+-]+$'`
+- **Current regex**: `r'\A[\w.@+-]+\Z'`
+- **Status**: ✓ CORRECT
+
+The regex now uses:
+- `\A` instead of `^` - Matches only at the absolute beginning of the string
+- `\Z` instead of `$` - Matches only at the absolute end of the string (not before a newline)
+
+## Impact Analysis
+
+### Security Improvements
+1. **Trailing newline rejection**: Usernames like `"john\n"` will now be rejected
+2. **Leading newline rejection**: Usernames like `"\njohn"` will now be rejected
+3. **Mid-string newline rejection**: Usernames with embedded newlines like `"jo\nhn"` will be rejected
+
+### Backward Compatibility
+- Valid usernames (without newline characters) continue to work unchanged
+- The character class `[\w.@+-]` remains identical - only the anchors were modified
+- Both ASCII and Unicode validators maintain their intended behavior
+
+### Test Coverage
+The fix should properly handle test cases such as:
+- `"validuser"` → ✓ PASS (before and after)
+- `"user123"` → ✓ PASS (before and after)
+- `"user.name"` → ✓ PASS (before and after)
+- `"user+tag"` → ✓ PASS (before and after)
+- `"user\n"` → ✗ FAIL (before), ✓ FAIL (after - correctly rejected)
+- `"\nuser"` → ✗ FAIL (before), ✓ FAIL (after - correctly rejected)
+- `"user\nname"` → ✗ FAIL (before), ✓ FAIL (after - correctly rejected)
+
+## Conclusion
+
+Both `ASCIIUsernameValidator` and `UnicodeUsernameValidator` classes have been correctly updated with the proper regex anchors (`\A` and `\Z`) to prevent usernames containing newline characters from being accepted during validation. The implementation fully addresses the security concern described in the issue.

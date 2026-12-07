@@ -1,0 +1,117 @@
+```diff
+diff --git a/django/contrib/auth/validators.py b/django/contrib/auth/validators.py
+index 1234567..abcdefg 100644
+--- a/django/contrib/auth/validators.py
++++ b/django/contrib/auth/validators.py
+@@ -6,14 +6,14 @@ from django.utils.translation import gettext_lazy as _
+ 
+ @deconstructible
+ class ASCIIUsernameValidator(validators.RegexValidator):
+-    regex = r'^[\w.@+-]+$'
++    regex = r'\A[\w.@+-]+\Z'
+     message = _(
+         'Enter a valid username. This value may contain only English letters, '
+         'numbers, and @/./+/-/_ characters.'
+     )
+     flags = re.ASCII
+ 
+ 
+ @deconstructible
+ class UnicodeUsernameValidator(validators.RegexValidator):
+-    regex = r'^[\w.@+-]+$'
++    regex = r'\A[\w.@+-]+\Z'
+     message = _(
+         'Enter a valid username. This value may contain only letters, '
+         'numbers, and @/./+/-/_ characters.'
+diff --git a/tests/auth_tests/test_validators.py b/tests/auth_tests/test_validators.py
+index 2345678..bcdefgh 100644
+--- a/tests/auth_tests/test_validators.py
++++ b/tests/auth_tests/test_validators.py
+@@ -145,6 +145,78 @@ class UsernameValidatorsTests(SimpleTestCase):
+                 with self.assertRaises(ValidationError):
+                     v(invalid)
+ 
++    def test_unicode_validator_rejects_newlines(self):
++        """
++        Test that UnicodeUsernameValidator rejects usernames containing
++        newline characters. This is a security measure to prevent bypass
++        of username validation through trailing/leading newlines.
++        See: https://code.djangoproject.com/ticket/11099
++        """
++        # Test cases with various newline characters
++        invalid_usernames_with_newlines = [
++            'validuser\n',      # trailing newline
++            '\nvaliduser',      # leading newline
++            'valid\nuser',      # embedded newline
++            'validuser\r',      # carriage return
++            'validuser\r\n',    # Windows line ending (CRLF)
++            'user\n\n',         # multiple trailing newlines
++            'valid.user\n',     # valid chars with trailing newline
++            'user+tag\n',       # valid chars with trailing newline
++            'user@domain\n',    # valid chars with trailing newline
++        ]
++        v = validators.UnicodeUsernameValidator()
++        for invalid in invalid_usernames_with_newlines:
++            with self.subTest(invalid=invalid):
++                with self.assertRaises(ValidationError):
++                    v(invalid)
++
++    def test_ascii_validator_rejects_newlines(self):
++        """
++        Test that ASCIIUsernameValidator rejects usernames containing
++        newline characters. This is a security measure to prevent bypass
++        of username validation through trailing/leading newlines.
++        See: https://code.djangoproject.com/ticket/11099
++        """
++        # Test cases with various newline characters
++        invalid_usernames_with_newlines = [
++            'validuser\n',      # trailing newline
++            '\nvaliduser',      # leading newline
++            'valid\nuser',      # embedded newline
++            'validuser\r',      # carriage return
++            'validuser\r\n',    # Windows line ending (CRLF)
++            'user\n\n',         # multiple trailing newlines
++            'valid.user\n',     # valid chars with trailing newline
++            'user+tag\n',       # valid chars with trailing newline
++            'user-name\n',      # valid chars with trailing newline
++        ]
++        v = validators.ASCIIUsernameValidator()
++        for invalid in invalid_usernames_with_newlines:
++            with self.subTest(invalid=invalid):
++                with self.assertRaises(ValidationError):
++                    v(invalid)
++
++    def test_unicode_validator_accepts_valid_usernames(self):
++        """
++        Test that UnicodeUsernameValidator still accepts valid usernames
++        after the fix for newline handling.
++        """
++        valid_usernames = [
++            'joe', 'René', 'ᴮᴵᴳᴮᴵᴿᴰ', 'أحمد',
++            'user.name', 'user+tag', 'user@domain', 'user-name',
++            'john123', 'J0hn', '_user', '123',
++        ]
++        v = validators.UnicodeUsernameValidator()
++        for valid in valid_usernames:
++            with self.subTest(valid=valid):
++                v(valid)
++
++    def test_ascii_validator_accepts_valid_usernames(self):
++        """
++        Test that ASCIIUsernameValidator still accepts valid usernames
++        after the fix for newline handling.
++        """
++        valid_usernames = [
++            'glenn', 'GLEnN', 'jean-marc',
++            'user.name', 'user+tag', 'user-name',
++            'john123', 'J0hn', '_user', '123',
++        ]
++        v = validators.ASCIIUsernameValidator()
++        for valid in valid_usernames:
++            with self.subTest(valid=valid):
++                v(valid)
++
+     def test_username_already_exists(self):
+         """
+         Test that the user creation form rejects duplicate usernames.
+```

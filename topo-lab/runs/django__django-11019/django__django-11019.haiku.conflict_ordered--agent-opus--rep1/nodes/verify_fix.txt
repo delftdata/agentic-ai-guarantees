@@ -1,0 +1,81 @@
+I'll analyze the fix by tracing through the test case `test_merge_js_three_way2` with the new implementation.
+
+## Test Setup
+
+```python
+widget1 = Media(js=['color-picker.js'])
+widget2 = Media(js=['text-editor.js'])
+widget3 = Media(js=['text-editor.js', 'text-editor-extras.js', 'color-picker.js'])
+merged = widget1 + widget2 + widget3
+```
+
+## Tracing the new behavior
+
+With the fix, `__add__` accumulates `_js_lists` without merging:
+- `widget1._js_lists = [['color-picker.js']]`
+- `widget2._js_lists = [['text-editor.js']]`
+- `widget3._js_lists = [['text-editor.js', 'text-editor-extras.js', 'color-picker.js']]`
+
+After `widget1 + widget2 + widget3`:
+- `merged._js_lists = [['color-picker.js'], ['text-editor.js'], ['text-editor.js', 'text-editor-extras.js', 'color-picker.js']]`
+
+## Evaluating `merged._js`
+
+The `_js` property now calls `self.merge(*self._js_lists)`, passing all three lists at once to a single merge. This is the key difference from the old pairwise approach.
+
+Building the dependency graph:
+
+**List 1** `['color-picker.js']`:
+- head = 'color-picker.js', setdefault to empty set
+- graph: `{'color-picker.js': set()}`
+
+**List 2** `['text-editor.js']`:
+- head = 'text-editor.js', setdefault to empty set
+- graph: `{'color-picker.js': set(), 'text-editor.js': set()}`
+
+**List 3** `['text-editor.js', 'text-editor-extras.js', 'color-picker.js']`:
+- head = 'text-editor.js' (setdefault, already empty)
+- 'text-editor.js': no self-dep, head stays... then advances
+- 'text-editor-extras.js' depends on 'text-editor.js'; head → 'text-editor-extras.js'
+- 'color-picker.js' depends on 'text-editor-extras.js'; head → 'color-picker.js'
+
+Final dependency graph:
+```
+'color-picker.js': {'text-editor-extras.js'}
+'text-editor.js': set()
+'text-editor-extras.js': {'text-editor.js'}
+```
+
+all_items (OrderedSet, insertion order): `['color-picker.js', 'text-editor.js', 'text-editor-extras.js']`
+
+## Topological sort
+
+Layers from `topological_sort_as_sets`:
+- Layer 1 (no deps): `{'text-editor.js'}`
+- Remove it; `text-editor-extras.js` now has no deps → Layer 2: `{'text-editor-extras.js'}`
+- Remove it; `color-picker.js` now has no deps → Layer 3: `{'color-picker.js'}`
+
+`stable_topological_sort` iterates `all_items` within each layer:
+- Layer 1: 'text-editor.js'
+- Layer 2: 'text-editor-extras.js'
+- Layer 3: 'color-picker.js'
+
+Result: `['text-editor.js', 'text-editor-extras.js', 'color-picker.js']`
+
+## Verification
+
+- **No MediaOrderConflictWarning**: There is no cyclic dependency. The old code produced a spurious constraint (`color-picker.js` before `text-editor.js`) from the pairwise `widget1 + widget2` merge, which then conflicted with widget3's constraints. The new single-pass merge never introduces that false constraint because the two independent lists `['color-picker.js']` and `['text-editor.js']` contribute no ordering relationship between them.
+- **Correct ordering**: Result matches the expected `['text-editor.js', 'text-editor-extras.js', 'color-picker.js']`.
+
+The assertion `self.assertEqual(merged._js, ['text-editor.js', 'text-editor-extras.js', 'color-picker.js'])` passes.
+
+## Regression checks
+
+- `test_merge_js_three_way`: independent `custom_widget.js` + `jquery.js`/`uses_jquery.js`, then `+ (jquery.js, also_jquery.js) + custom_widget.js`. Accumulated lists produce a graph where `custom_widget.js` is independent, giving `['custom_widget.js', 'jquery.js', 'uses_jquery.js', 'also_jquery.js']` — matches expected.
+- `test_merge_warning`: `merge([1,2],[2,1])` still has a real cycle (1→2 and 2→1), correctly raising the warning.
+- `test_merge`: the two-list cases still behave identically since the merge logic is unchanged for the pairwise inputs.
+- `test_combine_media`, `test_multi_widget`, `test_form_media`: all produce the documented orderings since no false constraints are introduced.
+
+## Conclusion
+
+The fix resolves the issue. By deferring merges and performing a single topological sort over all accumulated media lists, spurious ordering constraints from intermediate pairwise additions are eliminated. The test `test_merge_js_three_way2` passes: no `MediaOrderConflictWarning` is raised, and the output order is `text-editor.js, text-editor-extras.js, color-picker.js`.

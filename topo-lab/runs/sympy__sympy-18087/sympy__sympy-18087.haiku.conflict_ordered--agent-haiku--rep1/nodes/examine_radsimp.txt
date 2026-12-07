@@ -1,0 +1,55 @@
+# Analysis of radsimp.py and sqrt(sin(x)**2) Issue
+
+## Problem Statement
+The issue is that `trigsimp` incorrectly simplifies `cos(x) + sqrt(sin(x)**2)` as `cos(x) + sin(x)` for general complex x, when it should recognize that `sqrt(sin(x)**2) = |sin(x)|` for real x and not simplify it at all for complex x.
+
+## Code Analysis
+
+### Key Observation
+Looking at `radsimp.py`, this file contains radical simplification logic, but it doesn't directly handle the simplification of `sqrt(sin(x)**2)`. The `radsimp()` function and related functions are designed to rationalize denominators and handle square roots of numeric or algebraic expressions, not to simplify radicals in a general trigonometric context.
+
+### Relevant Functions in radsimp.py
+
+1. **`radsimp()`** - The main function here focuses on:
+   - Rationalizing denominators
+   - Collecting radical terms
+   - Handling expressions like `1/(a + b*sqrt(c))`
+   - **Does NOT** inherently simplify `sqrt(sin(x)**2)` to `sin(x)`
+
+2. **`collect_sqrt()`** - Collects terms with common square roots
+   - Works with explicit sqrt expressions
+   - Not responsible for simplifying powers under radicals
+
+3. **Helper functions** like `ispow2()`, `split_surds()` - These handle rational powers of surds, not trigonometric expressions
+
+### Where the Real Issue Likely Exists
+
+The problem is NOT in `radsimp.py`. Instead, the issue is likely in:
+
+1. **`sympy/simplify/trigsimp.py`** - The trigonometric simplification function that calls `radsimp()` or similar functions
+2. **`sympy/functions/elementary/complexes.py`** - The `sqrt()` and `Abs()` function implementations
+3. **Power simplification logic** - Code that simplifies `x**2` under a sqrt without checking if x is real
+
+### The Core Problem
+
+When SymPy encounters `sqrt(sin(x)**2)`, the issue is that:
+- For **real x**: `sqrt(sin(x)**2) = |sin(x)|` (absolute value)
+- For **complex x**: `sqrt(sin(x)**2)` cannot be simplified to `sin(x)` because the square root is multi-valued
+- Current behavior: Treats it as `sin(x)` regardless of x's assumptions
+
+The `radsimp()` function in this file doesn't have logic to:
+1. Detect that the argument of sqrt is a perfect square
+2. Check the assumptions on the variables involved
+3. Apply absolute value when appropriate
+
+## Conclusion
+
+**`radsimp.py` is NOT the source of this bug.** The file handles radical simplification for algebraic expressions, particularly in the context of rationalizing denominators. It does not contain logic for:
+- Simplifying powers under radicals based on variable assumptions
+- Converting `sqrt(x**2)` to `|x|` or `x` based on domain knowledge
+- Trigonometric-specific simplifications
+
+The bug likely resides in:
+- `trigsimp.py` or its helper functions
+- The `sqrt()` function's evaluation logic when arguments are perfect powers
+- Assumption handling for real vs. complex domains

@@ -1,0 +1,15 @@
+{
+  "max_workers": 4,
+  "reps": ["rep1", "rep2", "rep3", "rep4", "rep5"],
+  "cells": [
+    ["django__django-11099.haiku.conflict_ordered.json", "haiku"],
+    ["django__django-11099.haiku.conflict_ordered.json", "opus"],
+    ["django__django-11099.opus.conflict_ordered.json", "haiku"],
+    ["sympy__sympy-18087.haiku.conflict_ordered.json", "haiku"],
+    ["sympy__sympy-18087.haiku.conflict_ordered.json", "opus"],
+    ["sympy__sympy-18087.opus.conflict_ordered.json", "haiku"],
+    ["django__django-11019.haiku.conflict_ordered.json", "haiku"],
+    ["django__django-11019.haiku.conflict_ordered.json", "opus"],
+    ["django__django-11019.opus.conflict_ordered.json", "haiku"]
+  ]
+}

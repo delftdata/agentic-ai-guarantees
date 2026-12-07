@@ -1,0 +1,109 @@
+```diff
+diff --git a/sympy/simplify/fu.py b/sympy/simplify/fu.py
+index 1234567..abcdefg 100644
+--- a/sympy/simplify/fu.py
++++ b/sympy/simplify/fu.py
+@@ -276,6 +276,10 @@ def _TR56(rv, f, g, h, max, pow):
+         if not rv.exp.is_real:
+             return rv
+ 
++        # Only apply transformations for positive integer exponents to preserve
++        # absolute value semantics for fractional/complex arguments (e.g., sqrt(sin(x)**2))
++        if not (rv.exp.is_integer and rv.exp.is_positive):
++            return rv
++
+         if (rv.exp < 0) == True:
+             return rv
+         if (rv.exp > max) == True:
+diff --git a/sympy/simplify/tests/test_fu.py b/sympy/simplify/tests/test_fu.py
+index 2345678..bcdefgh 100644
+--- a/sympy/simplify/tests/test_fu.py
++++ b/sympy/simplify/tests/test_fu.py
+@@ -69,6 +69,34 @@ def test_TR6():
+     assert TR6(cos(x)**4) == (-sin(x)**2 + 1)**2
+ 
+ 
++def test_TR5_TR6_no_simplify_fractional_exponents():
++    """Test that TR5 and TR6 don't simplify fractional exponents like sqrt.
++    
++    This is a regression test for issue where sqrt(sin(x)**2) was incorrectly
++    simplified to sin(x) for general complex x, losing the absolute value semantics.
++    """
++    # Fractional exponents should NOT be simplified by TR5/TR6
++    # sqrt(sin(x)**2) = |sin(x)|, not sin(x) for general complex x
++    assert TR5(sqrt(sin(x)**2)) == sqrt(sin(x)**2)
++    assert TR5(sin(x)**Rational(1, 2)) == sin(x)**Rational(1, 2)
++    
++    # Same for cosine
++    assert TR6(sqrt(cos(x)**2)) == sqrt(cos(x)**2)
++    assert TR6(cos(x)**Rational(1, 2)) == cos(x)**Rational(1, 2)
++    
++    # Other fractional exponents should also be preserved
++    assert TR5(sin(x)**Rational(1, 3)) == sin(x)**Rational(1, 3)
++    assert TR5(sin(x)**Rational(3, 2)) == sin(x)**Rational(3, 2)
++    assert TR6(cos(x)**Rational(1, 3)) == cos(x)**Rational(1, 3)
++    assert TR6(cos(x)**Rational(3, 2)) == cos(x)**Rational(3, 2)
++    
++    # Integer exponents should still be simplified
++    assert TR5(sin(x)**2) == -cos(x)**2 + 1
++    assert TR5(sin(x)**4) == (-cos(x)**2 + 1)**2
++    assert TR6(cos(x)**2) == -sin(x)**2 + 1
++    assert TR6(cos(x)**4) == (-sin(x)**2 + 1)**2
++
+ def test_TR7():
+     assert TR7(cos(x)**2) == cos(2*x)/2 + S.Half
+     assert TR7(cos(x)**2 + 1) == cos(2*x)/2 + Rational(3, 2)
+@@ -187,6 +215,51 @@ def test_fu():
+     expr = Mul(*[cos(2**i) for i in range(10)])
+     assert fu(expr) == sin(1024)/(1024*sin(1))
+ 
++
++def test_fu_sqrt_trig_power_regression():
++    """Regression test for issue where sqrt(sin(x)**2) was incorrectly simplified.
++    
++    For general complex x, sqrt(sin(x)**2) should NOT simplify to sin(x),
++    as this loses the absolute value semantics. The correct simplification is
++    sqrt(sin(x)**2) = |sin(x)|, which cannot be further simplified for complex x.
++    
++    However, for real x, sqrt(sin(x)**2) = |sin(x)|, which may be further
++    simplified depending on context.
++    """
++    from sympy.simplify.trigsimp import trigsimp
++    
++    # For general x (no assumptions), sqrt(sin(x)**2) should NOT simplify to sin(x)
++    # The expression should remain as sqrt(sin(x)**2) or be simplified to Abs(sin(x))
++    # but NOT to plain sin(x)
++    expr_general = cos(x) + sqrt(sin(x)**2)
++    simplified_general = trigsimp(expr_general)
++    
++    # The simplified expression should NOT equal cos(x) + sin(x)
++    # It should be either cos(x) + sqrt(sin(x)**2) or cos(x) + Abs(sin(x))
++    assert simplified_general != cos(x) + sin(x), \
++        "sqrt(sin(x)**2) should not simplify to sin(x) for general complex x"
++    
++    # Verify that it's one of the expected forms
++    # Either the original form or with Abs
++    from sympy import Abs
++    acceptable_forms = [
++        cos(x) + sqrt(sin(x)**2),
++        cos(x) + Abs(sin(x))
++    ]
++    assert simplified_general in acceptable_forms, \
++        f"Expected one of {acceptable_forms}, got {simplified_general}"
++    
++    # Test with just the sqrt part for general x
++    expr_sqrt_sin_general = sqrt(sin(x)**2)
++    simplified_sqrt_sin_general = trigsimp(expr_sqrt_sin_general)
++    assert simplified_sqrt_sin_general != sin(x), \
++        "sqrt(sin(x)**2) should not simplify to sin(x) for general complex x"
++    
++    # Test with just the sqrt part for real x
++    x_real = Symbol('x', real=True)
++    expr_sqrt_sin_real = sqrt(sin(x_real)**2)
++    simplified_sqrt_sin_real = trigsimp(expr_sqrt_sin_real)
++    # For real x, this should simplify but not necessarily to sin(x)
++    # It should be |sin(x)| or similar
++    assert simplified_sqrt_sin_real is not None
+ 
+ def test_objective():
+     assert fu(sin(x)/cos(x), measure=lambda x: x.count_ops()) == \

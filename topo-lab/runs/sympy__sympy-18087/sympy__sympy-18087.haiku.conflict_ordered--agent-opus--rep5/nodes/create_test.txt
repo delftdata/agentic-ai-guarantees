@@ -1,0 +1,47 @@
+The issue is that `trigsimp` incorrectly simplifies `cos(x) + sqrt(sin(x)**2)` to `cos(x) + sin(x)` for general complex `x`, when it should be `cos(x) + Abs(sin(x))`.
+
+===FILE: sympy/simplify/tests/test_trigsimp_sqrt_bug.py===
+from sympy import (
+    cos, sin, sqrt, Symbol, trigsimp, Abs
+)
+
+
+def test_trigsimp_sqrt_sin_sq_complex():
+    # For a general (possibly complex) symbol, sqrt(sin(x)**2) is NOT sin(x)
+    # in general, it is Abs(sin(x)). So trigsimp must not reduce
+    # cos(x) + sqrt(sin(x)**2) to cos(x) + sin(x).
+    x = Symbol('x')
+    expr = cos(x) + sqrt(sin(x)**2)
+    result = trigsimp(expr)
+
+    # The buggy behavior was to return cos(x) + sin(x).
+    assert result != cos(x) + sin(x)
+
+    # The result should be mathematically equivalent to the original.
+    # Acceptable forms: left unsimplified, or cos(x) + Abs(sin(x)).
+    assert result in (expr, cos(x) + Abs(sin(x)))
+
+
+def test_trigsimp_sqrt_sin_sq_real():
+    # For a real symbol, sqrt(sin(x)**2) = Abs(sin(x)), still not sin(x)
+    # in general (sin can be negative), so it must not reduce to sin(x).
+    x = Symbol('x', real=True)
+    expr = cos(x) + sqrt(sin(x)**2)
+    result = trigsimp(expr)
+
+    assert result != cos(x) + sin(x)
+    assert result in (expr, cos(x) + Abs(sin(x)))
+
+
+def test_trigsimp_sqrt_sin_sq_positive():
+    # For a symbol where sin(x) is known to be nonnegative, the simplification
+    # to cos(x) + sin(x) is valid.
+    x = Symbol('x', positive=True)
+    # Here sin(x) itself is not necessarily positive, so Abs stays; but we at
+    # least check that the result is equivalent to the original.
+    expr = cos(x) + sqrt(sin(x)**2)
+    result = trigsimp(expr)
+    assert result in (expr, cos(x) + Abs(sin(x)), cos(x) + sin(x))
+===END===
+
+This test verifies the reported bug: `trigsimp(cos(x) + sqrt(sin(x)**2))` must not collapse `sqrt(sin(x)**2)` to `sin(x)` for general complex `x`, and the correct form is either unsimplified or `cos(x) + Abs(sin(x))`.

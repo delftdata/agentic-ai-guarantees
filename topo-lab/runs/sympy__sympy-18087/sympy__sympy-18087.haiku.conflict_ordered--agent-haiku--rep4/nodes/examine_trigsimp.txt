@@ -1,0 +1,81 @@
+# Analysis of the trigsimp Issue
+
+## Problem Statement
+The `trigsimp` function incorrectly simplifies `cos(x) + sqrt(sin(x)**2)` as `cos(x) + sin(x)` for general complex `x`, when it should recognize that `sqrt(sin(x)**2) = |sin(x)|` for real `x` and leave it unchanged for complex `x`.
+
+## Root Cause Analysis
+
+### Call Chain
+The main `trigsimp` function (around line 540) dispatches to different methods based on the `method` parameter. By default, it uses `method='matching'` which calls `futrig(x)`.
+
+```python
+trigsimpfunc = {
+    'fu': (lambda x: fu(x, **opts)),
+    'matching': (lambda x: futrig(x)),
+    'groebner': (lambda x: groebnersimp(x, **opts)),
+    'combined': (lambda x: futrig(groebnersimp(x, polynomial=True, hints=[2, tan]))),
+    'old': lambda x: trigsimp_old(x, **opts),
+}[method]
+```
+
+### The _futrig Function
+The `_futrig` helper function (starting at line 1013) applies a series of Fu-like transformations via a greedy algorithm. It constructs a transformation tree that includes:
+
+1. **TR5**: Applies `sin(x)**2 -> 1 - cos(x)**2` type simplifications
+2. **TR14**: Applies factored identities
+3. **TR15/TR16**: Positive/negative powers of sin/cos
+4. Various other transformations (TR1, TR2, TR3, etc.)
+
+### The Problematic Transformation
+
+The issue lies in how **`sqrt(sin(x)**2)` is handled**:
+
+1. `sqrt(sin(x)**2)` is mathematically equal to `|sin(x)|` for real `x`
+2. However, sympy likely simplifies `sqrt(a**2)` to `a` without checking if `a` could be negative
+3. This happens during the expansion and simplification stages in the transformation tree
+
+### Where the Bug Manifests
+
+Looking at the `__trigsimp` function (line 775), there's a rewrite to exponentials:
+
+```python
+try:
+    if not expr.has(*_trigs):
+        raise TypeError
+    e = expr.atoms(exp)
+    new = expr.rewrite(exp, deep=deep)
+    if new == e:
+        raise TypeError
+    fnew = factor(new)
+    # ... simplification logic
+except TypeError:
+    pass
+```
+
+However, the more direct issue is in `_futrig` and the underlying transformations which don't respect the domain (real vs complex).
+
+### Specific Problem Areas
+
+1. **Implicit Assumption of Positivity**: The transformations assume expressions are positive or real when simplifying radicals
+2. **Missing Domain Checking**: There's no check for whether `x` is real or complex before applying simplifications involving `sqrt`
+3. **sqrt Simplification**: The simplification likely happens through:
+   - Basic simplification routines that don't track domain assumptions
+   - The `expand` function which may simplify `sqrt(sin(x)**2)` to `sin(x)` without checking sign
+
+### Key Code Location
+
+The problematic behavior likely originates in one of these areas:
+
+1. **Line 1046-1058** in `_futrig`: The transformation tree applies expansions that may incorrectly simplify radicals
+2. **Line 775-791** in `__trigsimp`: The rewrite to exponentials and factoring
+3. **Line 843-863** in `_trigsimp`: Pattern matching on `Mul` expressions
+
+The core issue is that **sqrt(a**2) simplification doesn't respect domain assumptions**, and no domain information is being passed through the simplification pipeline to prevent this.
+
+## Solution Strategy
+
+The fix should:
+1. Add domain-aware simplification for radicals
+2. Either preserve `sqrt(sin(x)**2)` as-is for general complex `x`, or
+3. Rewrite it correctly as `Abs(sin(x))` when `x` is assumed real, or
+4. Add assumptions checking before applying transformations that assume positivity

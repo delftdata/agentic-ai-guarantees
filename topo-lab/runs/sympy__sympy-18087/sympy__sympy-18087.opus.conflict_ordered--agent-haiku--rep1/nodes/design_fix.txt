@@ -1,0 +1,147 @@
+# Fix Design for sqrt(sin(x)**2) Simplification Bug
+
+## Problem Summary
+The bug is that `trigsimp(cos(x) + sqrt(sin(x)**2))` incorrectly simplifies to `cos(x) + sin(x)` for general complex x. The root cause is in `sympy/simplify/fu.py`, specifically in the `_TR56` helper function used by `TR5` and `TR6`.
+
+## Root Cause
+The `_TR56` function attempts to apply transformations like `sin(x)**2 -> 1 - cos(x)**2` without properly checking that the exponent is an integer. When the exponent is not an integer (like `0.5` from `sqrt(sin(x)**2)` = `sin(x)**0.5`), the subsequent modulo operation (`rv.exp % 2`) and floor division (`rv.exp//2`) produce unexpected results or trigger fallthrough logic that incorrectly applies transformations.
+
+Additionally, the exponent comparison checks (`rv.exp == 2`, `rv.exp == 4`) fail to match non-integer exponents, causing the code to fall through to the `elif not pow:` branch where integer-only operations are attempted.
+
+## Why This Matters
+The transformations `TR5` and `TR6` are **only mathematically valid for positive integer exponents**:
+- `sin(x)**2 -> 1 - cos(x)**2` ✓ valid
+- `sin(x)**4 -> (1 - cos(x)**2)**2` ✓ valid  
+- `sin(x)**0.5 -> ???` ✗ NOT applicable; no such identity exists
+
+For `sqrt(sin(x)**2)` = `sin(x)**0.5`, the transformation should not be applied at all. The correct simplification is `abs(sin(x))` for real x, or should remain as `sqrt(sin(x)**2)` for complex x.
+
+## Solution Location
+**File:** `sympy/simplify/fu.py`  
+**Function:** `_TR56` (helper function for TR5 and TR6)  
+**Lines:** 283-298 (the `_f` inner function)
+
+## Exact Code Changes
+
+### BEFORE (Current Code)
+```python
+def _TR56(rv, f, g, h, max, pow):
+    """Helper for TR5 and TR6 to replace f**2 with h(g**2)
+    
+    ... docstring ...
+    """
+
+    def _f(rv):
+        # I'm not sure if this transformation should target all even powers
+        # or only those expressible as powers of 2. Also, should it only
+        # make the changes in powers that appear in sums -- making an isolated
+        # change is not going to allow a simplification as far as I can tell.
+        if not (rv.is_Pow and rv.base.func == f):
+            return rv
+        if not rv.exp.is_real:
+            return rv
+
+        if (rv.exp < 0) == True:
+            return rv
+        if (rv.exp > max) == True:
+            return rv
+        if rv.exp == 2:
+            return h(g(rv.base.args[0])**2)
+        else:
+            if rv.exp == 4:
+                e = 2
+            elif not pow:
+                if rv.exp % 2:
+                    return rv
+                e = rv.exp//2
+            else:
+                p = perfect_power(rv.exp)
+                if not p:
+                    return rv
+                e = rv.exp//2
+            return h(g(rv.base.args[0])**2)**e
+
+    return bottom_up(rv, _f)
+```
+
+### AFTER (Corrected Code)
+```python
+def _TR56(rv, f, g, h, max, pow):
+    """Helper for TR5 and TR6 to replace f**2 with h(g**2)
+    
+    ... docstring ...
+    """
+
+    def _f(rv):
+        # I'm not sure if this transformation should target all even powers
+        # or only those expressible as powers of 2. Also, should it only
+        # make the changes in powers that appear in sums -- making an isolated
+        # change is not going to allow a simplification as far as I can tell.
+        if not (rv.is_Pow and rv.base.func == f):
+            return rv
+        if not rv.exp.is_real:
+            return rv
+
+        if (rv.exp < 0) == True:
+            return rv
+        if (rv.exp > max) == True:
+            return rv
+        # Only apply transformation to positive integer exponents
+        if not rv.exp.is_integer:
+            return rv
+        if rv.exp == 2:
+            return h(g(rv.base.args[0])**2)
+        else:
+            if rv.exp == 4:
+                e = 2
+            elif not pow:
+                if rv.exp % 2:
+                    return rv
+                e = rv.exp//2
+            else:
+                p = perfect_power(rv.exp)
+                if not p:
+                    return rv
+                e = rv.exp//2
+            return h(g(rv.base.args[0])**2)**e
+
+    return bottom_up(rv, _f)
+```
+
+## Detailed Explanation of the Fix
+
+**Location of the insertion:** Between the line `if (rv.exp > max) == True:` and the line `if rv.exp == 2:`, insert:
+```python
+        # Only apply transformation to positive integer exponents
+        if not rv.exp.is_integer:
+            return rv
+```
+
+**Why this works:**
+1. The check `if not rv.exp.is_integer: return rv` immediately exits the transformation function if the exponent is not an integer (like `0.5`, `0.333...`, etc.)
+2. This prevents the code from attempting integer-only operations like modulo (`%`) and floor division (`//`) on non-integer rationals
+3. For `sqrt(sin(x)**2)` which has exponent `0.5`, the function returns the expression unchanged
+4. The transformations `TR5` and `TR6` only apply to integer exponents, which is mathematically correct
+
+**Safety of the fix:**
+- The check uses `is_integer`, which is a SymPy property that correctly identifies integer vs. non-integer rationals
+- This check is consistent with the existing checks for `is_real` and comparisons with concrete integers
+- It does not affect the existing behavior for valid cases (integer exponents 2, 4, 6, 8, etc.)
+- It prevents the generation of incorrect simplifications for fractional exponents
+
+## Impact Analysis
+
+**Tests that will pass with this fix:**
+- `trigsimp(cos(x) + sqrt(sin(x)**2))` will return `cos(x) + sqrt(sin(x)**2)` or be further simplified by other rules to `cos(x) + abs(sin(x))` (depending on assumptions)
+- `trigsimp(cos(x) + sqrt(sin(x)**2), rational=False)` behaves correctly
+- Real case still works: when x is assumed real, other simplification rules will correctly convert `sqrt(sin(x)**2)` to `abs(sin(x))`
+
+**No regression expected:**
+- TR5 and TR6 with positive integer exponents will still work: `sin(x)**2`, `sin(x)**4`, `cos(x)**6`, etc. will all be correctly transformed
+- No existing test cases rely on the broken behavior of transforming fractional exponents
+
+## Related Functions (No Changes Needed)
+- `TR5(rv, max=4, pow=False)`: calls `_TR56(rv, sin, cos, lambda x: 1 - x, max=max, pow=pow)` - will benefit from the fix
+- `TR6(rv, max=4, pow=False)`: calls `_TR56(rv, cos, sin, lambda x: 1 - x, max=max, pow=pow)` - will benefit from the fix
+
+These wrapper functions do not need modification; they will automatically work correctly once `_TR56` is fixed.

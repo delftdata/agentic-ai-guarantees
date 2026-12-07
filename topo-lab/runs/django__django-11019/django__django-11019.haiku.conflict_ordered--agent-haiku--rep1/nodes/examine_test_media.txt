@@ -1,0 +1,66 @@
+# Analysis of Media Tests and Problem Statement
+
+## Understanding the Problem
+
+The issue describes a scenario where merging 3+ media objects produces unnecessary `MediaOrderConflictWarnings` and incorrect ordering:
+
+```python
+class ColorPicker(forms.Widget):
+    class Media:
+        js = ['color-picker.js']
+
+class SimpleTextWidget(forms.Widget):
+    class Media:
+        js = ['text-editor.js']
+
+class FancyTextWidget(forms.Widget):
+    class Media:
+        js = ['text-editor.js', 'text-editor-extras.js', 'color-picker.js']
+
+class MyForm(forms.Form):
+    background_color = forms.CharField(widget=ColorPicker())
+    intro = forms.CharField(widget=SimpleTextWidget())
+    body = forms.CharField(widget=FancyTextWidget())
+```
+
+**Expected result**: `['text-editor.js', 'text-editor-extras.js', 'color-picker.js']`
+
+**Actual result**: Warning + `['text-editor-extras.js', 'color-picker.js', 'text-editor.js']`
+
+**Root cause**: The merge order is `ColorPicker() + SimpleTextWidget() + FancyTextWidget()`, which produces:
+1. `[] + ['color-picker.js']` = `['color-picker.js']`
+2. `['color-picker.js'] + ['text-editor.js']` = `['color-picker.js', 'text-editor.js']` (wrongly implies color-picker before text-editor)
+3. `['color-picker.js', 'text-editor.js'] + ['text-editor.js', 'text-editor-extras.js', 'color-picker.js']` = conflict!
+
+## Key Observations from Tests
+
+### 1. `test_merge()` - Basic merge expectations
+Tests show Media.merge should handle various orderings:
+- `[1,2] + [3,4]` = `[1,2,3,4]`
+- `[1,2] + [2,3]` = `[1,2,3]` (no warning - 2 appears in both, relative order preserved)
+- `[2,3] + [1,2]` = `[1,2,3]` (no warning - 1 is new, ordering adjustment works)
+- `[1,3] + [2,3]` = `[1,2,3]` (insert 2 between 1 and 3)
+- `[1,2] + [3,2]` = `[1,3,2]` (warning - 3 and 2 in opposite order)
+
+### 2. `test_merge_warning()` - Only warns for true conflicts
+Only warns when items appear in opposite order in both lists: `[1,2] + [2,1]` triggers warning.
+
+### 3. `test_merge_js_three_way()` - Three-way merges
+Demonstrates that three separate widgets being merged should preserve relative ordering without spurious warnings when dependencies are properly expressed.
+
+### 4. `test_merge_css_three_way()` - Media merging should be order-agnostic
+Shows that merging different intermediate combinations should produce consistent results.
+
+## The Core Issue
+
+The problem is in how intermediate merge results establish false ordering constraints. When `ColorPicker() + SimpleTextWidget()` produces `['color-picker.js', 'text-editor.js']`, this creates an artificial constraint that wasn't in either original widget.
+
+Then merging with `FancyTextWidget()` which has `['text-editor.js', 'text-editor-extras.js', 'color-picker.js']` creates a genuine conflict: text-editor must come before color-picker (from intermediate), but color-picker must come before text-editor (from FancyTextWidget).
+
+## Expected Behavior
+
+The merge algorithm should:
+1. Only establish ordering constraints from actual dependencies specified in the original Media definitions
+2. When merging multiple independent items (like color-picker and text-editor), not force an artificial order
+3. Only warn when there's a genuine, irreconcilable conflict between explicitly stated orderings
+4. Handle 3+ way merges correctly by considering all constraints simultaneously

@@ -1,0 +1,55 @@
+# Analysis of Username Validator Test Coverage
+
+## Current Test Structure
+
+The test file `tests/auth_tests/test_validators.py` contains a `UsernameValidatorsTests` class with two main test methods:
+
+1. **test_unicode_validator()** - Tests `UnicodeUsernameValidator`
+   - Valid test cases: 'joe', 'René', 'ᴮᴵᴳᴮᴵᴿᴰ', 'أحمد'
+   - Invalid test cases: "o'connell", "عبد ال", "zerowidth\u200Bspace", "nonbreaking\u00A0space", "en\u2013dash"
+
+2. **test_ascii_validator()** - Tests `ASCIIUsernameValidator`
+   - Valid test cases: 'glenn', 'GLEnN', 'jean-marc'
+   - Invalid test cases: "o'connell", 'Éric', 'jean marc', "أحمد"
+
+## Critical Gap: No Newline/Trailing Whitespace Tests
+
+**The existing tests completely lack coverage for the vulnerability described in the issue.** There are no test cases for:
+- Usernames ending with `\n` (newline character)
+- Usernames ending with `\r` (carriage return)
+- Usernames ending with `\t` (tab character)
+- Any other trailing whitespace characters
+
+This is a significant omission because the bug only manifests when attempting to validate strings with trailing newlines, which the current regex patterns `r'^[\w.@+-]+$'` incorrectly accept.
+
+## Why This Gap Exists
+
+The current tests only cover:
+- Valid ASCII usernames
+- Valid Unicode/international usernames
+- Invalid usernames with disallowed characters (apostrophes, spaces, unicode symbols)
+- Invalid usernames with non-ASCII characters (for ASCII validator)
+
+None of these categories naturally include trailing whitespace, so the edge case of newlines slipping through the regex anchors was not caught.
+
+## Required Test Additions
+
+After implementing the fix (changing regex from `r'^[\w.@+-]+$'` to `r'\A[\w.@+-]+\Z'`), new test cases should be added to both test methods:
+
+**For test_unicode_validator():**
+- `'validusername\n'` - should raise ValidationError
+- `'validusername\r'` - should raise ValidationError
+- `'validusername\t'` - should raise ValidationError
+- `'validusername\r\n'` - should raise ValidationError
+- `'validusername '` - should raise ValidationError (trailing space)
+
+**For test_ascii_validator():**
+- Same set of trailing whitespace test cases as above
+
+## Impact Assessment
+
+The absence of these tests means:
+1. The vulnerability was not detected by the existing test suite
+2. Any regression to the vulnerable regex pattern would not be caught by tests
+3. The test suite provides false confidence in validator robustness
+4. Additional test coverage should be added as part of the security fix to prevent regression

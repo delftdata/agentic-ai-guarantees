@@ -1,0 +1,73 @@
+# Analysis of the Media Class Merging Logic
+
+## Overview
+
+The `Media` class in `django/forms/widgets.py` manages CSS and JS static asset dependencies, attempting to combine multiple media definitions while preserving a sensible relative ordering of files.
+
+## Current Data Model
+
+When a `Media` object is created, its contents are stored as lists of lists:
+
+```python
+self._css_lists = [css]
+self._js_lists = [js]
+```
+
+When two `Media` objects are combined via `__add__`, these lists are simply concatenated:
+
+```python
+def __add__(self, other):
+    combined = Media()
+    combined._css_lists = self._css_lists + other._css_lists
+    combined._js_lists = self._js_lists + other._js_lists
+    return combined
+```
+
+So the actual flattening/merging is deferred until the `_css` or `_js` property is accessed.
+
+## The Merging Properties
+
+The `_js` property performs a **sequential left-fold** over the list of JS lists:
+
+```python
+@property
+def _js(self):
+    js = self._js_lists[0]
+    for obj in filter(None, self._js_lists[1:]):
+        js = self.merge(js, obj)
+    return js
+```
+
+This folds pairwise: `merge(merge(merge(list0, list1), list2), list3)...`. The `_css` property does the same but per-medium within dictionaries.
+
+## The `merge` Method
+
+`merge(list_1, list_2)` combines two lists:
+
+1. Starts with a copy of `list_1` and sets `last_insert_index = len(list_1)`.
+2. Walks `list_2` **in reverse**, and for each path:
+   - If the path is not already present, inserts it at `last_insert_index`.
+   - If the path is already present at `index`, it checks: if `index > last_insert_index`, it emits a `MediaOrderConflictWarning` (meaning the two lists disagree on relative order). Then it updates `last_insert_index = index`.
+
+The key behavior: merging two 2-element lists infers an ordering constraint between those elements, even when no such constraint should exist.
+
+## The Root Cause of the Problem
+
+The problem is that `merge` operates **pairwise and sequentially**, treating every pair of adjacent files in each intermediate list as an ordering constraint.
+
+In the example from the issue:
+- `ColorPicker().media` = `['color-picker.js']`
+- `SimpleTextWidget().media` = `['text-editor.js']`
+- `FancyTextWidget().media` = `['text-editor.js', 'text-editor-extras.js', 'color-picker.js']`
+
+The fold does:
+1. `merge(['color-picker.js'], ['text-editor.js'])` → `['color-picker.js', 'text-editor.js']`. This **incorrectly** establishes a constraint that `color-picker.js` must come before `text-editor.js`, even though these two files are actually independent.
+2. Then merging with `['text-editor.js', 'text-editor-extras.js', 'color-picker.js']` conflicts with that spurious constraint, triggering the warning.
+
+The pairwise merge cannot distinguish between "these files happen to appear in this order" and "these files must appear in this order." Only the *within-a-single-list* ordering actually encodes real constraints, but the fold loses track of which constraints came from which original list.
+
+## Conclusion
+
+The fundamental limitation is that the current approach reduces N media lists via repeated pairwise two-way merges, and each two-way merge invents a total ordering of all its elements. These invented orderings then get treated as real constraints in subsequent merges, producing false conflicts.
+
+A correct solution would need to treat merging as a **graph/topological-sort problem**: collect the real ordering constraints (consecutive pairs *within each original list*) across all media lists, then compute a single consistent ordering, only warning when there is a genuine cycle/conflict among the actual within-list constraints. This replaces the lossy, order-dependent pairwise fold with a global ordering computation that doesn't manufacture spurious constraints.
