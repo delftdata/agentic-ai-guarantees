@@ -31,7 +31,7 @@ MODELS = {
     "gemini-flash": "gemini-3.5-flash",
     "gemini-flash-lite": "gemini-3.5-flash-lite",
 }
-# USD per MTok: (input, output); cache reads billed at 10% of input
+# USD per MTok: (input, output); cache reads billed at 0.1x input, 5m cache writes at 1.25x input
 RATES = {
     "opus": (5.0, 25.0),
     "haiku": (1.0, 5.0),
@@ -111,7 +111,7 @@ def make_node(spec, task_context, agent, mock, is_final, run_dir):
         user, missing, reads_meta = build_worker_prompt(
             spec, state, task_context, is_final)
         status, error = "success", None
-        usage = {"input_tokens": 0, "output_tokens": 0, "cache_read": 0}
+        usage = {"input_tokens": 0, "output_tokens": 0, "cache_read": 0, "cache_write": 0}
         if mock:
             if spec["id"] == "t0_intake":
                 text = "[Order Intake Assessment: Verified ORD-2026-101 (15 units, HIGH) and ORD-2026-102 (10 units, STANDARD). Total demand: 25 units.]"
@@ -217,6 +217,8 @@ def make_node(spec, task_context, agent, mock, is_final, run_dir):
                 usage["output_tokens"] = resp.usage.output_tokens
                 usage["cache_read"] = getattr(
                     resp.usage, "cache_read_input_tokens", 0) or 0
+                usage["cache_write"] = getattr(
+                    resp.usage, "cache_creation_input_tokens", 0) or 0
             except Exception as e:  # node error, graph continues
                 text, status, error = "", "failure", repr(e)
         writes_update = {}
@@ -231,13 +233,17 @@ def make_node(spec, task_context, agent, mock, is_final, run_dir):
         (run_dir / "nodes").mkdir(exist_ok=True, parents=True)
         wtext(run_dir / "nodes" / f"{spec['id']}.txt", text)
         inp, out = RATES[agent]
+        # Anthropic prompt-caching rates are defined relative to base input price (USD/MTok):
+        # cache reads = 0.1x input, 5-minute ephemeral cache writes = 1.25x input.
         cost = (usage["input_tokens"] * inp + usage["output_tokens"] * out
-                + usage["cache_read"] * inp * 0.1) / 1e6
+                + usage["cache_read"] * inp * 0.1
+                + usage["cache_write"] * inp * 1.25) / 1e6
         record = {
             "node": spec["id"], "wall_s": round(time.time() - t0, 2),
             "reads": reads_meta, "missing_deps": missing,
             "input_tokens": usage["input_tokens"],
             "cache_read_tokens": usage["cache_read"],
+            "cache_write_tokens": usage["cache_write"],
             "output_tokens": usage["output_tokens"],
             "cost_usd": round(cost, 5),
             "status": status, "error": error,

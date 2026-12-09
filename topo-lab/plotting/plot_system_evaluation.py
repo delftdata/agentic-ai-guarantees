@@ -128,16 +128,16 @@ def generate_plot(csv_path=DEFAULT_CSV, out_pdf=DEFAULT_OUT_PDF, out_png=None):
         'conflict-ordered': 1.5 * width,
     }
 
-    # Color palette
-    c_seq = '#534AB7'  # Purple border
-    c_to  = '#0F6E56'  # Teal border
-    c_co  = '#185FA5'  # Blue border
-    c_unc = '#A32D2D'  # Brick red border
+    # Color palette (Matplotlib tab10 hues, alternating warm/cool for adjacent contrast)
+    c_seq = '#994800'  # Dark tab:orange hatch
+    c_to  = '#11466B'  # Dark tab:blue hatch
+    c_unc = '#7C1415'  # Dark tab:red hatch
+    c_co  = '#155715'  # Dark tab:green hatch
 
-    f_seq = '#9B86EC'  # Purple fill
-    f_to  = '#5DCAA5'  # Teal fill
-    f_co  = '#85B8EB'  # Blue fill
-    f_unc = '#F09595'  # Red fill
+    f_seq = '#FF993E'  # tab:orange fill
+    f_to  = '#4C92C3'  # tab:blue fill
+    f_unc = '#DF5253'  # tab:red fill
+    f_co  = '#56B356'  # tab:green fill
 
     top_style = {
         'sequential': (f_seq, c_seq, 'Sequential'),

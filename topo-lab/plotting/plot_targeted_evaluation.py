@@ -72,8 +72,8 @@ def generate_task4_plot(csv_path=DEFAULT_CSV, out_pdf=DEFAULT_OUT_PDF, out_png=N
     plt.rcParams['legend.fontsize'] = 8
     plt.rcParams['hatch.linewidth'] = 0.45
     plt.rcParams['axes.linewidth'] = 0.45
-    c_seq, c_to, c_unc, c_co = '#534AB7', '#0F6E56', '#A32D2D', '#185FA5'
-    f_seq, f_to, f_unc, f_co = '#9B86EC', '#5DCAA5', '#F09595', '#85B8EB'
+    c_seq, c_to, c_unc, c_co = '#994800', '#11466B', '#7C1415', '#155715'
+    f_seq, f_to, f_unc, f_co = '#FF993E', '#4C92C3', '#DF5253', '#56B356'
 
     c_raw = '#E67E22'  # Amber
     c_prem = '#DC2626' # Crimson Red
@@ -110,10 +110,11 @@ def generate_task4_plot(csv_path=DEFAULT_CSV, out_pdf=DEFAULT_OUT_PDF, out_png=N
         # Cost (in cents)
         for top in topologies:
             axes[1].bar(x + offsets[top], [c * 100.0 for c in cost_d[top]], width, color=top_fill[top], edgecolor='black', linewidth=0.4)
-        axes[1].set_ylabel('Cost (¢)', labelpad=0.5, fontsize=6.0)
+        axes[1].set_ylabel('Cost (¢)', fontsize=6.0)
+        axes[1].yaxis.set_label_coords(-0.27, 0.34)
         axes[1].set_title('Cost', pad=1.5, fontsize=7.0)
-        axes[1].set_ylim(0, 85)
-        axes[1].set_yticks([0, 40, 80])
+        axes[1].set_ylim(0, 105)
+        axes[1].set_yticks([0, 50, 100])
 
         # Accuracy
         top_bars = []
