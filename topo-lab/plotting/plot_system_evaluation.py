@@ -9,7 +9,8 @@ import numpy as np
 
 ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_CSV = ROOT / "data" / "system_evaluation.csv"
-DEFAULT_OUT_PDF = Path("/Users/non-admin/Documents/GitHub/paper-agents-vision26/figures/system-evaluation.pdf")
+DEFAULT_OUT_PDF = ROOT / "figures" / "system-evaluation.pdf"
+DEFAULT_OUT_PNG = ROOT / "figures" / "system-evaluation.png"
 
 
 def load_data(csv_path=DEFAULT_CSV):
@@ -20,7 +21,7 @@ def load_data(csv_path=DEFAULT_CSV):
             rows.append(r)
     return rows
 
-def generate_plot(csv_path=DEFAULT_CSV, out_pdf=DEFAULT_OUT_PDF, out_png=None):
+def generate_plot(csv_path=DEFAULT_CSV, out_pdf=DEFAULT_OUT_PDF, out_png=DEFAULT_OUT_PNG):
     rows = load_data(csv_path)
 
     pairings = [('Haiku', 'Opus'), ('Opus', 'Haiku')]
@@ -41,7 +42,6 @@ def generate_plot(csv_path=DEFAULT_CSV, out_pdf=DEFAULT_OUT_PDF, out_png=None):
     raw_data = {top: [] for top in topologies}
     prem_data = {top: [] for top in topologies}
     waw_data = {top: [] for top in topologies}
-    node_err_data = {top: [] for top in topologies}
     test_pct_data = {top: [] for top in topologies}
     nodes_data = {top: [] for top in topologies}
 
@@ -81,7 +81,6 @@ def generate_plot(csv_path=DEFAULT_CSV, out_pdf=DEFAULT_OUT_PDF, out_png=None):
                 raw_data[top].append(float(entry['raw']))
                 prem_data[top].append(float(entry['premature_consumption']))
                 waw_data[top].append(float(entry.get('waw', 0) or 0))
-                node_err_data[top].append(float(entry['node_errors']))
                 
                 passed = float(entry['tests_passed'])
                 total = float(entry['tests_total'])
@@ -100,7 +99,6 @@ def generate_plot(csv_path=DEFAULT_CSV, out_pdf=DEFAULT_OUT_PDF, out_png=None):
                 raw_data[top].append(0)
                 prem_data[top].append(0)
                 waw_data[top].append(0)
-                node_err_data[top].append(0)
                 test_pct_data[top].append(0)
                 nodes_data[top].append(0)
 
@@ -161,6 +159,8 @@ def generate_plot(csv_path=DEFAULT_CSV, out_pdf=DEFAULT_OUT_PDF, out_png=None):
         ax.bar(x + offsets[top], token_data[top], width, color=fc, edgecolor='black', linewidth=0.4)
     ax.set_ylabel('Tokens (k)', labelpad=0.5)
     ax.set_title('Tokens Used', pad=1.5)
+    ax.set_ylim(0, 455)
+    ax.set_yticks([0, 400])
 
     # Subplot 3: Cost
     ax = axes[2]
@@ -188,14 +188,12 @@ def generate_plot(csv_path=DEFAULT_CSV, out_pdf=DEFAULT_OUT_PDF, out_png=None):
         raw_vals = np.array(raw_data[top])
         prem_vals = np.array(prem_data[top])
         waw_vals = np.array(waw_data[top])
-        node_vals = np.array(node_err_data[top])
         fc, ec, _ = top_style[top]
 
         for vals, btm, ht in [
             (raw_vals, None, '\\\\\\\\\\\\'),
             (waw_vals, raw_vals, '///////'),
-            (node_vals, raw_vals + waw_vals, None),
-            (prem_vals, raw_vals + waw_vals + node_vals, 'xxxxxx'),
+            (prem_vals, raw_vals + waw_vals, 'xxxxxx'),
         ]:
             ax.bar(pos, vals, width, bottom=btm, color=fc, edgecolor=ec, linewidth=0, hatch=ht)
             ax.bar(pos, vals, width, bottom=btm, color='none', edgecolor='black', linewidth=0.4)
@@ -203,7 +201,6 @@ def generate_plot(csv_path=DEFAULT_CSV, out_pdf=DEFAULT_OUT_PDF, out_png=None):
     anom_handles = [
         mpatches.Patch(facecolor='#E5E7EB', edgecolor='#4B5563', linewidth=0.4, hatch='\\\\\\\\\\\\'),
         mpatches.Patch(facecolor='#E5E7EB', edgecolor='#4B5563', linewidth=0.4, hatch='///////'),
-        mpatches.Patch(facecolor='#E5E7EB', edgecolor='#4B5563', linewidth=0.4, hatch=''),
         mpatches.Patch(facecolor='#E5E7EB', edgecolor='#4B5563', linewidth=0.4, hatch='xxxxxx'),
     ]
 
@@ -217,10 +214,10 @@ def generate_plot(csv_path=DEFAULT_CSV, out_pdf=DEFAULT_OUT_PDF, out_png=None):
 
     for ax in axes:
         ax.set_xticks(x)
-        ax.set_xticklabels(model_labels)
+        ax.set_xticklabels(model_labels, fontsize=5.0)
         ax.set_xlim(x[0] - 0.48, x[-1] + 0.48)
-        ax.tick_params(axis='x', length=1.0, pad=0.4)
-        plt.setp(ax.get_xticklabels(), rotation=45, ha="right", rotation_mode="anchor")
+        ax.tick_params(axis='x', length=1.0, pad=0.6)
+        plt.setp(ax.get_xticklabels(), rotation=0, ha="center")
         ax.tick_params(axis='y', length=1.2, pad=0.6)
         ax.grid(axis='y', linestyle='--', alpha=0.3)
 
@@ -228,16 +225,16 @@ def generate_plot(csv_path=DEFAULT_CSV, out_pdf=DEFAULT_OUT_PDF, out_png=None):
         ax.axvline(1.55, color='#ccc', linestyle=':', linewidth=0.6)
         ax.axvline(3.70, color='#ccc', linestyle=':', linewidth=0.6)
 
-    # Slide y-axis labels slightly down under the top ticks without overlapping previous subplot
-    axes[0].yaxis.set_label_coords(-0.15, 0.38)
-    axes[1].yaxis.set_label_coords(-0.16, 0.44)
-    axes[2].yaxis.set_label_coords(-0.14, 0.48)
-    axes[3].yaxis.set_label_coords(-0.15, 0.36)
-    axes[4].yaxis.set_label_coords(-0.14, 0.44)
+    # Slide y-axis labels under the top ticks without overlapping previous subplot
+    axes[0].yaxis.set_label_coords(-0.11, 0.38)
+    axes[1].yaxis.set_label_coords(-0.105, 0.24)
+    axes[2].yaxis.set_label_coords(-0.10, 0.48)
+    axes[3].yaxis.set_label_coords(-0.11, 0.36)
+    axes[4].yaxis.set_label_coords(-0.11, 0.44)
 
-    # Subplot positioning with clean gap between y-labels and previous subplots
+    # Subplot positioning with compact spacing between subplots
     plt.tight_layout(rect=[0, 0, 1, 0.98])
-    fig.subplots_adjust(bottom=0.29, top=0.78, wspace=0.31)
+    fig.subplots_adjust(bottom=0.29, top=0.78, wspace=0.22)
 
     # Place task labels dynamically snug below the rotated xtick labels without any overlap
     fig.canvas.draw()
@@ -246,7 +243,7 @@ def generate_plot(csv_path=DEFAULT_CSV, out_pdf=DEFAULT_OUT_PDF, out_png=None):
     for ax in axes:
         min_tick_y = min(l.get_window_extent(r).transformed(ax.transAxes.inverted()).y0 for l in ax.get_xticklabels())
         ax_h_pts = ax.get_window_extent(r).height * (72.0 / fig.dpi)
-        task_y = min_tick_y - (1.6 / ax_h_pts)  # 1.6 pt gap below ticks
+        task_y = min_tick_y - (1.2 / ax_h_pts)  # 1.2 pt gap below ticks
 
         for tc, tn in zip(task_centers, task_names):
             ax.text(tc, task_y, tn, transform=ax.get_xaxis_transform(),
@@ -260,12 +257,12 @@ def generate_plot(csv_path=DEFAULT_CSV, out_pdf=DEFAULT_OUT_PDF, out_png=None):
     top_handles = [empty_h, b1, b2, b3, b4]
     top_labels = ['Topology:', 'Sequential', 'Task-Ordered', 'Uncoordinated', 'Conflict-Ordered']
     anom_handles_labeled = [empty_h] + anom_handles
-    anom_labels = ['Anomalies:', 'RAW Violation', 'WAW Violation', 'Node Error', 'Premature Consumption']
+    anom_labels = ['Anomalies:', 'RAW Violation', 'WAW Violation', 'Premature Consumption']
 
-    leg1 = fig.legend(top_handles, top_labels, loc='lower right', bbox_to_anchor=(0.495, leg_anchor_y),
+    leg1 = fig.legend(top_handles, top_labels, loc='lower right', bbox_to_anchor=(0.515, leg_anchor_y),
                       ncol=5, frameon=False, fontsize=4.8, handlelength=0.7, handletextpad=0.2, columnspacing=0.30, borderaxespad=0.0)
-    leg2 = fig.legend(anom_handles_labeled, anom_labels, loc='lower left', bbox_to_anchor=(0.515, leg_anchor_y),
-                      ncol=5, frameon=False, fontsize=4.8, handlelength=0.9, handletextpad=0.2, columnspacing=0.30, borderaxespad=0.0)
+    leg2 = fig.legend(anom_handles_labeled, anom_labels, loc='lower left', bbox_to_anchor=(0.535, leg_anchor_y),
+                      ncol=4, frameon=False, fontsize=4.8, handlelength=0.9, handletextpad=0.2, columnspacing=0.30, borderaxespad=0.0)
 
     leg1.get_texts()[0].set_fontweight('bold')
     leg1.get_texts()[0].set_color('#111')
@@ -285,6 +282,7 @@ def generate_plot(csv_path=DEFAULT_CSV, out_pdf=DEFAULT_OUT_PDF, out_png=None):
     print(f"Saved {out_pdf}")
 
     if out_png:
+        Path(out_png).parent.mkdir(parents=True, exist_ok=True)
         plt.savefig(out_png, bbox_inches='tight', pad_inches=0.01)
         print(f"Saved {out_png}")
 
@@ -292,5 +290,5 @@ if __name__ == '__main__':
     generate_plot(
         csv_path=DEFAULT_CSV,
         out_pdf=DEFAULT_OUT_PDF,
-        out_png=None
+        out_png=DEFAULT_OUT_PNG
     )

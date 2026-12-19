@@ -9,7 +9,8 @@ import numpy as np
 
 ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_CSV = ROOT / "data" / "targeted_evaluation.csv"
-DEFAULT_OUT_PDF = Path("/Users/non-admin/Documents/GitHub/paper-agents-vision26/figures/hand-written-plans.pdf")
+DEFAULT_OUT_PDF = ROOT / "figures" / "hand-written-plans.pdf"
+DEFAULT_OUT_PNG = ROOT / "figures" / "hand-written-plans.png"
 
 
 def load_data(csv_path=DEFAULT_CSV):
@@ -21,7 +22,7 @@ def load_data(csv_path=DEFAULT_CSV):
     return rows
 
 
-def generate_task4_plot(csv_path=DEFAULT_CSV, out_pdf=DEFAULT_OUT_PDF, out_png=None, layout="1row_4sub"):
+def generate_task4_plot(csv_path=DEFAULT_CSV, out_pdf=DEFAULT_OUT_PDF, out_png=DEFAULT_OUT_PNG, layout="1row_4sub"):
     rows = load_data(csv_path)
 
     tasks = ['Task 4', 'Task 5']
@@ -36,7 +37,6 @@ def generate_task4_plot(csv_path=DEFAULT_CSV, out_pdf=DEFAULT_OUT_PDF, out_png=N
     raw_d = {top: [] for top in topologies}
     prem_d = {top: [] for top in topologies}
     waw_d = {top: [] for top in topologies}
-    node_d = {top: [] for top in topologies}
 
     top_map = {
         'sequential': 'sequential',
@@ -60,7 +60,6 @@ def generate_task4_plot(csv_path=DEFAULT_CSV, out_pdf=DEFAULT_OUT_PDF, out_png=N
             raw_d[top].append(float(e['raw']))
             prem_d[top].append(float(e.get('premature_consumption', 0) or 0))
             waw_d[top].append(float(e['waw']))
-            node_d[top].append(float(e['node_errors']))
 
     # Clean typography & compact sizing
     plt.rcParams['font.family'] = 'sans-serif'
@@ -133,13 +132,11 @@ def generate_task4_plot(csv_path=DEFAULT_CSV, out_pdf=DEFAULT_OUT_PDF, out_png=N
             r_v = np.array(raw_d[top])
             p_v = np.array(prem_d[top])
             w_v = np.array(waw_d[top])
-            n_v = np.array(node_d[top])
             fc, ec = top_fill[top], top_edge[top]
             for vals, btm, ht in [
                 (r_v, None, '\\\\\\\\\\\\'),
                 (w_v, r_v, '///////'),
-                (n_v, r_v + w_v, None),
-                (p_v, r_v + w_v + n_v, 'xxxxxx'),
+                (p_v, r_v + w_v, 'xxxxxx'),
             ]:
                 axes[3].bar(pos, vals, width, bottom=btm, color=fc, edgecolor=ec, linewidth=0, hatch=ht)
                 axes[3].bar(pos, vals, width, bottom=btm, color='none', edgecolor='black', linewidth=0.4)
@@ -147,7 +144,6 @@ def generate_task4_plot(csv_path=DEFAULT_CSV, out_pdf=DEFAULT_OUT_PDF, out_png=N
         anom_handles = [
             mpatches.Patch(facecolor='#E5E7EB', edgecolor='#4B5563', linewidth=0.4, hatch='\\\\\\\\\\\\'),
             mpatches.Patch(facecolor='#E5E7EB', edgecolor='#4B5563', linewidth=0.4, hatch='///////'),
-            mpatches.Patch(facecolor='#E5E7EB', edgecolor='#4B5563', linewidth=0.4, hatch=''),
             mpatches.Patch(facecolor='#E5E7EB', edgecolor='#4B5563', linewidth=0.4, hatch='xxxxxx'),
         ]
 
@@ -180,16 +176,16 @@ def generate_task4_plot(csv_path=DEFAULT_CSV, out_pdf=DEFAULT_OUT_PDF, out_png=N
         top_handles = [empty_h, b1, b2, b3, b4]
         top_labels = ['Topology:', 'Sequential', 'Task-Ordered', 'Uncoordinated', 'Conflict-Ordered']
         anom_handles_labeled = [empty_h] + anom_handles
-        anom_labels = ['Anomalies:', 'RAW Violation', 'WAW Violation', 'Node Error', 'Premature Consumption']
+        anom_labels = ['Anomalies:', 'RAW Violation', 'WAW Violation', 'Premature Consumption']
 
-        leg2 = fig.legend(anom_handles_labeled, anom_labels, loc='lower center', bbox_to_anchor=(0.5, max_title_y + 0.012),
-                          ncol=5, frameon=False, fontsize=4.5, handlelength=0.9, handletextpad=0.2, columnspacing=0.18, borderaxespad=0.0)
+        leg2 = fig.legend(anom_handles_labeled, anom_labels, loc='lower center', bbox_to_anchor=(0.5, max_title_y + 0.010),
+                          ncol=4, frameon=False, fontsize=4.5, handlelength=0.9, handletextpad=0.2, columnspacing=0.18, borderpad=0.08, borderaxespad=0.0)
         fig.canvas.draw()
         r = fig.canvas.get_renderer()
         bb2 = leg2.get_window_extent(r).transformed(fig.transFigure.inverted())
 
-        leg1 = fig.legend(top_handles, top_labels, loc='lower center', bbox_to_anchor=(0.5, bb2.y1 + 0.008),
-                          ncol=5, frameon=False, fontsize=4.5, handlelength=0.6, handletextpad=0.18, columnspacing=0.20, borderaxespad=0.0)
+        leg1 = fig.legend(top_handles, top_labels, loc='lower center', bbox_to_anchor=(0.5, bb2.y1 + 0.004),
+                          ncol=5, frameon=False, fontsize=4.5, handlelength=0.6, handletextpad=0.18, columnspacing=0.20, borderpad=0.08, borderaxespad=0.0)
 
         leg1.get_texts()[0].set_fontweight('bold')
         leg1.get_texts()[0].set_color('#111')
@@ -361,6 +357,7 @@ def generate_task4_plot(csv_path=DEFAULT_CSV, out_pdf=DEFAULT_OUT_PDF, out_png=N
     print(f"Saved {out_pdf}")
 
     if out_png:
+        Path(out_png).parent.mkdir(parents=True, exist_ok=True)
         plt.savefig(out_png, bbox_inches='tight', pad_inches=0.01)
         print(f"Saved {out_png}")
 
@@ -368,6 +365,6 @@ if __name__ == '__main__':
     generate_task4_plot(
         csv_path=DEFAULT_CSV,
         out_pdf=DEFAULT_OUT_PDF,
-        out_png=None,
+        out_png=DEFAULT_OUT_PNG,
         layout="1row_4sub"
     )
